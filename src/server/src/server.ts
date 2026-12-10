@@ -143,58 +143,12 @@ declare module 'express-serve-static-core' {
 // __dirname = <repo>/src/server/src; under the dist build it is
 // <repo>/src/server/dist/server/src — both are exactly two levels below
 // <repo>/src/server, so a bounded 4-level search covers copied-distro layouts too.
-// I4: Auto-load RS256 keys from keys/ folder if env vars not set (for local dev/Mumbai prod)
-// D-05: fail closed. The previous code swallowed any load failure and fell
-// through to the dev HS256 fallback secret — a configured-but-broken RS256
-// deployment silently downgraded to a shared, guessable credential. Now:
-//   - one key file present without the other  → fatal (half-configured pair
-//     would otherwise downgrade to HS256 with no signal)
-//   - a read/parse failure on a present file → fatal
-//   - neither file present                      → dev default (unchanged)
-try {
-  const keyDir = path.resolve(SERVER_PKG_DIR, 'keys');
-  const privateKeyPath = path.join(keyDir, 'jwt_private.pem');
-  const publicKeyPath = path.join(keyDir, 'jwt_public.pem');
-  const hasPrivateFile = fs.existsSync(privateKeyPath);
-  const hasPublicFile = fs.existsSync(publicKeyPath);
-  // FRESH-CLONE-1: the half-pair check must not fire under the test runner.
-  //
-  // `jwt_public.pem` is COMMITTED and `jwt_private.pem` is gitignored
-  // (keys/.gitignore), so every fresh clone, CI checkout and git worktree has
-  // public-without-private. This check runs at module load, before any listener
-  // or signal handler, and `process.exit(1)` during import killed EVERY suite
-  // that imports server.ts (`Error: process.exit unexpectedly called with "1"`,
-  // 23 tests skipped in jwt.test.ts alone). The suites set NODE_ENV=test and
-  // use the documented HS256 fallback, so the condition they hit is not the
-  // misconfiguration this guard exists to catch.
-  //
-  // Production is unchanged: with NODE_ENV unset in a deployed image the guard
-  // still fails closed on a half-configured pair, which is its whole purpose.
-  const keysLoadable = hasPrivateFile && hasPublicFile;
-  if (hasPrivateFile !== hasPublicFile && !isTest) {
-    log.error(
-      `[FATAL] keys/ contains only one half of the RS256 pair (private=${hasPrivateFile}, public=${hasPublicFile}) — ` +
-      'refusing the silent RS256→HS256 downgrade. Provide both jwt_private.pem and jwt_public.pem, or neither.',
-    );
-    process.exit(1);
-  }
-  if (!process.env.JWT_PRIVATE_KEY && hasPrivateFile) {
-    process.env.JWT_PRIVATE_KEY = fs.readFileSync(privateKeyPath, 'utf8');
-  }
-  if (!process.env.JWT_PUBLIC_KEY && hasPublicFile) {
-    process.env.JWT_PUBLIC_KEY = fs.readFileSync(publicKeyPath, 'utf8');
-  }
-  // A half pair read under test would leave a PUBLIC key with no private key,
-  // i.e. a verifier that cannot verify what it signs. Drop the orphan half so
-  // the HS256 fallback is coherent rather than half-RS256.
-  if (isTest && !keysLoadable) {
-    delete process.env.JWT_PRIVATE_KEY;
-    delete process.env.JWT_PUBLIC_KEY;
-  }
-} catch (err) {
-  log.error({ err }, '[FATAL] Failed to read RS256 keys from keys/ — refusing to fall back to the dev signing secret. Fix or remove the unreadable key file.');
-  process.exit(1);
-}
+// RS256 key loading is single-sourced in auth.ts (A6 queue #8): the keys/
+// PEM auto-load, the env half-key fail-closed guard, and the file half-pair
+// guard all run as a module-load side effect of the './auth.js' import above,
+// and every consumer uses the exported JWT_* consts captured there. A second
+// copy used to live here; it only re-mutated process.env after those consts
+// were frozen, so it changed no observable behavior. Do not re-add it.
 
 const app = express();
 

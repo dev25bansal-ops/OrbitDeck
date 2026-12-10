@@ -135,8 +135,8 @@ describe('W59 · the theater loads a journal and reports what it verified', () =
     const text = bodyText();
     expect(text).toContain('room-w59');
     expect(text).toContain('SCN-ADCS-01');
-    expect(text).toContain('3 events');
-    expect(text).toContain('4 samples');
+    expect(screen.getByText('Journal events', { exact: true }).nextElementSibling?.textContent).toBe('3');
+    expect(screen.getByText('Mirror samples', { exact: true }).nextElementSibling?.textContent).toBe('4');
     expect(text).toContain('chain verified');
   });
 

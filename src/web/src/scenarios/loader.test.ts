@@ -785,19 +785,92 @@ describe('W59: every shipped pack still survives the shape gate', () => {
     ]);
   });
 
-  it('records NO diagnostics while compiling the shipped packs', () => {
+  it('records NO validation-failure diagnostics while compiling the shipped packs (inert-parameter WARNINGS are expected: shipped packs declare inert keys by design)', () => {
     // W59: the ring is already at its cap from the D-47 test above, so this cannot compare
     // a before/after length. It asserts the SHIPPED CONTENT compiles, and separately that no
-    // diagnostic was recorded for any of the eight shipped files - as opposed to the
-    // deliberate shape-gate cases earlier, which are expected to produce diagnostics.
+    // VALIDATION-FAILURE diagnostic was recorded for any of the eight shipped files. A4:
+    // packs declaring inert keys now also record an additive `fault/inert-parameter`
+    // WARNING (errors: [], warnings: [...]) while still loading — that warning is the
+    // intended visibility gain, so this assertion filters to error-bearing records only.
     for (const key of Object.keys(libraryRaw)) compileShipped(key, tail(key));
     for (const key of Object.keys(templateRaw)) compileShipped(key, tail(key));
-    const fromShipped = loaderDiagnostics.filter((d) => d.source.startsWith('test://w59-shipped/'));
+    const fromShipped = loaderDiagnostics.filter(
+      (d) => d.source.startsWith('test://w59-shipped/') && d.errors.length > 0,
+    );
     expect(
       fromShipped,
       `shipped packs must compile clean, got: ${fromShipped
         .map((d) => `${d.source}: ${d.errors.join('; ')}`)
         .join(' | ')}`,
     ).toEqual([]);
+  });
+});
+
+/**
+ * A4 loader wiring: a pack that declares an INERT fault parameter (allow-listed
+ * for its fault, but read by no engine arm) must still LOAD successfully and
+ * record a `fault/inert-parameter` WARNING diagnostic — never a rejection.
+ * Shipped packs declare inert keys by design (see the exported
+ * INERT_FAULT_PARAMETERS table), so a rejection here would break them.
+ *
+ * Ring-cap note: these cases assert by `source` filter (unique source names),
+ * not by a before/after window — the D-47 ring test fills loaderDiagnostics to
+ * its cap, so a window slice is unreliable (see the W59 expectExcluded note).
+ */
+describe('A4: loader records an inert-parameter WARNING and still loads the pack', () => {
+  const clone = (): Record<string, unknown> => structuredClone(VALID_DOC) as Record<string, unknown>;
+
+  const warningsFor = (source: string) =>
+    loaderDiagnostics
+      .filter((d) => d.source === source)
+      .flatMap((d) => d.warnings ?? [])
+      .filter((w) => w.code === 'fault/inert-parameter');
+
+  it('records a fault/inert-parameter warning AND still loads a pack declaring an inert key', () => {
+    const doc = clone();
+    // friction_coeff_initial is inert for RW2_BEARING_DEGRADATION
+    // (INERT_FAULT_PARAMETERS); friction_rate_per_sec is the live key.
+    doc['inject'] = {
+      fault_type: 'RW2_BEARING_DEGRADATION',
+      intensity: 1.0,
+      parameters: { friction_coeff_initial: 0.011, friction_rate_per_sec: 0.0015 },
+    };
+    const source = 'test://a4-inert/warning-and-loads.yaml';
+    const scenario = compileScenario(stringify(doc), source);
+    expect(scenario, 'an inert key must never reject the pack').not.toBeNull();
+    // The inert key still crosses verbatim into the compiled injectParams.
+    expect(scenario!.injectParams).toHaveProperty('friction_coeff_initial', 0.011);
+
+    const warnings = warningsFor(source);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].fault).toBe('RW2_BEARING_DEGRADATION');
+    expect(warnings[0].keys).toEqual(['friction_coeff_initial']);
+    expect(warnings[0].message).toContain('friction_coeff_initial');
+    expect(warnings[0].message).toContain('RW2_BEARING_DEGRADATION');
+
+    // The warning is NOT a validation failure: the record for this source
+    // carries no errors.
+    const records = loaderDiagnostics.filter((d) => d.source === source);
+    expect(records.length).toBeGreaterThanOrEqual(1);
+    for (const record of records) expect(record.errors).toEqual([]);
+  });
+
+  it('records NO fault/inert-parameter warning for a pack without inert keys', () => {
+    const doc = clone();
+    doc['inject'] = {
+      fault_type: 'RW2_BEARING_DEGRADATION',
+      intensity: 1.0,
+      parameters: { friction_rate_per_sec: 0.0015 },
+    };
+    const source = 'test://a4-inert/no-inert-keys.yaml';
+    expect(compileScenario(stringify(doc), source)).not.toBeNull();
+    expect(warningsFor(source)).toEqual([]);
+  });
+
+  it('records NO fault/inert-parameter warning for a pack declaring no parameters at all', () => {
+    const doc = clone();
+    const source = 'test://a4-inert/no-parameters.yaml';
+    expect(compileScenario(stringify(doc), source)).not.toBeNull();
+    expect(warningsFor(source)).toEqual([]);
   });
 });

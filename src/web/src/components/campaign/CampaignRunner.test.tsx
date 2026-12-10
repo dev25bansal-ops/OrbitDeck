@@ -521,7 +521,7 @@ describe('W59 (AUDIT-3) · campaign scenario progression and terminal state', ()
     // Badge shows status, not RUNNING
     const badge = lastRow.querySelector('span.rounded');
     expect(badge).not.toBeNull();
-    expect(badge!.textContent).not.toBe('RUNNING');
+    expect(badge!.textContent).not.toBe('Running');
     expect(badge!.textContent).toBe('Mission Impaired');
   });
 });

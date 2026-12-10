@@ -45,9 +45,9 @@ const nextCycleAnswer = (current: PollResponse): PollResponse => {
 const chipClass = (r: PollResponse): string => {
   switch (r) {
     case 'GO':
-      return 'bg-mcc-nominal border-mcc-nominal text-mcc-void';
+      return 'border-mcc-nominal/40 bg-mcc-nominal/10 text-mcc-nominal';
     case 'NOGO':
-      return 'bg-mcc-critical border-mcc-critical text-mcc-void';
+      return 'border-mcc-critical/40 bg-mcc-critical/10 text-mcc-critical';
     case 'STANDBY':
       return 'bg-transparent border-mcc-caution text-mcc-caution';
     default:
@@ -205,13 +205,13 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
     <section
       data-testid="gonogo-poll"
       aria-label="Go/No-Go status poll"
-      className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`mcc-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4 ${className}`}
     >
       {/* Header: title + rehearsal disclosure + round progress + phase tag */}
-      <header className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <h3 className="text-[11px] font-bold tracking-widest text-mcc-text uppercase truncate">
-            Status Poll — {snap.phase !== 'IDLE' ? snap.roundLabel : label}
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-mcc-line pb-3">
+        <div className="grid gap-1 min-w-0">
+          <h3 className="text-base font-semibold text-mcc-text">
+            Status Poll <span className="font-normal text-mcc-dim">· {snap.phase !== 'IDLE' ? snap.roundLabel : label}</span>
           </h3>
           {/* HONESTY: the answers come from the seeded simulator, not crew.
               Without this marker a screenshot of per-console GO chips read as a
@@ -221,17 +221,17 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
             data-testid="poll-rehearsal"
             title="Simulated poll — answers are rehearsed, not crew responses"
             aria-label="Rehearsal: poll is simulated, not crew responses"
-            className="shrink-0 px-1 py-0.5 rounded border border-mcc-caution/60 bg-mcc-caution/10 text-mcc-caution text-[9px] font-bold tracking-widest"
+            className="text-[13px] text-mcc-dim"
           >
-            REHEARSAL
+            Rehearsal
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {/* A04 m6: progress is a live status; the phase chip announces. */}
           <span
             data-testid="poll-progress"
             role="status"
-            className="text-[10px] text-mcc-dim tabular-nums"
+            className="text-2xl font-mono tabular-nums leading-none text-mcc-text"
             aria-label={`${doneCount} of ${activeConsoles.length} consoles responded`}
           >
             {doneCount}/{activeConsoles.length}
@@ -239,7 +239,7 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
           <span
             data-testid="poll-phase"
             aria-live="polite"
-            className={`px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest ${phaseTag.cls}`}
+            className={`px-2 py-1 rounded-md border text-xs font-semibold ${phaseTag.cls}`}
           >
             {phaseTag.text}
           </span>
@@ -251,14 +251,14 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
         <div
           data-testid="poll-nogo-banner"
           role="alert"
-          className="px-2 py-1 rounded border border-mcc-critical bg-mcc-critical/20 text-mcc-critical text-[10px] font-bold tracking-widest animate-pulse motion-reduce:animate-none"
+          className="px-3 py-2 border-s-2 border-mcc-critical bg-mcc-critical/10 text-mcc-critical text-sm font-semibold"
         >
           NOGO — {nogoCallsigns.join(' / ')} — POLL HELD
         </div>
       )}
 
       {/* Console roster */}
-      <ul className="flex flex-col gap-1" aria-label="Console roster">
+      <ul className="mcc-inset divide-y divide-mcc-line" aria-label="Console roster">
         {activeConsoles.map((c) => {
           const r = snap.responses[c.id] ?? 'PENDING';
           const isCurrent = c.id === currentId;
@@ -271,27 +271,25 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
                 onClick={() => cycleRow(c.id, r)}
                 aria-current={isCurrent ? 'step' : undefined}
                 title={polling ? 'Click to cycle GO → NOGO → STANDBY (manual override)' : undefined}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded border text-left transition-colors ${
+                className={`w-full flex items-center gap-2 border-s-2 px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info ${
                   isCurrent
-                    ? 'border-mcc-info bg-mcc-info/10 ring-1 ring-mcc-info/40'
-                    : 'border-mcc-line bg-mcc-panel2'
-                } ${polling ? 'hover:bg-mcc-void cursor-pointer' : 'cursor-default opacity-90'}`}
+                    ? 'border-mcc-info bg-mcc-info/10'
+                    : 'border-transparent'
+                } ${polling ? 'hover:bg-mcc-panel2 cursor-pointer' : 'cursor-default'}`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isCurrent ? 'bg-mcc-info animate-pulse motion-reduce:animate-none' : 'bg-mcc-line'
+                    isCurrent ? 'bg-mcc-info' : 'bg-mcc-line'
                   }`}
                   aria-hidden="true"
                 />
-                <span className="w-16 shrink-0 text-[11px] font-bold tracking-widest text-mcc-text">
-                  {c.callsign}
-                </span>
-                <span className="flex-1 min-w-0 truncate text-[9px] text-mcc-dim uppercase">
-                  {c.role}
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-semibold text-mcc-text">{c.callsign}</span>
+                  <span className="block break-words text-xs text-mcc-dim">{c.role}</span>
                 </span>
                 <span
                   data-testid={`poll-chip-${c.id}`}
-                  className={`shrink-0 px-2 py-1 rounded border text-[10px] font-bold tracking-widest min-w-[64px] text-center transition-colors ${chipClass(r)}`}
+                  className={`shrink-0 px-2 py-1 rounded-md border text-xs font-semibold min-w-17 text-center transition-colors ${chipClass(r)}`}
                 >
                   {r}
                 </span>
@@ -302,34 +300,26 @@ export const GoNoGoPoll: React.FC<GoNoGoPollProps> = ({
       </ul>
 
       {/* Controls */}
-      <div className="flex items-stretch gap-1.5">
+      <div className="flex flex-wrap items-stretch gap-2">
         <button
           type="button"
           data-testid="poll-begin-btn"
           onClick={begin}
           disabled={polling}
-          className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
-            polling
-              ? 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
-              : 'border-mcc-nominal/60 bg-mcc-nominal/10 text-mcc-nominal hover:bg-mcc-nominal/20'
-          }`}
+          className="od-control od-control-primary flex-1"
         >
           <Play className="w-3 h-3" aria-hidden="true" />
-          BEGIN POLL
+          Begin poll
         </button>
         <button
           type="button"
           data-testid="poll-stop-btn"
           onClick={stop}
           disabled={!polling}
-          className={`flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
-            polling
-              ? 'border-mcc-critical/60 bg-mcc-critical/10 text-mcc-critical hover:bg-mcc-critical/20'
-              : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
-          }`}
+          className="od-control flex-1"
         >
           <Square className="w-3 h-3" aria-hidden="true" />
-          STOP
+          Stop
         </button>
       </div>
     </section>

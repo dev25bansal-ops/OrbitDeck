@@ -32,6 +32,13 @@ import type { MissionEvent } from '../sim/branchSimulator';
 import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 import { resolveScenarioFault } from '../scenarios/faultRouting';
+// Hardening iter-3 (2026-12-10): the 'console' AAR formula is single-sourced in
+// scenarios/scoring.ts (A11 MINOR-8). This store previously inlined a copy that
+// was arithmetically identical EXCEPT it lacked scoring.ts's non-finite guard:
+// `Math.max(0, Math.min(100, NaN))` is NaN, which would put an un-signable
+// score into the certificate hash input. Delegating keeps every finite-input
+// score byte-identical and maps non-finite to the honest floor (0).
+import { computeFdirScore } from '../scenarios/scoring';
 import { showToast } from '../utils/toast';
 import { audioManager } from '../utils/audioManager';
 import { getTwinTransport, TwinTransport } from '../sim/twinTransport';
@@ -1104,13 +1111,13 @@ class TwinStore {
     const avgOperator = DEFAULT_AAR_BASELINE.average_operator_time_seconds;
     const baselineBasis = DEFAULT_AAR_BASELINE.basis;
 
-    const timePenalty = Math.max(0, 0.5 * (elapsed - expert));
-    const incompletePenalty = 5 * Math.max(0, totalSteps - stepsDone);
-    const rejectionPenalty = 10 * rejected;
-    const healthBonus = (s.globalHealth / 100) * 15;
-    const rawScore = Math.round(
-      Math.max(0, Math.min(100, 100 - timePenalty - incompletePenalty - rejectionPenalty + healthBonus))
-    );
+    const rawScore = computeFdirScore('console', {
+      elapsedSeconds: elapsed,
+      expertSeconds: expert,
+      missedSteps: totalSteps - stepsDone,
+      rejectedCommands: rejected,
+      globalHealth: s.globalHealth,
+    });
 
     const status: AARRecord['status'] =
       stepsDone < totalSteps ? 'Mission Impaired'

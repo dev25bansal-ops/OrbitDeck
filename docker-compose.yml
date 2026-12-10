@@ -105,6 +105,9 @@ services:
       context: .
       dockerfile: Dockerfile
       target: web
+      args:
+        # Public Vite input; a change requires rebuilding the web image.
+        VITE_PILOT_CONTACT_EMAIL: "${VITE_PILOT_CONTACT_EMAIL:-}"
     image: orbitdeck-web:local
     ports:
         - "8080:80"

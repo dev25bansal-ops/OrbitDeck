@@ -253,7 +253,7 @@ describe('rehearsal disclosure (the simulator is product behaviour, so it must s
     expect(header).toBeTruthy();
     // Visible text in the header: a screenshot can carry it off the page even
     // when no title attribute can.
-    expect(header.textContent).toContain('REHEARSAL');
+    expect(header.textContent).toMatch(/rehearsal/i);
     // The marker must carry a SIMULATED claim too (accessible name and title),
     // so the status-poll is unmistakably a rehearsal to AT and on hover.
     const marker = screen.getByTestId('poll-rehearsal');
@@ -409,7 +409,7 @@ describe('simulated poll (seeded round 1: GO, GO, NOGO, GO, GO, STANDBY)', () =>
 
     const banner = screen.getByTestId('poll-nogo-banner');
     expect(banner.getAttribute('role')).toBe('alert');
-    expect(banner.classList.contains('animate-pulse')).toBe(true);
+    expect(banner.classList.contains('border-mcc-critical')).toBe(true); // steady severity marker
     expect(bannerText()).toBe('NOGO — EPS — POLL HELD');
     expect(markedRows().length).toBe(1);
     expect(row('eps').getAttribute('aria-current')).toBe('step');
@@ -550,12 +550,12 @@ describe('manual override cycle (GO → NOGO → STANDBY)', () => {
     expect(chip('flight').classList.contains('text-mcc-dim')).toBe(true); // PENDING
     openRound();
     fireEvent.click(row('flight'));
-    expect(chip('flight').classList.contains('bg-mcc-nominal')).toBe(true); // GO
+    expect(chip('flight').classList.contains('text-mcc-nominal')).toBe(true); // GO
     fireEvent.click(row('flight'));
-    expect(chip('flight').classList.contains('bg-mcc-critical')).toBe(true); // NOGO
+    expect(chip('flight').classList.contains('text-mcc-critical')).toBe(true); // NOGO
     fireEvent.click(row('flight'));
     expect(chip('flight').classList.contains('border-mcc-caution')).toBe(true); // STANDBY
-    expect(chip('eps').classList.contains('bg-mcc-nominal')).toBe(false); // untouched
+    expect(chip('eps').classList.contains('text-mcc-nominal')).toBe(false); // untouched
   });
 });
 

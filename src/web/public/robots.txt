@@ -1,2 +1,5 @@
+# No production domain / sitemap URL is configured yet (pre-launch builds).
+# At launch, add a "Sitemap: <real-production-origin>/sitemap.xml" line here
+# with the real origin. Do not point it at the example.com placeholder.
 User-agent: *
 Allow: /

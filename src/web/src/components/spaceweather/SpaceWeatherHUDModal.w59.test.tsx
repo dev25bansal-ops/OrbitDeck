@@ -33,6 +33,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import type { SatelliteState } from '../../types/satellite';
+import { Modal } from '../layout/Modal';
 import { SpaceWeatherHUDModal } from './SpaceWeatherHUDModal';
 
 const store = vi.hoisted(() => ({
@@ -90,7 +91,11 @@ function spaceWeather(overrides: Record<string, unknown> = {}) {
 }
 
 function renderHud(state: SatelliteState = spaceWeather()) {
-  return render(<SpaceWeatherHUDModal state={state} onClose={() => undefined} />);
+  return render(
+    <Modal title="Space weather and orbital environment">
+      <SpaceWeatherHUDModal state={state} onClose={() => undefined} />
+    </Modal>,
+  );
 }
 
 function text(): string {
@@ -133,10 +138,21 @@ describe('W59 — the modal makes no claim the app cannot back', () => {
   });
 });
 
-describe('W59 — the feed badge names the four states it can actually distinguish', () => {
-  it('says CONNECTING before the first successful poll', () => {
+describe('W59 — the feed badge distinguishes poll and data states', () => {
+  it('says CONNECTING before the first poll finishes', () => {
     renderHud();
     expect(text()).toContain('CONNECTING…');
+  });
+
+  it.each([
+    { consecutiveFailures: 1, stale: false },
+    { consecutiveFailures: 2, stale: true },
+  ])('reports no live data after $consecutiveFailures failed cold-start poll(s)', ({ consecutiveFailures, stale }) => {
+    store.feed = { live: false, stale, consecutiveFailures, lastSuccessAt: null, datasetsMissing: false };
+    renderHud();
+    expect(text()).toContain('NO LIVE DATA — RETRYING');
+    expect(text()).not.toContain('CONNECTING…');
+    expect(text()).not.toContain('FEED STALE');
   });
 
   it('says FEED STALE, naming the last successful poll, when polling has degraded', () => {
@@ -316,12 +332,12 @@ describe('W59 — derived classifications follow the live values', () => {
 
   it('keeps the SAA banner and the decay-rate absence honest', () => {
     renderHud(spaceWaterInSAA());
-    expect(text()).toContain('CAUTION: SATELLITE INSIDE SOUTH ATLANTIC ANOMALY');
+    expect(text()).toContain('Caution: satellite inside South Atlantic Anomaly');
     cleanup();
     renderHud();
-    expect(text()).toContain('SAA STATUS: OUTSIDE RADIATION BELT BOUNDARY');
+    expect(text()).toContain('SAA status: outside radiation belt boundary');
     // Decay rate has no feed at all — must stay "not available", never a fabricated rate.
-    expect(text()).toContain('ORBITAL DECAY RATE');
+    expect(text()).toContain('Orbital decay rate');
     expect(text()).toContain('not available from current feed');
   });
 });
@@ -336,16 +352,18 @@ describe('SpaceWeatherHUDModal — dark MCC surface, focus rings, and responsive
     const { container } = renderHud(spaceWaterInSAA());
     const dialog = container.querySelector('[role="dialog"]') as HTMLElement;
     expect(dialog).toBeTruthy();
-    expect(dialog.className).toContain('bg-black/70');
+    expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(dialog.querySelector('.od-dialog-backdrop > .od-dialog-surface')).toBeTruthy();
     expect(dialog.innerHTML).not.toMatch(/\b(bg-white|bg-slate-50|bg-slate-100|bg-slate-200|rounded-2xl)\b/);
     expect(dialog.querySelector('.bg-mcc-panel')).toBeTruthy();
 
     const closeBtn = dialog.querySelector('button[aria-label="Close space weather monitor"]') as HTMLButtonElement;
     expect(closeBtn).toBeTruthy();
-    expect(closeBtn.className).toContain('focus-visible:ring-2');
-    expect(closeBtn.className).toContain('focus-visible:ring-mcc-accent');
+    expect(closeBtn.classList.contains('od-icon-button')).toBe(true);
+    expect(closeBtn.tabIndex).toBe(0);
 
-    const kpiGrid = dialog.querySelector('.grid.grid-cols-1.sm\\:grid-cols-2');
-    expect(kpiGrid).toBeTruthy();
+    const kpiGrid = dialog.querySelector('[aria-label="Environmental readings"] dl');
+    expect(kpiGrid?.classList.contains('grid-cols-1')).toBe(true);
+    expect(kpiGrid?.classList.contains('sm:grid-cols-3')).toBe(true);
   });
 });

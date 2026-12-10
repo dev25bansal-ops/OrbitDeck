@@ -98,7 +98,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.B))
+            if (Input.GetKeyDown(KeyCode.B) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.B))
             {
                 ToggleTorquers();
             }

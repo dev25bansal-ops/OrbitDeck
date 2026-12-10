@@ -517,15 +517,32 @@ export async function getRoomConnection(): Promise<RoomSocket> {
     bindCoreHandlers(s);
     installWakeListeners();
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Room connect timed out')), 10_000);
-      s.once('connect', () => {
+      const cleanup = () => {
         clearTimeout(timer);
+        s.off('connect', onConnect);
+        s.off('connect_error', onConnectError);
+      };
+      const onConnect = () => {
+        cleanup();
         resolve();
-      });
-      s.once('connect_error', (err) => {
-        clearTimeout(timer);
+      };
+      const onConnectError = (err: Error) => {
+        cleanup();
         reject(err);
-      });
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        // Rejecting alone leaves Socket.IO trying in the background. Retire
+        // this attempt before a manual retry can install a second socket.
+        if (socket === s) {
+          socket = null;
+          s.removeAllListeners();
+          s.disconnect();
+        }
+        reject(new Error('Room connect timed out'));
+      }, 10_000);
+      s.on('connect', onConnect);
+      s.on('connect_error', onConnectError);
     });
     if (generation !== connectionGeneration) {
       s.disconnect();
@@ -540,10 +557,10 @@ export async function getRoomConnection(): Promise<RoomSocket> {
   // The unconditional `connecting = null` used to live here, and it erased work
   // this attempt did not start. The ordering makes that reachable on an ordinary
   // expired-token handshake: `bindCoreHandlers(s)` above installs the persistent
-  // `connect_error` handler BEFORE the `s.once('connect_error', reject)` below, so
+  // `connect_error` handler BEFORE the handshake rejection listener below, so
   // on a handshake failure the persistent handler fires FIRST — it nulls
   // `connecting`, bumps the generation, and kicks off a rebuild whose promise it
-  // assigns to `connecting` (P_B). The `once` listener then rejects this attempt
+  // assigns to `connecting` (P_B). The handshake listener then rejects this attempt
   // (P_A), whose `finally` ran unconditionally and set `connecting = null`,
   // orphaning the in-flight P_B.
   //

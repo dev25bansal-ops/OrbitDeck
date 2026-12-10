@@ -149,7 +149,7 @@ namespace OrbitDeck.SrdViewer
         private void Update()
         {
             // [X]: Trigger Manual RCS Thruster Burn
-            if (Input.GetKeyDown(KeyCode.X))
+            if (Input.GetKeyDown(KeyCode.X) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.X))
             {
                 TriggerManualBurn(1.5f);
             }

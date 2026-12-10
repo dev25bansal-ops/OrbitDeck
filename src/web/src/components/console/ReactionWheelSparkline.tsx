@@ -61,25 +61,23 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
     ? history[lastIdx].rw2_amps
     : null;
 
-  // A07 MAJOR-6: dark MCC conversion mirroring ReactionWheelChart (same
-  // panel surface, same header labels — the Suspense fallback must be
-  // visually identical to the chunk it stands in for).
   return (
-    <div className="bg-mcc-panel p-3 border border-mcc-line shadow-sm">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-mono font-bold text-mcc-text flex items-center space-x-1.5">
-          <Activity className="w-3.5 h-3.5 text-mcc-info" />
-          <span>REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)</span>
-        </span>
-        {/* RATE-CAPTION (audit 2026-12-01): this header claimed "10 Hz Telemetry Streaming",
-            but `history` is sampled once per MISSION second into a 30-point window
-            (TelemetryDashboard.tsx:167-205, cap 30) — the claim overstated the true rate by
-            10x. It now states the real cadence and window. */}
-        <span className="text-[10px] font-mono text-mcc-dim">1 Hz · 30-sample window</span>
+    <div className="mcc-inset min-w-0 p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <Activity className="size-4 shrink-0 text-mcc-faint" aria-hidden="true" />
+          Reaction wheel motor current (A)
+        </h3>
+        <span className="text-xs text-mcc-dim">30-sample window · 1 Hz nominal</span>
       </div>
-      <div className="h-44 w-full flex items-center justify-center">
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mcc-dim">
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-mcc-nominal" aria-hidden="true" />RW-1</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-mcc-critical" aria-hidden="true" />RW-2</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dotted border-mcc-crew" aria-hidden="true" />RW-3</span>
+      </div>
+      <div className="h-52 min-w-0 w-full flex items-center justify-center">
         {n === 0 ? (
-          <span className="text-[10px] font-mono text-mcc-dim animate-pulse">ACQUIRING TELEMETRY…</span>
+          <span className="text-sm text-mcc-dim">Acquiring telemetry…</span>
         ) : (
           <svg
             viewBox={`0 0 ${w} ${h}`}
@@ -88,12 +86,12 @@ export const ReactionWheelSparkline: React.FC<{ history: ChartPoint[] }> = ({ hi
             aria-label="Reaction wheel current sparkline (full chart loading)"
           >
             {/* nominal RW-1 / RW-3 */}
-            <path d={line('rw1_amps')} fill="none" stroke="#059669" strokeWidth="1.5" />
-            <path d={line('rw3_amps')} fill="none" stroke="#0284c7" strokeWidth="1.5" />
+            <path d={line('rw1_amps')} fill="none" stroke="#059669" className="stroke-mcc-nominal" strokeDasharray="5 2" strokeWidth="1.5" />
+            <path d={line('rw3_amps')} fill="none" stroke="#0284c7" className="stroke-mcc-crew" strokeDasharray="1.5 2" strokeWidth="1.5" />
             {/* fault channel RW-2 */}
-            <path d={line('rw2_amps')} fill="none" stroke="#dc2626" strokeWidth="2" />
+            <path d={line('rw2_amps')} fill="none" stroke="#dc2626" className="stroke-mcc-critical" strokeWidth="2" />
             {rw2Latest !== null && (
-              <text x={w - pad} y={Math.max(10, y(rw2Latest))} textAnchor="end" fontSize="9" fill="#dc2626" fontFamily="monospace">
+              <text x={w - pad} y={Math.max(10, y(rw2Latest))} textAnchor="end" fontSize="9" fill="#dc2626" className="fill-mcc-critical" fontFamily="monospace">
                 RW-2 {rw2Latest.toFixed(2)}A
               </text>
             )}

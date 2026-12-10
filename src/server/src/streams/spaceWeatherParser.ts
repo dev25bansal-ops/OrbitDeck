@@ -119,7 +119,13 @@ export function parseKpRows(data: unknown): KpSample[] {
  * non-numeric.
  */
 export function parseKpLatest(data: unknown): number | null {
-  if (!Array.isArray(data) || data.length < 2) return null;
+  if (!Array.isArray(data) || data.length === 0) return null;
+  // BUG-4 fix: the length guard is form-aware. Form 1 (string[][]) leads with a header row,
+  // so a one-row payload is header-only and carries no sample. Form 2 (object array) has no
+  // header — every row is data — so a single-sample payload is legitimate and its value is
+  // the honest read. The old blanket `length < 2` rejected Form 2 one-sample responses
+  // outright (tripwire: streams.test.ts). parseKpRows already gates this way.
+  if (Array.isArray(data[0]) && data.length < 2) return null;
   // K6R-25: the cell extraction now lives in readKpCell, shared with the
   // row parser pollKp uses, so the two cannot drift apart again.
   return toKpNumber(readKpCell(data[data.length - 1], data[0]));
@@ -151,7 +157,15 @@ export function parseXrayLatest(data: unknown): XraySample | null {
   if (!latest || typeof latest !== 'object') return null;
 
   const obj = latest as Record<string, unknown>;
-  const val = toFiniteNumber(obj.flux ?? obj.observed_flux);
+  // A6 sweep: prefer `flux`, else fall back to `observed_flux`. The fallback
+  // must fire on ANY non-numeric primary (string 'n/a', '', …), not only on
+  // null/undefined — `obj.flux ?? obj.observed_flux` let a present-but-unusable
+  // flux shadow a measured observed_flux and answer null. This mirrors the
+  // selection pollXray/pollF107 already apply to the same fields in
+  // liveStreams.ts (`typeof r.flux === 'number' ? r.flux : r.observed_flux`),
+  // so both readers of the feed agree. Genuinely unusable stays null.
+  const primary = toFiniteNumber(obj.flux);
+  const val = primary ?? toFiniteNumber(obj.observed_flux);
   if (val === null) return null;
   return { fluxClass: classifyXray(val), fluxMagnitude: val };
 }

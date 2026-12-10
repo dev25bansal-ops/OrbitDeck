@@ -225,3 +225,82 @@ describe('resolveInjectIntensity', () => {
     expect(resolveInjectIntensity({ intensity: Number.NaN })).toBe(1.0);
   });
 });
+
+// A4 hardening wave: surfacing the inert keys must not strip them. The 13 keys
+// the twin does not read (INERT_FAULT_PARAMETERS in faultRouting.ts, pinned in
+// src/scenarios/faultRouting.test.ts) still cross the scenario/physics boundary
+// exactly as before — this suite pins the compiled and resolved shapes so the
+// diagnostic can never silently become a filter.
+describe('A4: inert keys still compile and resolve byte-identically', () => {
+  it('compileInjectBlock carries inert keys verbatim in numericParams', () => {
+    const compiled = compileInjectBlock({
+      fault_type: 'RW2_BEARING_DEGRADATION',
+      onset_time_s: 12,
+      intensity: 1.5,
+      parameters: {
+        friction_coeff_initial: 0.011,
+        friction_coeff_terminal: 0.085,
+        friction_rate_per_sec: 0.01,
+      },
+    });
+    expect(compiled).toEqual({
+      faultType: 'RW2_BEARING_DEGRADATION',
+      onsetTimeS: 12,
+      intensity: 1.5,
+      numericParams: {
+        friction_coeff_initial: 0.011,
+        friction_coeff_terminal: 0.085,
+        friction_rate_per_sec: 0.01,
+      },
+    });
+  });
+
+  it('compileInjectBlock keeps a propulsion pack declaring only the inert key', () => {
+    const compiled = compileInjectBlock({
+      fault_type: 'PROPULSION_OVERPRESSURE',
+      parameters: { burst_threshold_bar: 26 },
+    });
+    expect(compiled.faultType).toBe('PROPULSION_OVERPRESSURE');
+    expect(compiled.numericParams).toEqual({ burst_threshold_bar: 26 });
+  });
+
+  it('resolveScenarioFault carries inert keys verbatim in injectParams', () => {
+    const r = resolveScenarioFault({
+      id: 'SCN-ADCS-01',
+      faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      injectParams: {
+        internal_short_resistance_ohm: 0.5,
+        exothermic_heating_rate_c_per_sec: 2.5,
+        terminal_temperature_c: 180,
+        voltage_decay_rate_v_per_sec: 0.8,
+      },
+    });
+    expect(r.fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(r.usedAuthoredFault).toBe(true);
+    expect(r.intensity).toBe(1.0);
+    expect(r.injectParams).toEqual({
+      internal_short_resistance_ohm: 0.5,
+      exothermic_heating_rate_c_per_sec: 2.5,
+      terminal_temperature_c: 180,
+      voltage_decay_rate_v_per_sec: 0.8,
+    });
+  });
+
+  it('resolveScenarioFault on the library path still gates by the resolved fault', () => {
+    const r = resolveScenarioFault({
+      id: 'SCN-PROP-04',
+      injectParams: {
+        burst_threshold_bar: 26,
+        pressure_ramp_rate_bar_per_sec: 0.42,
+        tracked_stars_drop_to: 3,
+      },
+    });
+    expect(r.fault).toBe('PROPULSION_OVERPRESSURE');
+    expect(r.usedAuthoredFault).toBe(false);
+    expect(r.intensity).toBe(1.0);
+    expect(r.injectParams).toEqual({
+      burst_threshold_bar: 26,
+      pressure_ramp_rate_bar_per_sec: 0.42,
+    });
+  });
+});

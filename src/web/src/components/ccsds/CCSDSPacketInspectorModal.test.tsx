@@ -274,6 +274,11 @@ describe('CCSDS inspector — dark MCC palette and responsive layout', () => {
     expect(select.className).toContain('focus-visible:ring-mcc-accent');
     expect(select.className).not.toContain('focus:outline-none');
 
+    // Keyboard users can focus the named table scroll region independently of the details.
+    const tableRegion = screen.getByRole('region', { name: 'CCSDS packet table' });
+    expect(tableRegion.tabIndex).toBe(0);
+    expect(tableRegion.querySelector('table')).not.toBeNull();
+
     // The side-by-side columns collapse to one column below lg.
     expect(container.querySelector('.flex-col.lg\\:flex-row')).not.toBeNull();
     expect(container.querySelector('.w-full.lg\\:w-7\\/12')).not.toBeNull();

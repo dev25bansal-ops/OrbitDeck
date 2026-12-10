@@ -56,6 +56,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Modal } from '../layout/Modal';
 import type { MutableRefObject } from 'react';
 import type {
   BatteryCellState,
@@ -274,7 +275,11 @@ const BASE: SatelliteState = {
     status: 'nominal',
   },
   solarArrays: [array('Port', 160), array('Starboard', 158)],
-  thermalNodes: [node('RW_BOX', 25), node('BAT', 22), node('OBC', 24), node('OBC', 24), node('OBC', 24)],
+  // Q13 fixture correction: this array previously held OBC three times and omitted
+  // PAYLOAD/TX_S_BAND, so every tick silently fed the 18.2/34.2 nominal seeds for the
+  // two missing nodes — the fabrication Q13 removes. The complete node set below
+  // mirrors the engine seed (physicsEngine.ts getInitialNominalState).
+  thermalNodes: [node('OBC', 28.5), node('BAT', 21.6), node('PAYLOAD', 18.2), node('RW_BOX', 23.5), node('TX_S_BAND', 34.2)],
   rf: {
     txPowerDbm: 30,
     rxSignalDbm: -90,
@@ -597,6 +602,17 @@ describe('K4-46 the 400 ms detection tick reads the latest committed state', () 
 });
 
 // ─── ENH-08 operator threshold decision (extra pin, not one of the six ids) ──
+it('exposes exactly one dialog and keeps its controls in the shared modal', () => {
+  const { container } = render(
+    <Modal title="NASA Flight Data Trained Machine Learning Anomaly Detector">
+      <MLAnomalyMonitorModal state={BASE} ringBufferRef={{ current: new TelemetryRingBuffer(600, 32) }} onClose={() => undefined} />
+    </Modal>,
+  );
+  expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  const dialog = screen.getByRole('dialog', { name: 'NASA Flight Data Trained Machine Learning Anomaly Detector' });
+  expect(dialog.contains(screen.getByRole('button', { name: 'Close NASA ML anomaly monitor' }))).toBe(true);
+});
+
 describe('ENH-08 slider moves the z-score fallback decision line, not the model verdict', () => {
   const scoreCell = () => screen.getByText('50.0%');
 
@@ -655,7 +671,7 @@ describe('W59 (ML-LABEL-1) both federated honesty labels are actually RENDERED',
     expect(text).toContain('Privacy label: privacy noise sigma=1e-4, not formal differential privacy.');
     // It sits next to the block that describes the mechanism, so the operator reads the
     // claim and its limit in the same place.
-    expect(text).toContain('FEDERATED LEARNING (ROOM-SCOPED ROUNDS)');
+    expect(text).toContain('Federated learning (room-scoped rounds)');
   });
 
   it('renders the round disclaimer as a badge, not only as a code comment', () => {
@@ -702,7 +718,7 @@ describe('W59 (ML-EVAL-2) Evaluation Evidence tab renders each level from its ow
 
     fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
     expect(screen.queryByLabelText('Anomaly detection threshold (z-score fallback mode)')).toBeNull();
-    expect(document.body.textContent ?? '').toContain('Subsystem-Level Operating Points');
+    expect(document.body.textContent ?? '').toContain('Subsystem operating points');
 
     fireEvent.click(screen.getByRole('button', { name: /Real-Time Monitor/ }));
     expect(screen.getByLabelText('Anomaly detection threshold (z-score fallback mode)')).toBeTruthy();
@@ -733,6 +749,11 @@ describe('W59 (ML-EVAL-2) Evaluation Evidence tab renders each level from its ow
 
     // The per-channel block names itself; if it never renders, nothing below is asserted.
     expect(document.body.textContent ?? '').toContain('Per-Channel Evaluation');
+    const channelSections = document.querySelectorAll('details');
+    expect(channelSections.length).toBeGreaterThan(0);
+    expect(Array.from(channelSections).every((section) => !section.open)).toBe(true);
+    for (const section of channelSections) fireEvent.click(section.querySelector('summary')!);
+    expect(Array.from(channelSections).every((section) => section.open)).toBe(true);
 
     const rows = Array.from(document.querySelectorAll('tbody tr')).filter((r) =>
       /^[A-Z]-\d+$/.test((r.querySelector('td')?.textContent ?? '').trim()),
@@ -847,51 +868,13 @@ describe('W59 · an unreadable detector reading is reported as absent, not inven
 
   const TITLES = ['ADCS Attitude Model', 'EPS Power Model', 'Thermal Control Model'];
 
-  /**
-   * A card-resolving element per subsystem title, for assertions about card TEXT and badges
-   * (which are safe to read from a shared ancestor). NOTE it resolves by substring match to a
-   * shared ANCESTOR, so it must NOT be used for per-card structural counts — see
-   * `subsystemCard` for that.
-   */
-  const cardsOf = (container: HTMLElement): HTMLElement[] => {
-    const text = container.textContent ?? '';
-    return TITLES.map((title) => {
-      if (!text.includes(title)) throw new Error(`no ${title} card rendered`);
-      const hit = Array.from(container.querySelectorAll('div')).find(
-        (d) => (d.textContent ?? '').includes(title) && d.querySelector('strong'),
-      );
-      if (!hit) throw new Error(`could not resolve the ${title} card`);
-      return hit;
-    });
-  };
-
-  /**
-   * The subsystem's OWN card, located by the card's own className signature
-   * (`p-4 rounded-xl border shadow-sm`) rather than by walking the title's ancestors.
-   *
-   * `cardsOf` resolves by substring match and returns a shared ANCESTOR of all three cards,
-   * so `querySelectorAll` against it also finds the other cards' tracks (measured: 3). Each
-   * card is pinned here individually so its OWN bar track can be asserted.
-   *
-   * The title is still checked against the returned element, so a card that renders the
-   * right chrome with the wrong subsystem's content fails rather than passing silently.
-   */
+  /** Resolve the article itself so one subsystem cannot satisfy another’s assertions. */
   const subsystemCard = (container: HTMLElement, title: string): HTMLElement => {
-    const cards = Array.from(container.querySelectorAll<HTMLElement>('div')).filter(
-      (d) =>
-        d.className.includes('p-4') &&
-        d.className.includes('rounded-xl') &&
-        d.className.includes('shadow-sm') &&
-        d.className.includes('space-y-2.5'),
-    );
-    const own = cards.find((d) => (d.textContent ?? '').includes(title));
-    if (!own) {
-      throw new Error(
-        `could not resolve the ${title} card (found ${cards.length} subsystem cards)`,
-      );
-    }
+    const own = container.querySelector<HTMLElement>(`article[aria-label="${title}"]`);
+    if (!own) throw new Error(`could not resolve the ${title} card`);
     return own;
   };
+  const cardsOf = (container: HTMLElement): HTMLElement[] => TITLES.map(title => subsystemCard(container, title));
 
   /**
    * The bar TRACK elements belonging to `card` itself. The dark MCC palette draws
@@ -1102,5 +1085,158 @@ describe('W60 (ML-DATE-SPREAD) the evaluation caption must not present one model
 
     expect(body).toContain('Computed 2026-09-05 against the test split');
     expect(body).not.toContain('different dates');
+  });
+});
+
+// ─── Queue #13: absent subsystems are WITHHELD, never fed nominal seeds ───────
+describe('Q13 an absent subsystem is withheld from inference, not fed nominal inputs', () => {
+  const cardOf = (container: HTMLElement, title: string): HTMLElement => {
+    const own = container.querySelector<HTMLElement>(`article[aria-label="${title}"]`);
+    if (!own) throw new Error(`could not resolve the ${title} card`);
+    return own;
+  };
+  const subsystemsOf = (call: number): string[] =>
+    (ticks[call] ?? []).map((r) => r.subsystem);
+  const vectorOf = (call: number, sub: string): number[] | undefined =>
+    ticks[call]?.find((r) => r.subsystem === sub)?.telemetryValues;
+  const badgesOf = (card: HTMLElement): string[] =>
+    Array.from(card.querySelectorAll('span'))
+      .map((s) => s.textContent?.trim() ?? '')
+      .filter((t) => t.length > 0);
+  const cardText = (card: HTMLElement): string =>
+    (card.textContent ?? '').replace(/\s+/g, ' ');
+
+  it('withholds ADCS when RW-2 is absent and still infers EPS + THERMAL that tick', async () => {
+    const { container } = mountModal({ ...BASE, reactionWheels: [] });
+    await tick(400);
+    // RED pre-fix: ADCS reached the batch carrying the fabricated seeds
+    // 0.38 A / 24.1 °C / 1800 rpm and produced a verdict about a wheel that is not there.
+    expect(subsystemsOf(0)).toEqual(['POWER_EPS', 'THERMAL']);
+    expect(vectorOf(0, 'ADCS')).toBeUndefined();
+    // EPS vector is byte-identical to the all-present tick (fixture cell 2: 4.1 V / 22 °C).
+    expect(vectorOf(0, 'POWER_EPS')).toEqual([28.1, 3.7, 4.1, 22, 91, 160]);
+
+    const adcs = cardOf(container, 'ADCS Attitude Model');
+    expect(cardText(adcs)).toContain('INSUFFICIENT DATA');
+    expect(cardText(adcs)).toContain('RW-2 absent');
+    expect(badgesOf(adcs).filter((t) => t === 'NOMINAL' || t === 'ANOMALY DETECTED')).toHaveLength(0);
+  });
+
+  it('withholds EPS when battery cell 2 is absent and still infers ADCS + THERMAL', async () => {
+    const state: SatelliteState = {
+      ...BASE,
+      battery: { ...BASE.battery, cells: BASE.battery.cells.filter((c) => c.id !== 2) },
+    };
+    const { container } = mountModal(state);
+    await tick(400);
+    // RED pre-fix: EPS reached the batch carrying fabricated 4.12 V / 21.8 °C for cell 2.
+    expect(subsystemsOf(0)).toEqual(['ADCS', 'THERMAL']);
+    expect(vectorOf(0, 'POWER_EPS')).toBeUndefined();
+
+    const eps = cardOf(container, 'EPS Power Model');
+    expect(cardText(eps)).toContain('INSUFFICIENT DATA');
+    expect(cardText(eps)).toContain('cell 2 absent');
+    expect(badgesOf(eps).filter((t) => t === 'NOMINAL' || t === 'ANOMALY DETECTED')).toHaveLength(0);
+  });
+
+  it('withholds THERMAL when the PAYLOAD node is absent', async () => {
+    const state: SatelliteState = {
+      ...BASE,
+      thermalNodes: BASE.thermalNodes.filter((n) => n.id !== 'PAYLOAD'),
+    };
+    const { container } = mountModal(state);
+    await tick(400);
+    // RED pre-fix: the PAYLOAD slot silently carried the 18.2 °C nominal seed.
+    expect(subsystemsOf(0)).toEqual(['ADCS', 'POWER_EPS']);
+    expect(vectorOf(0, 'THERMAL')).toBeUndefined();
+
+    const thermal = cardOf(container, 'Thermal Control Model');
+    expect(cardText(thermal)).toContain('INSUFFICIENT DATA');
+    expect(cardText(thermal)).toContain('PAYLOAD absent');
+  });
+
+  it('withholds THERMAL when the TX_S_BAND node is absent', async () => {
+    const state: SatelliteState = {
+      ...BASE,
+      thermalNodes: BASE.thermalNodes.filter((n) => n.id !== 'TX_S_BAND'),
+    };
+    const { container } = mountModal(state);
+    await tick(400);
+    // RED pre-fix: the TX_S_BAND slot silently carried the 34.2 °C nominal seed.
+    expect(subsystemsOf(0)).toEqual(['ADCS', 'POWER_EPS']);
+
+    const thermal = cardOf(container, 'Thermal Control Model');
+    expect(cardText(thermal)).toContain('INSUFFICIENT DATA');
+    expect(cardText(thermal)).toContain('TX_S_BAND absent');
+  });
+
+  it('clears a stale ADCS verdict the tick after RW-2 drops out', async () => {
+    const view = mountModal();
+    await tick(400);
+    expect(cardText(cardOf(view.container, 'ADCS Attitude Model'))).toContain('NOMINAL');
+
+    view.rerender(
+      <MLAnomalyMonitorModal
+        state={{ ...BASE, reactionWheels: [] }}
+        ringBufferRef={{ current: new TelemetryRingBuffer(600, 32) }}
+        onClose={() => undefined}
+      />,
+    );
+    await tick(400);
+
+    // RED pre-fix: the second tick still sent the nominal-seeded ADCS vector and the
+    // card kept showing the previous live verdict as if it were current.
+    expect(subsystemsOf(1)).toEqual(['POWER_EPS', 'THERMAL']);
+    const adcs = cardOf(view.container, 'ADCS Attitude Model');
+    expect(cardText(adcs)).toContain('INSUFFICIENT DATA');
+    expect(cardText(adcs)).not.toContain('50.0%');
+    expect(badgesOf(adcs).filter((t) => t === 'NOMINAL' || t === 'ANOMALY DETECTED')).toHaveLength(0);
+  });
+
+  it('calls no inference at all when every monitored subsystem input is absent', async () => {
+    const state: SatelliteState = {
+      ...BASE,
+      reactionWheels: [],
+      battery: { ...BASE.battery, cells: BASE.battery.cells.filter((c) => c.id !== 2) },
+      thermalNodes: [],
+    };
+    const { container } = mountModal(state);
+    await tick(400);
+    // RED pre-fix: one batch carrying three fully-fabricated vectors.
+    expect(batchCallCount()).toBe(0);
+    for (const title of ['ADCS Attitude Model', 'EPS Power Model', 'Thermal Control Model']) {
+      expect(cardText(cardOf(container, title)), title).toContain('INSUFFICIENT DATA');
+    }
+  });
+
+  it('sends byte-identical vectors for the all-present tick (every value distinct from every nominal seed)', async () => {
+    const state: SatelliteState = {
+      ...BASE,
+      reactionWheels: [wheel({ currentDrawAmps: 0.55, temperatureC: 31.5, speedRpm: 2200 })],
+      attitude: { ...BASE.attitude, ratesDegS: [0.11, 0.22, 0.33] },
+      battery: {
+        ...BASE.battery,
+        busVoltageV: 27.9,
+        totalCurrentAmps: 4.2,
+        stateOfChargePct: 77,
+        cells: [{ ...cell(2), voltageV: 3.97, temperatureC: 27.3 }],
+      },
+      thermalNodes: [
+        node('OBC', 26.5),
+        node('BAT', 20.5),
+        node('PAYLOAD', 17.5),
+        node('RW_BOX', 29.5),
+        node('TX_S_BAND', 36.5),
+      ],
+    };
+    mountModal(state);
+    await tick(400);
+
+    expect(subsystemsOf(0)).toEqual(['ADCS', 'POWER_EPS', 'THERMAL']);
+    expect(vectorOf(0, 'ADCS')).toEqual([0.55, 31.5, 0.11, 0.22, 0.33, 2200]);
+    expect(vectorOf(0, 'POWER_EPS')).toEqual([27.9, 4.2, 3.97, 27.3, 77, 160]);
+    const thermal = vectorOf(0, 'THERMAL');
+    expect(thermal?.slice(0, 5)).toEqual([26.5, 20.5, 17.5, 29.5, 36.5]);
+    expect(thermal?.[5]).toBeCloseTo(1, 9); // 1e-12 kg/m³ × 1e12
   });
 });

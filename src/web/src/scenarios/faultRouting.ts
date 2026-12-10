@@ -74,21 +74,21 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
  * re-measured 2026-11-26 (wave 13, after the G2 SENSOR_RAIL_DROPOUT arm landed).
- * The twin DOES take a params argument: physicsEngine.ts:587
+ * The twin DOES take a params argument: physicsEngine.ts:605
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
- * and :562 stores a copy on the active fault, which the arms read as
+ * and :612 stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
  * 10 of the 23 keys below are read today, each at the line cited:
- *   friction_rate_per_sec          -> physicsEngine.ts:1338
- *   tracked_stars_drop_to          -> physicsEngine.ts:1440
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1461
- *   terminal_pressure_bar          -> physicsEngine.ts:1462
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1490
- *   link_down_to_db                -> physicsEngine.ts:1491
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1530
- *   bus_voltage_floor_v            -> physicsEngine.ts:1531
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1569
- *   sensor_temp_floor_c            -> physicsEngine.ts:1570
+ *   friction_rate_per_sec          -> physicsEngine.ts:1382
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1484
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1505
+ *   terminal_pressure_bar          -> physicsEngine.ts:1506
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1534
+ *   link_down_to_db                -> physicsEngine.ts:1535
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1574
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1575
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1613
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1614
  * The other 13 are allow-listed but INERT - they clear the loader gate and reach the
  * twin, and no arm reads them, so a pack that configures one looks configured and is
  * not. RW2: friction_coeff_initial, friction_coeff_terminal, motor_torque_constant_kt,
@@ -96,7 +96,7 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * no params key at all): internal_short_resistance_ohm,
  * exothermic_heating_rate_c_per_sec, terminal_temperature_c,
  * voltage_decay_rate_v_per_sec. STAR_TRACKER: corrupted_pattern_matching,
- * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1212`
+ * quaternion_noise_sigma. PROPULSION: burst_threshold_bar. Note the trap: `:1383`
  * hardcodes `Math.min(0.085, 0.011 + ...)` - the same numbers the shipped pack
  * declares for friction_coeff_initial/friction_coeff_terminal - so that pack agrees
  * with the twin by coincidence of value, not by being read. This is NEW-FRICT-1 from
@@ -108,6 +108,13 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * the size of the reduction that was proposed, not a claim about today's 10 live keys.)
  * Behaviour is pinned by tests/unit/faultRouting.test.ts; this partition and these
  * ten citations are pinned by src/scenarios/faultRouting.test.ts.
+ *
+ * A4 hardening wave: the inert half of this partition is also stated in code as
+ * INERT_FAULT_PARAMETERS below (13 keys by fault), so a diagnostic can name the
+ * declared-but-unread keys instead of prose having to. The table is read-only —
+ * nothing in the compile/resolve paths consults it, and removing a key from it
+ * (because the twin started reading it) must be accompanied by the citation
+ * above moving into the live list, which the scraper tests enforce.
  *
  * The cited lines above MOVED on 2026-10-05: physicsEngine.ts gained the RW-2 FOD
  * debounce re-arm (DEFECT-1), which added ~20 lines above the RW-2 arm. The
@@ -166,6 +173,52 @@ export const SUPPORTED_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, rea
 };
 
 /**
+ * A4: the inert half of the ENGINE CONSUMPTION partition above, stated in code.
+ * These 13 keys are allow-listed in SUPPORTED_FAULT_PARAMETERS, so they clear
+ * the loader gate and reach the twin — and no arm of the twin reads them, so a
+ * pack that declares one looks configured and is not. The other 10 keys are
+ * the live half (each cited at its `fault.params.<key>` line above); the
+ * scraper tests in src/scenarios/faultRouting.test.ts pin that SUPPORTED minus
+ * INERT is exactly the set the engine text reads.
+ *
+ * ADDITIVE ONLY: nothing in the compile/resolve paths consults this table.
+ * Inert keys keep crossing the boundary verbatim (pinned by
+ * tests/unit/faultRouting.test.ts) — surfacing drift is a diagnostic's job,
+ * not a filter's. When the twin learns to read a key, delete it here, add
+ * its `key -> physicsEngine.ts:NNN` citation to the comment above, and the
+ * partition tests fail until BOTH changes land together.
+ */
+export const INERT_FAULT_PARAMETERS: Readonly<Record<SupportedFaultType, readonly string[]>> = {
+  RW2_BEARING_DEGRADATION: [
+    'friction_coeff_initial',
+    'friction_coeff_terminal',
+    'motor_torque_constant_kt',
+    'thermal_coupling_c_per_amp',
+    'noise_variance_rpm',
+    'current_ripple_amps',
+  ],
+  BATTERY_CELL2_THERMAL_RUNAWAY: [
+    'internal_short_resistance_ohm',
+    'exothermic_heating_rate_c_per_sec',
+    'terminal_temperature_c',
+    'voltage_decay_rate_v_per_sec',
+  ],
+  STAR_TRACKER_LOCK_LOSS: [
+    'corrupted_pattern_matching',
+    'quaternion_noise_sigma',
+  ],
+  PROPULSION_OVERPRESSURE: [
+    'burst_threshold_bar',
+  ],
+  // G2: both keys are read by the engine arm — no inert keys.
+  COMMS_LINK_LOSS: [],
+  // G2: both keys are read by the engine arm — no inert keys.
+  POWER_RAIL_FAILURE: [],
+  // G2: both keys are read by the engine arm — no inert keys.
+  SENSOR_RAIL_DROPOUT: [],
+};
+
+/**
  * Keys that are NOT per-fault parameters and always pass the allow-list: `intensity` is
  * a first-class field of the inject block (read by resolveInjectIntensity and carried on
  * every compiled scenario), not a fault-arm parameter.
@@ -187,6 +240,59 @@ export function unknownFaultParameterKeys(
   return Object.keys(injectParams ?? {})
     .filter((key) => !allowed.has(key) && !ALWAYS_ALLOWED_INJECT_PARAM_KEYS.has(key))
     .sort();
+}
+
+/**
+ * A4: allow-listed keys the resolved fault declares that the twin never reads
+ * (INERT_FAULT_PARAMETERS), sorted for stable diagnostics. Mirrors
+ * unknownFaultParameterKeys exactly: returns [] when no fault resolves (an
+ * unresolved fault has no contract), for null/undefined params, and when only
+ * live keys are declared. Pure and read-only — declaring an inert key is a
+ * diagnostics finding, never a compile/resolve behaviour change.
+ */
+export function inertFaultParameterKeys(
+  faultType: unknown,
+  injectParams?: Record<string, unknown> | null,
+): string[] {
+  const fault = normalizeFaultType(faultType);
+  if (!fault) return [];
+  const inert = new Set<string>(INERT_FAULT_PARAMETERS[fault]);
+  return Object.keys(injectParams ?? {})
+    .filter((key) => inert.has(key))
+    .sort();
+}
+
+/**
+ * A4: structured form of inertFaultParameterKeys, in the same shape family as
+ * FaultNotSelectedProblem below: `code` is the stable machine token a caller
+ * branches on, `message` is human text naming the fault and keys, `keys` is
+ * the sorted offending set. Returns null when no inert keys are declared.
+ * Not yet wired into loader.ts — that is a deliberate follow-up ticket so this
+ * wave stays zero-behaviour-change.
+ */
+export interface InertFaultParameterProblem {
+  readonly code: 'fault/inert-parameter';
+  readonly message: string;
+  /** The normalized fault whose inject block declared inert keys. */
+  readonly fault: SupportedFaultType;
+  /** Declared keys the twin does not read, sorted. */
+  readonly keys: readonly string[];
+}
+
+export function inertFaultParameterProblem(
+  faultType: unknown,
+  injectParams?: Record<string, unknown> | null,
+): InertFaultParameterProblem | null {
+  const fault = normalizeFaultType(faultType);
+  if (!fault) return null;
+  const keys = inertFaultParameterKeys(fault, injectParams);
+  if (keys.length === 0) return null;
+  return {
+    code: 'fault/inert-parameter',
+    message: `Inject parameters ${keys.join(', ')} are not read by the twin for ${fault}; the fault will run without them.`,
+    fault,
+    keys,
+  };
 }
 
 /**

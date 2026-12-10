@@ -36,18 +36,11 @@
  * literals, no `as unknown as`; every negative claim is measured against a non-empty corpus
  * first, per the rule that a scan matching nothing must fail loudly rather than pass vacuously.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AfterActionReviewModal } from './AfterActionReviewModal';
+import { SAMPLE_AAR_RECORD } from '../../data/sampleAarRecord';
 import type { AARRecord } from '../../types/satellite';
-
-// `canvas-confetti` reaches for a 2D context and an animation frame the moment the score
-// crosses the celebration threshold. jsdom has neither, and the effect runs on MOUNT, so
-// every test below would otherwise fail in the module under test rather than at the
-// assertion. Mocked at the boundary: the CALL is still asserted below, so the celebration
-// behaviour is observed rather than stubbed away.
-const confetti = vi.hoisted(() => vi.fn());
-vi.mock('canvas-confetti', () => ({ default: confetti }));
 
 const record = (overrides: Partial<AARRecord> = {}): AARRecord => ({
   scenarioId: 'SCN-ADCS-01',
@@ -88,7 +81,6 @@ const mountAar = (aar: AARRecord, props: Partial<{ onClose: () => void; onRestar
     />,
   );
 
-beforeEach(() => confetti.mockReset());
 afterEach(() => {
   cleanup();
   document.getElementById('orbitdeck-toast-root')?.remove();
@@ -333,55 +325,35 @@ describe('I8 · the debrief wears the cockpit palette, exactly like the converte
     ).toEqual([]);
   });
 
-  it('paints the converted shell: mcc-panel surfaces, panel2 header/footer, square corners', () => {
+  it('uses shared dark chrome, a distinct reading area, and one primary action', () => {
     const { container } = mountAar(record());
-
-    // The shell reads exactly like FlightOpsRulebookModal.tsx: token surfaces, the
-    // strong hairline, the 70 % backdrop — no rounded shell corners.
-    const shell = container.querySelector('.fixed.inset-0.z-50');
+    const shell = container.querySelector('.fixed.inset-0.z-50.od-dialog-backdrop');
     expect(shell).not.toBeNull();
-    expect(shell!.className).toContain('bg-black/70');
-    expect(shell!.className).toContain('backdrop-blur-sm');
-
-    const panel = container.querySelector('.bg-mcc-panel');
-    expect(panel, 'the modal shell is not painted with bg-mcc-panel').not.toBeNull();
-    expect(panel!.className).toContain('border-mcc-line-strong');
-    expect(panel!.className).toContain('text-mcc-text');
-    expect(panel!.className).not.toMatch(/rounded/);
-
-    // Header and footer are the raised tier and the token hairline, like the reference.
-    const html = container.innerHTML;
-    expect(html).toContain('bg-mcc-panel2');
-    expect(html).toContain('border-mcc-line');
-
-    // The muted text tiers come from the ladder, not slate.
-    expect(html).toContain('text-mcc-dim');
-    expect(html).toContain('text-mcc-faint');
+    expect(shell!.querySelector('.od-dialog-surface > .od-dialog-header')).not.toBeNull();
+    expect(shell!.querySelector('.evidence-body .evidence-metrics')).not.toBeNull();
+    const primary = screen.getByRole('button', { name: 'View Official Certificate' });
+    expect(primary.closest('footer')).not.toBeNull();
+    expect(container.querySelectorAll('.od-control-primary')).toHaveLength(1);
+    expect(primary.classList.contains('od-control-primary')).toBe(true);
   });
 
-  it('merges the forced-synthetic badge and the status semantics onto the ladder', () => {
-    // The synthetic-run badge and every status colour are the severity ladder now:
-    // amber → mcc-caution, emerald → mcc-nominal, sky/indigo → mcc-info/mcc-crew,
-    // rose → mcc-critical. One fixture per semantic is enough — the sweep above
-    // already proves no raw palette class survives anywhere in the tree.
-    mountAar(record({ isSynthetic: true }));
-    const html = document.body.innerHTML;
-    expect(html).toContain('bg-mcc-caution/15');
-    expect(html).toContain('text-mcc-caution');
-    expect(html).toContain('text-mcc-nominal');
-    expect(html).toContain('text-mcc-info');
-    expect(html).toContain('text-mcc-critical');
+  it('styles status from the record rather than interpreting every result as nominal', () => {
+    const mounted = mountAar(record({ isSynthetic: true }));
+    expect(screen.getByText('SYNTHETIC — DEMO RUN').classList.contains('text-mcc-caution')).toBe(true);
+    expect(screen.getByText('Status: Recovered').classList.contains('text-mcc-nominal')).toBe(true);
+    mounted.unmount();
+    mountAar(record({ status: 'Loss of Vehicle' }));
+    expect(screen.getByText('Status: Loss of Vehicle').classList.contains('text-mcc-critical')).toBe(true);
   });
 
-  it('puts a focus-visible ring on every one of the four controls', () => {
+  it('keeps all four keyboard controls on the shared focus styling', () => {
     mountAar(record());
     const buttons = screen.getAllByRole('button');
     expect(buttons).toHaveLength(4);
-    for (const b of buttons) {
-      expect(
-        b.className,
-        `control "${b.getAttribute('aria-label') ?? b.textContent}" has no focus ring`,
-      ).toContain('focus-visible:ring-mcc-accent');
+    for (const button of buttons) {
+      expect(button.matches('.od-control, .od-icon-button')).toBe(true);
+      expect(button.tabIndex).toBe(0);
+      expect(button.className).not.toContain('outline-none');
     }
   });
 });
@@ -434,15 +406,19 @@ describe('W59 · every operator-visible number traces to a record field', () => 
     expect(text).not.toContain('no telecommands were rejected');
   });
 
-  it('celebrates a passing score and does not celebrate a failing one', async () => {
-    const { unmount } = mountAar(record({ score: 91 }));
-    // canvas-confetti is now dynamically imported, so the call is async.
-    await waitFor(() => expect(confetti).toHaveBeenCalledTimes(1));
-    unmount();
+  it('distinguishes a recovered run from an impaired run in the report summary', () => {
+    const checkOutcome = (aar: AARRecord, tone: string) => {
+      const mounted = mountAar(aar);
+      const summary = within(screen.getByRole('region', { name: 'Run outcome' }));
+      const score = summary.getByText('Operator Readiness Score', { selector: 'dt' });
+      const scoreText = score.parentElement?.querySelector('dd')?.textContent?.trim();
+      expect(scoreText).toBe(`${aar.score} / 100`);
+      expect(summary.getByText(`Status: ${aar.status}`).classList.contains(tone)).toBe(true);
+      return mounted;
+    };
 
-    mountAar(record({ score: 40 }));
-    await waitFor(() => expect(confetti).toHaveBeenCalledTimes(1)); // unchanged by the low score
-    cleanup();
+    checkOutcome(record({ score: 91, status: 'Recovered' }), 'text-mcc-nominal').unmount();
+    checkOutcome(record({ score: 40, status: 'Mission Impaired' }), 'text-mcc-caution');
   });
 });
 // ─── durability of THIS run ──────────────────────────────────────────────────
@@ -480,6 +456,30 @@ describe('durability — the panel reports what actually happened to the record'
     // The short id is what a reviewer cites; the full uuid is not shown.
     expect(text).toContain('835ad16b');
     vi.doUnmock('../../state/twinStore');
+  });
+
+  it.each([
+    { persist: null, control: 'Saving record…' },
+    { persist: { ok: true, id: '835ad16b-aaaa-bbbb-cccc-1234567890ab', storedAt: '2026-11-30T04:00:00Z' }, control: 'Stored run:' },
+  ])('shows $control for a real record but never for the worked example', async ({ persist, control }) => {
+    withPersist(persist);
+    try {
+      vi.resetModules();
+      const { AfterActionReviewModal: Fresh } = await import('./AfterActionReviewModal');
+      const ordinary = record({ score: 71 });
+      const { rerender } = render(<Fresh record={ordinary} onClose={noop} onRestart={noop} />);
+      expect(renderedText()).toContain(control);
+      expect(renderedText()).not.toContain('Display only');
+
+      rerender(<Fresh record={SAMPLE_AAR_RECORD} onClose={noop} onRestart={noop} />);
+      const text = renderedText();
+      expect(text).toContain(SAMPLE_AAR_RECORD.scenarioTitle);
+      expect(text).toContain('SYNTHETIC — DEMO RUN');
+      expect(text).not.toMatch(/Saving record|Stored run:|835ad16b/);
+      expect(text).toContain('Display only — not stored');
+    } finally {
+      vi.doUnmock('../../state/twinStore');
+    }
   });
 
   it('says plainly that a run with no gateway was NOT stored', async () => {

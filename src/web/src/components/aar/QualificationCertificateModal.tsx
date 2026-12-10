@@ -1,3 +1,4 @@
+import './evidence-report.css';
 import React, { useState } from 'react';
 import {
   Award, Download, X, Printer, ShieldCheck
@@ -29,7 +30,7 @@ import { baselineQualifier } from './aarEvaluatorObservations';
 
 export const QualificationCertificateModal: React.FC<QualificationCertificateModalProps> = ({
   record,
-  operatorName = 'Flight Controller Trainee (DPIIT Pilot Cohort)',
+  operatorName = 'Unnamed rehearsal participant',
   onClose,
 }) => {
   // I12 fix: Date.now in render is impure — move to lazy initializer + memoize formatted date.
@@ -203,14 +204,14 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       y += gap;
     };
 
-    centeredLine('ORBITDECK AEROSPACE TECHNOLOGIES PVT. LTD.', 10, 'bold', 14);
+    centeredLine('ORBITDECK SIMULATOR TRAINING RECORD', 10, 'bold', 14);
     if (record.isSynthetic) {
       centeredLine('SYNTHETIC — DEMO RUN — NOT A QUALIFICATION', 14, 'bold', 22);
     }
     centeredLine('Certificate of FDIR Operational Competency', 20, 'bold', 28);
-    centeredLine('This certifies that', 11, 'normal', 22);
+    centeredLine('Automated evaluation - not an external accreditation.', 11, 'normal', 22);
     centeredLine(sanitizePdfName(operatorName), 15, 'bold', 22);
-    centeredLine('has completed the FDIR rehearsal scenario', 11, 'normal', 22);
+    centeredLine('Recorded for the simulated exercise', 11, 'normal', 22);
     centeredLine(record.scenarioTitle, 13, 'bold', 30);
 
     const cells: Array<[string, string]> = [
@@ -248,7 +249,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       // W59 (NAN-4): same for the score/reaction/recovery cells — the artifact the operator
       // keeps must carry the same "this was not measured" statement the page does.
       ...(figuresNote ? [figuresNote] : []),
-      'Evaluator: Automated evaluation (OrbitDeck Aerospace)',
+      'Evaluator: Automated evaluation (OrbitDeck)',
       verificationHash ? `Verification Hash: SHA-256 ${verificationHash}` : 'Verification Hash: unavailable',
     ];
     footerLines.forEach((text) => {
@@ -376,67 +377,28 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-mcc-void/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="certificate-print-root bg-mcc-panel border border-mcc-line-strong text-mcc-text max-w-3xl w-full flex flex-col overflow-hidden shadow-2xl font-mono text-xs max-h-[92vh] overflow-y-auto">
-        {/* Top Action Toolbar */}
-        <div className="bg-mcc-panel2 px-6 py-3.5 border-b border-mcc-line-strong flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center space-x-2 text-mcc-text">
-            <Award className="w-5 h-5 text-mcc-nominal" />
-            <span className="font-bold text-sm">SPACE OPERATIONS QUALIFICATION RECORD</span>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface certificate-print-root max-h-[92dvh] w-full max-w-3xl min-w-0 overflow-y-auto">
+        <header className="od-dialog-header flex items-start justify-between gap-3 px-4 py-4 sm:px-7 print:hidden">
+          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+            <div className="evidence-kicker flex items-center gap-2"><Award className="size-4 shrink-0" aria-hidden="true" /> Training evidence</div>
+            <h2 className="evidence-heading">Qualification record</h2>
           </div>
+          <button type="button" onClick={onClose} aria-label="Close qualification certificate" className="od-icon-button shrink-0">
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </header>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={printCertificate}
-              aria-label="Print qualification certificate"
-              className="print-hidden px-3 py-1 bg-mcc-panel hover:bg-mcc-panel2 text-mcc-text border border-mcc-line-strong flex items-center space-x-1.5 transition font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <Printer className="w-3.5 h-3.5 text-mcc-dim" />
-              <span>Print</span>
-            </button>
-            <button
-              onClick={exportCertificate}
-              aria-label="Download qualification certificate"
-              className="print-hidden px-3.5 py-1 bg-mcc-info hover:brightness-110 text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export PDF</span>
-            </button>
-            <button
-              onClick={exportSignedCertificate}
-              disabled={signing}
-              aria-label="Download RS256-signed verification bundle"
-              className="print-hidden px-3.5 py-1 bg-mcc-nominal hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{signing ? 'Signing…' : 'Signed export'}</span>
-            </button>
-            <button
-              onClick={onClose}
-              aria-label="Close qualification certificate"
-              className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Printable Official Certificate Body */}
-        <div className="certificate-print-body p-8 bg-gradient-to-b from-slate-50 via-white to-slate-50 border-4 border-double border-slate-300 m-4 rounded-xl space-y-6 text-center text-slate-800 relative overflow-hidden shadow-sm">
-          {/* Subtle Watermark Stamp */}
-          <div className="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
-            <Award className="w-96 h-96 text-sky-600" />
-          </div>
-
+        <div className="certificate-print-body evidence-paper mx-4 my-4 space-y-5 rounded-lg border border-brief-line bg-brief-sheet p-4 text-sm leading-relaxed text-brief-ink [overflow-wrap:anywhere] sm:mx-7 sm:my-6 sm:p-7">
           {/* Org Header */}
           <div className="space-y-1">
-            <div className="text-[10px] text-sky-700 font-extrabold uppercase tracking-widest">
-              OrbitDeck Aerospace Technologies Pvt. Ltd. · StartupTN Spacetech Sandbox
+            <div className="text-[13px] font-semibold text-brief-mark">
+              OrbitDeck · Simulator training record
             </div>
-            <h1 className="text-xl font-serif font-black tracking-wide text-slate-900 uppercase">
+            <h1 className="text-xl font-semibold leading-tight sm:text-2xl">
               Certificate of FDIR Operational Competency
             </h1>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-sm text-brief-muted">
               {/* W59 (ISS-14): the old line read "Verified in accordance with
                   NASA NTRS 20100035175 & Space Flight Resource Management (SFRM)
                   Protocol". Nothing in this repo is verified in accordance with
@@ -450,67 +412,57 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           </div>
 
           {/* Operator Name Banner */}
-          <div className="py-3 border-y border-slate-200 bg-white/70 rounded-lg">
+          <div className="space-y-1 border-y border-brief-line py-3">
             {record.isSynthetic && (
-              <span role="alert" style={{ display: 'inline-block', background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', borderRadius: 6, padding: '2px 10px', fontWeight: 800, marginBottom: 8 }}>
+              <span role="alert" className="mb-2 inline-block rounded-md border border-amber-700 px-2 py-1 text-[13px] font-semibold text-amber-900">
                 SYNTHETIC — DEMO RUN — NOT A QUALIFICATION
               </span>
             )}
-            <p className="text-[11px] text-slate-500">This record shows that</p>
-            <h2 className="text-lg font-bold text-emerald-700 font-sans tracking-wide mt-0.5">
+            <p className="text-sm text-brief-muted">Rehearsal participant</p>
+            <h2 className="text-lg font-semibold">
               {operatorName}
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              has demonstrated in this run the anomaly detection, isolation, and recovery steps recorded for the
+            <p className="text-sm text-brief-muted mt-0.5">
+              These results apply only to this simulated exercise.
             </p>
-            <p className="text-xs font-bold text-sky-800 font-mono mt-0.5">
-              Scenario: {record.scenarioTitle}
-            </p>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <p className="font-semibold text-brief-ink">Scenario: {record.scenarioTitle}</p>
+              <p className="text-brief-muted">Result: <strong className="text-brief-ink">{record.status}</strong></p>
+            </div>
           </div>
 
-          {/* Quantitative Performance Score Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
-            <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <span className="text-[9px] text-slate-500 font-bold block">EVALUATION SCORE</span>
-              <span className="text-xl font-black text-emerald-700">{scoreText} / 100</span>
-            </div>
-            <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <span className="text-[9px] text-slate-500 font-bold block">REACTION TIME</span>
-              <span className="text-xl font-black text-sky-700">{reactionText}</span>
-            </div>
-            <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <span className="text-[9px] text-slate-500 font-bold block">TOTAL RECOVERY</span>
-              <span className="text-xl font-black text-slate-800">{recoveryText}</span>
-            </div>
-            <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
-              <span className="text-[9px] text-slate-500 font-bold block">SUBSYSTEM INTEGRITY</span>
-              <span className="text-xl font-black text-emerald-700">{integrityText}</span>
-            </div>
-          </div>
+          <dl className="evidence-metrics">
+            <div><dt>Evaluation score</dt><dd className="evidence-value text-lg">{scoreText} / 100</dd></div>
+            <div><dt>Reaction time</dt><dd className="evidence-value text-lg">{reactionText}</dd></div>
+            <div><dt>Total recovery</dt><dd className="evidence-value text-lg">{recoveryText}</dd></div>
+            <div><dt>Subsystem integrity</dt><dd className="evidence-value text-lg">{integrityText}</dd></div>
+          </dl>
 
           {/* W59 (NAN-3): stated explicitly, never left implicit — an operator reading
               the grid must be able to tell an absent reading from a subsystem that
               measured zero. Same wording contract as the sibling debrief panel (NAN-2),
               which had already been fixed for this exact record field. */}
           {integrityNote && (
-            <p className="text-[10px] text-amber-700/90 text-left">{integrityNote}</p>
+            <p className="text-[13px] text-amber-900">{integrityNote}</p>
           )}
           {/* W59 (NAN-4): the same "this was not measured" statement for the score,
               reaction and recovery cells — see `figuresNote`. */}
           {figuresNote && (
-            <p className="text-[10px] text-amber-700/90 text-left">{figuresNote}</p>
+            <p className="text-[13px] text-amber-900">{figuresNote}</p>
           )}
 
           {/* Verification Signatures & Digital Hashes */}
-          <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left text-[10px] text-slate-600">
-            <div className="sm:max-w-[60%]">
-              <div>Issued: <strong className="text-slate-900">{issueDate}</strong></div>
+          <div className="flex flex-col justify-between gap-4 border-t border-brief-line pt-4 text-[13px] text-brief-muted sm:flex-row sm:items-end">
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-semibold text-brief-ink">Verification details</h3>
+              <div>Certificate ID: <strong className="evidence-value text-brief-ink">{certNumber}</strong></div>
+              <div>Issued: <strong className="text-brief-ink">{issueDate}</strong></div>
               {/* FEAT-4: real SHA-256 over the canonical record JSON (WebCrypto); "unavailable"
                   when crypto.subtle is missing — never a fabricated hash like the old
                   "SHA256-{certNumber}" derived from a Date.now() slice. */}
               <div className="break-all">
                 Verification Hash:{' '}
-                <strong className="text-slate-900 font-mono">
+                <strong className="evidence-value text-brief-ink">
                   {verificationHash ? `SHA-256 ${verificationHash}` : 'unavailable'}
                 </strong>
               </div>
@@ -523,7 +475,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
                   its benchmark, which is the planning estimate the record carries. */}
               <div>
                 Validation Basis:{' '}
-                <strong className="text-sky-800 font-semibold">
+                <strong className="font-semibold text-brief-ink">
                   {/* W59: `baselineQualifier` already opens with the words this line wants
                       ("planning estimate …" / "basis not stated …"), so prefixing a literal
                       "Planning estimate" duplicated the word — the line rendered "Planning
@@ -537,17 +489,42 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
               </div>
             </div>
 
-            {/* FEAT-4: evaluator is automation, not a signed human name. */}
-            <div className="text-right space-y-1 shrink-0">
-              <div className="w-36 border-b border-slate-400 pb-1 text-center font-serif italic text-slate-800 font-bold">
-                Automated evaluation
-              </div>
-              <div className="text-[9px] text-slate-500 text-center">
-                Automated Evaluation System<br />OrbitDeck Aerospace
-              </div>
-            </div>
+            <p className="max-w-40 border-s-2 border-brief-line ps-3">
+              <strong className="block text-brief-ink">Automated Evaluation System</strong>
+              OrbitDeck
+            </p>
           </div>
         </div>
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-mcc-line px-4 py-3 sm:px-7 print:hidden">
+          <p className="max-w-[38ch] text-[13px] text-mcc-dim">Signed export requires a stored run and gateway signing keys. The record hash is a separate browser check.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={printCertificate}
+              aria-label="Print qualification certificate"
+              className="print-hidden od-control"
+            >
+              <Printer className="size-4" aria-hidden="true" />
+              <span>Print</span>
+            </button>
+            <button
+              onClick={exportCertificate}
+              aria-label="Download qualification certificate"
+              className="print-hidden od-control od-control-primary"
+            >
+              <Download className="size-4" aria-hidden="true" />
+              <span>Export PDF</span>
+            </button>
+            <button
+              onClick={exportSignedCertificate}
+              disabled={signing}
+              aria-label="Download RS256-signed verification bundle"
+              className="print-hidden od-control"
+            >
+              <ShieldCheck className="size-4" aria-hidden="true" />
+              <span>{signing ? 'Signing…' : 'Signed export'}</span>
+            </button>
+          </div>
+        </footer>
       </div>
     </div>
   );

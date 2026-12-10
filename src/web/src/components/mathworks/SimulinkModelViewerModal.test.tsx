@@ -43,6 +43,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { FOD_THRESHOLDS, isFodBatteryEmergency, isFodBatteryWarning } from '@shared/fodThresholds';
 import { THRESHOLDS } from '../../sim/physicsEngine';
+import { Modal } from '../layout/Modal';
 import { SimulinkModelViewerModal } from './SimulinkModelViewerModal';
 
 /** The rendered table row for one parameter symbol, keyed off the symbol cell. */
@@ -150,6 +151,24 @@ describe('W60 (SIMU-PARAM) the bus parameter table states the engine thresholds'
     expect(shown, `V_bus threshold did not state a voltage: "${text}"`).not.toBeNull();
     expect(Number(shown?.[1])).toBe(FOD_THRESHOLDS.eps.bus.criticalV);
   });
+
+  /**
+   * A5/#9 (literal-caption drift batch): the RW motor nominal LOW end used to be a
+   * hardcoded `0.38` in JSX while the shared FOD table publishes
+   * `nominalMinAmps` (0.35) and `nominalMaxAmps` (0.45). The rendered band must be
+   * read from the shared constants so it cannot drift from the flight rule again.
+   * RED on revert to the hardcoded `0.38 - 0.45 A` bytes: the low end disagrees.
+   */
+  it('states the RW motor nominal band from the shared FOD constants', () => {
+    openParametersTab();
+    const text = nominalCell('I_RW_motor (Current)');
+
+    const shown = text.match(/([\d.]+)\s*-\s*([\d.]+)\s*A/);
+    expect(shown, `I_RW_motor nominal band did not state a range: "${text}"`).not.toBeNull();
+
+    expect(Number(shown?.[1])).toBe(FOD_THRESHOLDS.adcs.rwCurrent.nominalMinAmps);
+    expect(Number(shown?.[2])).toBe(FOD_THRESHOLDS.adcs.rwCurrent.nominalMaxAmps);
+  });
 });
 
 describe('W60 (SIMU-ROADMAP) the codegen tab does not overclaim', () => {
@@ -164,6 +183,9 @@ describe('W60 (SIMU-ROADMAP) the codegen tab does not overclaim', () => {
     openParametersTab();
     // The tab header states what the table is.
     expect(screen.getByText(/Active Bus Parameter Set/i)).not.toBeNull();
+    const tableRegion = screen.getByRole('region', { name: 'Bus parameter thresholds table' });
+    expect(tableRegion.tabIndex).toBe(0);
+    expect(tableRegion.querySelector('table')).not.toBeNull();
     // Every row names the Simulink block it corresponds to, so a reader can trace each
     // figure back to the model rather than taking it as an FOD rule.
     for (const symbol of ['mu_bearing (Friction Coeff)', 'P_tx_sband (RF Power)']) {
@@ -187,6 +209,12 @@ describe('W60 (SIMU-ROADMAP) the codegen tab does not overclaim', () => {
 });
 
 describe('W60 (SIMU-LIFECYCLE) tab roving, close and unmount', () => {
+  it('keeps the named dialog boundary with the shared wrapper', () => {
+    const title = 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture';
+    render(<Modal title={title}><SimulinkModelViewerModal onClose={() => undefined} /></Modal>);
+    expect(screen.getAllByRole('dialog')).toEqual([screen.getByRole('dialog', { name: title })]);
+  });
+
   it('exposes exactly one tabbable tab — the selected one', () => {
     render(<SimulinkModelViewerModal onClose={() => undefined} />);
     const tabs = screen.getAllByRole('tab');

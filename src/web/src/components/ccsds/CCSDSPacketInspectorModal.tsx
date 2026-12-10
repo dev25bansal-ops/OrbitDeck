@@ -71,16 +71,16 @@ const PacketRow = React.memo(({ pkt, isSelected, onSelect }: PacketRowProps) => 
   <tr key={pkt.packetId} tabIndex={0} aria-selected={isSelected} aria-label={`Inspect packet ${pkt.apidName}, APID 0x${pkt.apid.toString(16).toUpperCase()}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}`}
     onClick={() => onSelect(pkt)}
     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(pkt); } }}
-    className={`cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent ${isSelected ? 'bg-mcc-info/15 text-mcc-text font-bold' : pkt.hasAnomaly ? 'bg-mcc-critical/10 hover:bg-mcc-critical/20 text-mcc-text' : 'hover:bg-mcc-panel2 text-mcc-dim hover:text-mcc-text'}`}>
-                    <td className="p-2 text-mcc-text font-mono whitespace-nowrap">{pkt.timestamp}</td>
-    <td className="p-2 font-bold text-mcc-info whitespace-nowrap">0x{pkt.apid.toString(16).toUpperCase()}</td>
-    <td className="p-2 truncate max-w-[180px] font-semibold text-mcc-text">{pkt.apidName}</td>
-                    <td className="p-2 text-mcc-faint whitespace-nowrap">#{pkt.sequenceCount}</td>
-                    <td className="p-2 whitespace-nowrap">
-      {!pkt.crcPassed ? (<span className="text-mcc-critical text-[10px] flex items-center space-x-1 font-bold"><AlertTriangle className="w-3 h-3" /><span>CRC FAIL</span></span>)
-        : pkt.hasAnomaly === null ? (<span className="text-mcc-caution text-[10px] font-bold">UNVERIFIED</span>)
-        : pkt.hasAnomaly ? (<span className="text-mcc-critical text-[10px] flex items-center space-x-1 font-bold animate-pulse"><AlertTriangle className="w-3 h-3" /><span>ANOMALY</span></span>)
-        : (<span className="text-mcc-nominal text-[10px] flex items-center space-x-1 font-bold"><CheckCircle2 className="w-3 h-3 text-mcc-nominal" /><span>VALID</span></span>)}
+    className={`cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent ${isSelected ? 'bg-mcc-info/15 text-mcc-text' : 'text-mcc-dim hover:bg-mcc-panel2'}`}>
+    <td className={`border-l-2 px-2 py-2.5 font-mono tabular-nums whitespace-nowrap text-mcc-text ${isSelected ? 'border-mcc-info' : 'border-transparent'}`}>{pkt.timestamp}</td>
+    <td className="px-2 py-2.5 font-mono tabular-nums text-mcc-text whitespace-nowrap">0x{pkt.apid.toString(16).toUpperCase()}</td>
+    <td className="px-2 py-2.5 [overflow-wrap:anywhere] font-mono text-xs text-mcc-dim">{pkt.apidName}</td>
+    <td className="px-2 py-2.5 font-mono tabular-nums whitespace-nowrap">#{pkt.sequenceCount}</td>
+    <td className="px-2 py-2.5 whitespace-nowrap">
+      {!pkt.crcPassed ? (<span className="text-mcc-critical flex items-center gap-1 font-semibold"><AlertTriangle className="size-3.5" aria-hidden="true" /><span>CRC FAIL</span></span>)
+        : pkt.hasAnomaly === null ? (<span className="text-mcc-caution font-semibold">UNVERIFIED</span>)
+        : pkt.hasAnomaly ? (<span className="text-mcc-critical flex items-center gap-1 font-semibold"><AlertTriangle className="size-3.5" aria-hidden="true" /><span>ANOMALY</span></span>)
+        : (<span className="text-mcc-nominal flex items-center gap-1 font-semibold"><CheckCircle2 className="size-3.5" aria-hidden="true" /><span>VALID</span></span>)}
     </td>
   </tr>
 ));
@@ -220,10 +220,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       // digits rather than emitting a malformed frame for the CRC to bless. Every field
       // here is provably in range (hours ≤ 23, minutes/seconds ≤ 59, ms ≤ 999), so a throw would be a
       // genuine invariant break, not a data condition.
+      // Match the UTC timestamp shown in the packet table, regardless of browser zone.
       const timeBytes = [
-        packBcd(now.getHours()),
-        packBcd(now.getMinutes()),
-        packBcd(now.getSeconds()),
+        packBcd(now.getUTCHours()),
+        packBcd(now.getUTCMinutes()),
+        packBcd(now.getUTCSeconds()),
         (now.getMilliseconds() >> 8) & 0xFF,
         now.getMilliseconds() & 0xFF,
         0x00,
@@ -306,207 +307,182 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
 
   return (
     <ErrorBoundary fallback={
-      <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center text-mcc-text font-mono text-xs p-4">
-        <div className="bg-mcc-panel border border-mcc-line-strong text-center p-4">
-          <div className="text-mcc-caution font-bold mb-1">CCSDS Packet Inspector Unavailable</div>
-          <div className="text-mcc-dim">CCSDS decoder state error. Telemetry + 3D viewer are still active.</div>
+      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 text-[13px]">
+        <div className="od-dialog-surface w-full max-w-md p-5">
+          <h2 className="text-lg font-semibold text-mcc-caution">CCSDS Packet Inspector Unavailable</h2>
+          <p className="mt-2 text-mcc-dim">CCSDS decoder state error. Telemetry + 3D viewer are still active.</p>
         </div>
       </div>
     }>
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-        <h1 className="sr-only">CCSDS Packet Inspector</h1>
-      <div className="bg-mcc-panel border border-mcc-line-strong text-mcc-text max-w-6xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-mcc-nominal/15 border border-mcc-nominal/40 text-mcc-nominal shrink-0">
-              <Terminal className="w-5 h-5" />
-            </div>
+      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="od-dialog-surface max-w-6xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
+          <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 sm:px-6 py-4">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold text-mcc-text">
-                  CCSDS 133.0-B-2 SPACE PACKET PROTOCOL (SPP) TELEMETRY STREAM INSPECTOR
-                </h2>
-                <span className="bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/40 text-[12px] leading-tight px-2 py-0.5 font-bold">
-                  Synthetic TM Stream
-                </span>
-              </div>
-              <p className="text-[12px] leading-tight text-mcc-dim mt-0.5">
-                Synthetic CCSDS TM/SPP frames · state fields are illustrative, not decoded from payload bytes
+              <p className="flex items-center gap-2 font-medium text-mcc-dim">
+                <Terminal className="size-4 shrink-0" aria-hidden="true" /> Synthetic TM Stream
               </p>
+              <h1 className="mt-1 text-xl sm:text-2xl font-semibold leading-tight text-mcc-text">CCSDS Packet Inspector</h1>
+              <p className="mt-1 text-mcc-dim">CCSDS 133.0-B-2 Space Packet Protocol · state fields are illustrative, not decoded from payload bytes.</p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsPaused(!isPaused)}
-              className={`px-3.5 py-1.5 text-[12px] leading-tight font-bold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                isPaused
-                  ? 'bg-mcc-caution text-mcc-void border-mcc-caution'
-                  : 'bg-mcc-panel text-mcc-text border-mcc-line-strong hover:bg-mcc-line'
-              }`}
-            >
-              {isPaused ? 'Resume Ingest' : 'Pause Stream'}
+            <button type="button" onClick={onClose} aria-label="Close CCSDS packet inspector" className="od-icon-button shrink-0">
+              <X className="size-5" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close CCSDS packet inspector"
-              className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+          </header>
 
-        {/* Filter Toolbar */}
-        <div className="bg-mcc-panel2/60 px-4 sm:px-6 py-2.5 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[12px] leading-tight shrink-0">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Filter className="w-3.5 h-3.5 text-mcc-dim shrink-0" />
-            <span className="text-mcc-dim font-bold" id="ccsds-apid-filter-label">APID Filter:</span>
-            <select
-              // W59 (A11Y-4): the "APID Filter" text is a bare `<span>`, NOT a `<label for>`.
-              // A sibling span is not programmatically associated with the control, so this
-              // select had no accessible name at all — a screen-reader user heard "combo box"
-              // with nothing indicating that changing it filters the packet table. It is also
-              // the only way to narrow the stream: it silently drops every packet whose APID
-              // does not match, so an operator who cannot tell what it filters is filtering
-              // the evidence blind. `aria-labelledby` names it from the visible text, so the
-              // name and the rendered label can never drift apart.
-              aria-labelledby="ccsds-apid-filter-label"
-              value={selectedApid}
-              onChange={(e) => setSelectedApid(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
-              className="mcc-inset text-mcc-text px-3 py-1 text-[12px] leading-tight font-bold max-w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <option value="ALL">All APIDs (Multi-Channel Ingest)</option>
-              <option value={0x101}>0x101 - ADCS Attitude Rates</option>
-              <option value={0x102}>0x102 - ADCS Reaction Wheels</option>
-              <option value={0x201}>0x201 - EPS Bus PDU Status</option>
-              <option value={0x202}>0x202 - EPS Battery Matrix</option>
-              <option value={0x301}>0x301 - Thermal Nodal Network</option>
-              <option value={0x401}>0x401 - S-Band RF Link Telemetry</option>
-              <option value={0x501}>0x501 - Propulsion Cold-Gas RCS</option>
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-tight text-mcc-dim font-semibold">
-            <span>Decoded Packets: <strong className="text-mcc-text">{packets.length}</strong></span>
-            <span>Data Rate: <strong className="text-mcc-nominal">Synthetic frame rate: 560 bps</strong></span>
-            <span>Framing: <strong className="text-mcc-info">CCSDS TM/SPP only</strong></span>
-          </div>
-        </div>
-
-        {/* 2-Column Inspector Grid */}
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* Column 1: Live Packet Stream Table */}
-          <div className="w-full lg:w-7/12 flex-1 lg:flex-initial min-h-0 border-b lg:border-b-0 lg:border-r border-mcc-line overflow-auto p-4 bg-mcc-void">
-            <table className="w-full text-left text-[12px] leading-tight">
-              <thead className="text-mcc-dim font-bold border-b border-mcc-line sticky top-0 bg-mcc-panel2">
-                <tr>
-                  <th className="p-2">TIME (UTC)</th>
-                  <th className="p-2">APID</th>
-                  <th className="p-2">PACKET NAME</th>
-                  <th className="p-2">SEQ #</th>
-                  <th className="p-2">STATUS</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-mcc-line/60">
-                {filteredPackets.map(pkt => (
-                  <PacketRow key={pkt.packetId} pkt={pkt} isSelected={displayPacket?.packetId === pkt.packetId} onSelect={setActivePacket} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Column 2: Detailed Packet Inspector & Hex Dump */}
-          <div className="w-full lg:w-5/12 flex-1 lg:flex-initial min-h-0 p-4 sm:p-5 overflow-y-auto space-y-4 bg-mcc-panel text-[12px] leading-tight">
-            {displayPacket ? (
-              <>
-                {/* Packet Metadata */}
-                <div className="p-4 bg-mcc-panel2 border border-mcc-line space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-mcc-text text-xs">{displayPacket.apidName}</span>
-                    <span className="mcc-inset px-2 py-0.5 text-[12px] leading-tight text-mcc-info font-bold">
-                      APID: 0x{displayPacket.apid.toString(16).toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[12px] leading-tight text-mcc-dim">
-                    <div>Subsystem: <strong className="text-mcc-text">{displayPacket.subsystem}</strong></div>
-                    <div>Sequence Count: <strong className="text-mcc-text">#{displayPacket.sequenceCount}</strong></div>
-                    {/* W59 (CCS-LEN): the label names WHICH length. §4.1.4's packet data length is
-                        19; this column is the 28 octets on the wire. Two different numbers for
-                        two different things, and the old label gave no way to tell them apart. */}
-                    <div>Frame Length: <strong className="text-mcc-text">{displayPacket.packetLength} Bytes</strong>
-                      <span className="text-mcc-dim font-normal">(incl. 6-octet primary header + 2-octet frame CRC)</span>
-                    </div>
-                    <div>CRC-16 (x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1): <strong className={displayPacket.crcPassed ? 'text-mcc-nominal font-bold' : 'text-mcc-critical font-bold'}>{displayPacket.crcHex} ({displayPacket.crcPassed ? 'PASSED' : 'FAILED'})</strong></div>
-                  </div>
-                </div>
-
-                {/* Hex Byte Dump */}
-                <div className="space-y-1.5">
-                  <span className="font-bold text-mcc-dim block text-[12px] leading-tight uppercase">
-                    Raw Binary Hex Payload (CCSDS Telemetry Frame)
-                  </span>
-                  <div className="mcc-inset p-3 font-mono text-[12px] text-mcc-caution break-all leading-relaxed">
-                    {displayPacket.hexDump}
-                  </div>
-                </div>
-
-                {/* Calibrated Engineering Units */}
-                <div className="space-y-1.5">
-                  <span className="font-bold text-mcc-dim block text-[12px] leading-tight uppercase">
-                    Calibrated Engineering Telemetry Parameters
-                  </span>
-                  <div className="bg-mcc-panel2 p-3.5 border border-mcc-line space-y-2 text-[12px] leading-tight text-mcc-dim">
-                    <div>RW-2 Current Draw: <strong className={`font-bold ${
-          displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA) &&
-          Number(displayPacket.parsedValues.rw2CurrentA) > ADCS_FAULT_TRIP_CURRENT_AMPS
-            ? 'text-mcc-critical animate-pulse motion-reduce:animate-none'
-            : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA)
-              ? 'text-mcc-nominal'
-              : 'text-mcc-dim'
-                    }`}>
-                      {displayPacket.parsedValues.rw2CurrentA} A
-                    </strong></div>
-                    <div>RW-2 Bearing Temp: <strong className={`font-bold ${
-                      displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC) &&
-                      Number(displayPacket.parsedValues.rw2TempC) > THRESHOLDS.rw2Temp.critC
-                        ? 'text-mcc-critical'
-                        : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC)
-                          ? 'text-mcc-nominal'
-                          : 'text-mcc-dim'
-                    }`}>
-                      {displayPacket.parsedValues.rw2TempC} °C
-                    </strong></div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-mcc-dim">28V Regulated Bus Voltage:</span>
-                      <span className="text-mcc-info font-bold">{displayPacket.parsedValues.busVoltageV} V</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-mcc-dim">Battery State of Charge:</span>
-                      <span className="text-mcc-nominal font-bold">{displayPacket.parsedValues.batterySocPct}%</span>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-mcc-dim">RCS Tank Transducer Pressure:</span>
-                      <span className="text-mcc-text font-bold">{displayPacket.parsedValues.tankPressureBar} Bar</span>
-                    </div>
-                    {!displayPacket.telemetryVerified && (
-                      <div className="text-mcc-caution font-semibold">Telemetry unavailable or invalid — no health verdict.</div>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="h-full flex items-center justify-center text-mcc-dim">
-                Select a telemetry packet to inspect binary framing
+          <div className="flex-1 min-h-0 min-w-0 overflow-y-auto bg-mcc-void lg:flex lg:flex-col lg:overflow-hidden">
+            <div className="px-4 sm:px-6 py-3.5 border-b border-mcc-line bg-mcc-panel flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between lg:shrink-0">
+              <div className="flex min-w-0 w-full flex-col gap-1.5 sm:max-w-sm sm:flex-row sm:items-center">
+                <span className="inline-flex shrink-0 items-center gap-2 font-semibold text-mcc-dim" id="ccsds-apid-filter-label"><Filter className="size-4" aria-hidden="true" />APID Filter:</span>
+                <select
+                  // W59 (A11Y-4): the "APID Filter" text is a bare `<span>`, NOT a `<label for>`.
+                  // A sibling span is not programmatically associated with the control, so this
+                  // select had no accessible name at all — a screen-reader user heard "combo box"
+                  // with nothing indicating that changing it filters the packet table. It is also
+                  // the only way to narrow the stream: it silently drops every packet whose APID
+                  // does not match, so an operator who cannot tell what it filters is filtering
+                  // the evidence blind. `aria-labelledby` names it from the visible text, so the
+                  // name and the rendered label can never drift apart.
+                  aria-labelledby="ccsds-apid-filter-label"
+                  value={selectedApid}
+                  onChange={(e) => setSelectedApid(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+                  className="mcc-inset text-mcc-text min-h-9 w-full min-w-0 px-3 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                >
+                  <option value="ALL">All APIDs (Multi-Channel Ingest)</option>
+                  <option value={0x101}>0x101 - ADCS Attitude Rates</option>
+                  <option value={0x102}>0x102 - ADCS Reaction Wheels</option>
+                  <option value={0x201}>0x201 - EPS Bus PDU Status</option>
+                  <option value={0x202}>0x202 - EPS Battery Matrix</option>
+                  <option value={0x301}>0x301 - Thermal Nodal Network</option>
+                  <option value={0x401}>0x401 - S-Band RF Link Telemetry</option>
+                  <option value={0x501}>0x501 - Propulsion Cold-Gas RCS</option>
+                </select>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={() => setIsPaused(!isPaused)}
+                className={`od-control ${isPaused ? 'od-control-primary' : ''}`}
+              >
+                {isPaused ? 'Resume Ingest' : 'Pause Stream'}
+              </button>
+            </div>
+
+            <div className="flex min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
+              <section aria-label="Packet stream" className="w-full lg:w-7/12 min-w-0 flex flex-col bg-mcc-void border-b lg:border-b-0 lg:border-r border-mcc-line">
+                <div className="px-4 sm:px-6 pt-4 pb-3 flex flex-col gap-2">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 className="text-lg font-semibold text-mcc-text">Packet stream</h2>
+                    <span className={isPaused ? 'text-mcc-caution' : 'text-mcc-dim'}>{isPaused ? 'Paused' : 'Running'}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-mcc-dim">
+                    <span>Decoded Packets: <strong className="font-mono tabular-nums text-mcc-text">{packets.length}</strong></span>
+                    <span>Data Rate: <strong className="font-semibold text-mcc-text">Synthetic frame rate: 560 bps</strong></span>
+                    <span>Framing: <strong className="font-semibold text-mcc-text">CCSDS TM/SPP only</strong></span>
+                  </div>
+                </div>
+                <div role="region" aria-label="CCSDS packet table" tabIndex={0} className="min-w-0 max-h-[min(36dvh,18rem)] lg:max-h-none lg:flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent">
+                  <table className="min-w-[29rem] w-full table-fixed text-left">
+                    <thead className="sticky top-0 bg-mcc-panel2 text-mcc-text font-semibold">
+                      <tr>
+                        <th scope="col" className="w-[6.75rem] px-2 py-2.5">Time (UTC)</th>
+                        <th scope="col" className="w-16 px-2 py-2.5">APID</th>
+                        <th scope="col" className="px-2 py-2.5">Packet name</th>
+                        <th scope="col" className="w-16 px-2 py-2.5">Seq. #</th>
+                        <th scope="col" className="w-28 px-2 py-2.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-mcc-line">
+                      {filteredPackets.map(pkt => (
+                        <PacketRow key={pkt.packetId} pkt={pkt} isSelected={displayPacket?.packetId === pkt.packetId} onSelect={setActivePacket} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {filteredPackets.length === 0 && <p className="px-4 sm:px-6 py-3 text-mcc-dim">No packets for this filter.</p>}
+              </section>
+
+              <section aria-label="Selected packet details" className="w-full lg:w-5/12 min-w-0 p-4 sm:p-6 space-y-5 bg-mcc-panel lg:overflow-y-auto">
+                <h2 className="text-lg font-semibold text-mcc-text">Selected packet</h2>
+                {displayPacket ? (
+                  <>
+                    {/* Packet Metadata */}
+                    <div className="mcc-inset p-4 space-y-3">
+                      <div>
+                        <p className="font-mono text-xs text-mcc-dim">APID: 0x{displayPacket.apid.toString(16).toUpperCase()}</p>
+                        <h3 className="mt-1 font-mono font-semibold text-mcc-text text-[13px] [overflow-wrap:anywhere]">{displayPacket.apidName}</h3>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 text-mcc-dim border-t border-mcc-line pt-3">
+                        <div>Subsystem: <strong className="text-mcc-text">{displayPacket.subsystem}</strong></div>
+                        <div>Sequence Count: <strong className="font-mono tabular-nums text-mcc-text">#{displayPacket.sequenceCount}</strong></div>
+                        {/* W59 (CCS-LEN): the label names WHICH length. §4.1.4's packet data length is
+                            19; this column is the 28 octets on the wire. Two different numbers for
+                            two different things, and the old label gave no way to tell them apart. */}
+                        <div>Frame Length: <strong className="font-mono tabular-nums text-mcc-text">{displayPacket.packetLength} Bytes</strong>
+                          <span className="block text-mcc-dim font-normal">(incl. 6-octet primary header + 2-octet frame CRC)</span>
+                        </div>
+                        <div>CRC-16 (x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1): <strong className={displayPacket.crcPassed ? 'text-mcc-nominal font-mono font-semibold' : 'text-mcc-critical font-mono font-semibold'}>{displayPacket.crcHex} ({displayPacket.crcPassed ? 'PASSED' : 'FAILED'})</strong></div>
+                      </div>
+                    </div>
+
+                    {/* Hex Byte Dump */}
+                    <div className="space-y-1.5">
+                      <h3 className="font-semibold text-mcc-text text-base">Frame bytes <span className="font-normal text-[13px] text-mcc-dim">(hex)</span></h3>
+                      <div className="mcc-inset p-3 font-mono text-xs tabular-nums text-mcc-text leading-relaxed">
+                        {displayPacket.hexDump}
+                      </div>
+                    </div>
+
+                    {/* Calibrated Engineering Units */}
+                    <div className="space-y-1.5">
+                      <h3 className="font-semibold text-mcc-text text-base">Engineering telemetry</h3>
+                      <div className="mcc-inset px-3.5 divide-y divide-mcc-line text-mcc-dim [&>div]:py-2">
+                        <div className="flex justify-between gap-2">RW-2 Current Draw: <strong className={`font-mono tabular-nums font-semibold ${
+              displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA) &&
+              Number(displayPacket.parsedValues.rw2CurrentA) > ADCS_FAULT_TRIP_CURRENT_AMPS
+                ? 'text-mcc-critical'
+                : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA)
+                  ? 'text-mcc-nominal'
+                  : 'text-mcc-dim'
+                        }`}>
+                          {displayPacket.parsedValues.rw2CurrentA} A
+                        </strong></div>
+                        <div className="flex justify-between gap-2">RW-2 Bearing Temp: <strong className={`font-mono tabular-nums font-semibold ${
+                          displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC) &&
+                          Number(displayPacket.parsedValues.rw2TempC) > THRESHOLDS.rw2Temp.critC
+                            ? 'text-mcc-critical'
+                            : displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2TempC)
+                              ? 'text-mcc-nominal'
+                              : 'text-mcc-dim'
+                        }`}>
+                          {displayPacket.parsedValues.rw2TempC} °C
+                        </strong></div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-mcc-dim">28V Regulated Bus Voltage:</span>
+                          <span className="text-mcc-text font-mono tabular-nums font-semibold">{displayPacket.parsedValues.busVoltageV} V</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-mcc-dim">Battery State of Charge:</span>
+                          <span className="text-mcc-text font-mono tabular-nums font-semibold">{displayPacket.parsedValues.batterySocPct}%</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span className="text-mcc-dim">RCS Tank Transducer Pressure:</span>
+                          <span className="text-mcc-text font-mono tabular-nums font-semibold">{displayPacket.parsedValues.tankPressureBar} Bar</span>
+                        </div>
+                        {!displayPacket.telemetryVerified && (
+                          <div className="text-mcc-caution font-semibold">Telemetry unavailable or invalid — no health verdict.</div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="mcc-inset p-4 text-mcc-dim">
+                    Select a telemetry packet to inspect binary framing
+                  </div>
+                )}
+              </section>
+            </div>
           </div>
         </div>
       </div>
-    </div>
     </ErrorBoundary>
   );
 };

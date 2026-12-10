@@ -64,12 +64,12 @@ function renderInline(text: string, keyPrefix = 'i', onNavigateSection?: Navigat
     const key = `${keyPrefix}-${n++}`;
     if (m[1] !== undefined) {
       nodes.push(
-        <code key={key} className="px-1 py-0.5 rounded bg-mcc-panel2 border border-mcc-line text-mcc-info font-mono text-[11px]">
+        <code key={key} className="rounded bg-brief-tint px-1.5 py-0.5 font-mono text-[0.82em] text-brief-mark">
           {m[1]}
         </code>,
       );
     } else if (m[2] !== undefined) {
-      nodes.push(<strong key={key} className="font-bold text-mcc-text">{renderInline(m[2], key, onNavigateSection)}</strong>);
+      nodes.push(<strong key={key} className="font-semibold text-brief-ink">{renderInline(m[2], key, onNavigateSection)}</strong>);
     } else if (m[3] !== undefined || m[4] !== undefined) {
       nodes.push(<em key={key} className="italic">{renderInline(m[3] ?? m[4]!, key, onNavigateSection)}</em>);
     } else if (m[5] !== undefined) {
@@ -80,7 +80,7 @@ function renderInline(text: string, keyPrefix = 'i', onNavigateSection?: Navigat
           <a
             key={key}
             href={href}
-            className="text-mcc-info underline hover:text-mcc-text"
+            className="font-semibold text-brief-mark underline underline-offset-4 hover:text-brief-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark"
             {...(/^https?:/.test(href) ? { target: '_blank', rel: 'noreferrer noopener' } : {})}
           >
             {label}
@@ -99,7 +99,7 @@ function renderInline(text: string, keyPrefix = 'i', onNavigateSection?: Navigat
             <a
               key={key}
               href={`?view=adopt&section=${slug}`}
-              className="text-mcc-info underline hover:text-mcc-text"
+              className="font-semibold text-brief-mark underline underline-offset-4 hover:text-brief-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark"
               onClick={(e) => {
                 e.preventDefault();
                 onNavigateSection(slug);
@@ -128,13 +128,13 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
     case 'heading': {
       const cls =
         b.level <= 2
-          ? 'text-sm font-bold text-mcc-text mt-5 mb-2 first:mt-0'
-          : 'text-xs font-bold text-mcc-text mt-4 mb-1.5';
+          ? 'mt-9 mb-3 font-display text-2xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
+          : 'mt-6 mb-2 text-lg font-semibold leading-snug text-brief-ink';
       return React.createElement(`h${Math.min(b.level + 1, 6)}`, { key: k, className: cls }, renderInline(b.text, k, onNavigateSection));
     }
     case 'paragraph':
       return (
-        <p key={k} className="text-[13px] leading-relaxed text-mcc-dim">
+        <p key={k} className="text-base leading-relaxed text-brief-muted">
           {renderInline(b.text, k, onNavigateSection)}
         </p>
       );
@@ -142,7 +142,7 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
       return (
         <pre
           key={k}
-          className="bg-mcc-void border border-mcc-line rounded-lg p-3 overflow-x-auto text-[11px] font-mono text-mcc-text"
+          className="max-w-full overflow-x-auto rounded-lg border border-brief-line bg-brief-tint p-4 [overflow-wrap:normal] font-mono text-[13px] leading-relaxed text-brief-ink"
         >
           <code>{b.code}</code>
         </pre>
@@ -154,27 +154,27 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
         </li>
       ));
       return b.ordered ? (
-        <ol key={k} className="list-decimal list-inside space-y-1 text-[13px] text-mcc-dim">{items}</ol>
+        <ol key={k} className="list-decimal space-y-2 pl-6 text-base leading-relaxed text-brief-muted">{items}</ol>
       ) : (
-        <ul key={k} className="list-disc list-inside space-y-1 text-[13px] text-mcc-dim">{items}</ul>
+        <ul key={k} className="list-disc space-y-2 pl-6 text-base leading-relaxed text-brief-muted">{items}</ul>
       );
     }
     case 'quote':
       return (
-        <blockquote key={k} className="border-l-2 border-mcc-caution pl-3 text-[13px] text-amber-200/90">
+        <blockquote key={k} className="rounded-r-md border-l-2 border-brief-mark bg-brief-tint px-4 py-3 text-base leading-relaxed text-brief-ink">
           {renderInline(b.text, k, onNavigateSection)}
         </blockquote>
       );
     case 'rule':
-      return <hr key={k} className="border-mcc-line" />;
+      return <hr key={k} className="my-7 border-brief-line" />;
     case 'table':
       return (
-        <div key={k} className="overflow-x-auto">
-          <table className="w-full text-[11px] border border-mcc-line">
+        <div key={k} role="region" aria-label="Guide comparison table" tabIndex={0} className="max-w-full overflow-x-auto rounded-lg border border-brief-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark">
+          <table className="min-w-[28rem] w-full text-sm leading-relaxed">
             <thead>
-              <tr className="bg-mcc-panel2">
+              <tr className="bg-brief-tint">
                 {b.header.map((h, idx) => (
-                  <th key={idx} className="text-left px-2 py-1 font-bold text-mcc-text border-b border-mcc-line">
+                  <th key={idx} scope="col" className="border-b border-brief-line px-3 py-2.5 text-left align-top font-semibold text-brief-ink">
                     {renderInline(h, `${k}-h-${idx}`, onNavigateSection)}
                   </th>
                 ))}
@@ -182,9 +182,9 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
             </thead>
             <tbody>
               {b.rows.map((row, rIdx) => (
-                <tr key={rIdx} className={rIdx % 2 ? 'bg-mcc-panel/40' : ''}>
+                <tr key={rIdx} className="border-b border-brief-line even:bg-brief-paper last:border-b-0">
                   {row.map((c, cIdx) => (
-                    <td key={cIdx} className="px-2 py-1 text-mcc-dim border-b border-mcc-line/60">
+                    <td key={cIdx} className="px-3 py-2.5 align-top text-brief-muted">
                       {renderInline(c, `${k}-${rIdx}-${cIdx}`, onNavigateSection)}
                     </td>
                   ))}
@@ -230,7 +230,7 @@ export const Markdown: React.FC<{
     [blocks, onNavigateSection],
   );
   return (
-    <div className={className ?? 'space-y-3'}>
+    <div className={className ?? 'space-y-4'}>
       {rendered}
     </div>
   );

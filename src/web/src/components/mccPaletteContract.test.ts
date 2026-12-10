@@ -133,14 +133,13 @@ describe('F7 — MCC semantic colour goes through the mcc-* token ladder, never 
 
   it('the token-side replacements are present (the ladder half of the contract)', () => {
     const expectations: Array<[string, string[]]> = [
-      ['replay/TelemetryReplayBar.tsx', ['text-mcc-nominal', 'text-mcc-faint', 'text-mcc-crew']],
+      ['replay/TelemetryReplayBar.tsx', ['bg-mcc-nominal', 'bg-mcc-caution', 'text-mcc-info']],
       ['console/TelemetryDashboard.tsx', ['text-mcc-critical', 'text-mcc-caution']],
-      ['fdir/FDIRChecklistPanel.tsx', ['text-mcc-nominal', 'text-mcc-caution', 'text-mcc-critical', 'text-mcc-crew']],
-      ['mcc/AlarmHistoryModal.tsx', ['bg-mcc-void/80']],
-      // N11 — the destinations the widened scan demands:
-      ['pilot/PilotReportModal.tsx', ['bg-black/70', 'backdrop-blur-sm']],
-      ['layout/ModalLayer.tsx', ['bg-mcc-void/80']],
-      ['layout/WorkspaceGrid.tsx', ['border-mcc-line', 'text-mcc-info', 'bg-mcc-void']],
+      ['fdir/FDIRChecklistPanel.tsx', ['text-mcc-nominal', 'text-mcc-caution', 'text-mcc-critical', 'text-mcc-info']],
+      ['mcc/AlarmHistoryModal.tsx', ['od-dialog-backdrop', 'od-dialog-surface', 'od-dialog-header']],
+      ['pilot/PilotReportModal.tsx', ['od-dialog-backdrop', 'od-dialog-surface', 'od-dialog-header']],
+      ['layout/ModalLayer.tsx', ['ToolLoading']],
+      ['layout/WorkspaceGrid.tsx', ['mcc-panel', 'text-mcc-dim']],
     ];
     for (const [rel, tokens] of expectations) {
       const src = SCOPE.find((s) => s.rel === rel)!.src;

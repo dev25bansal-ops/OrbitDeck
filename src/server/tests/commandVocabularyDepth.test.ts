@@ -11,7 +11,7 @@ import {
 } from '../../shared/commandVocabulary.js';
 
 describe('D23: FLIGHT_COMMANDS', () => {
-  it('contains exactly 9 flight-qualified commands', () => {
+  it('contains exactly 12 flight-qualified commands', () => {
     // S7 (W56): was 8. EPS_ENABLE_EMERGENCY_SHEDDING was PROMOTED from
     // ENGINE_ONLY_COMMANDS — two scenario packs instruct the operator to uplink it
     // (src/scenarios/eps/EPS-BAT-002.yaml:64) and the engine implements it

@@ -183,11 +183,7 @@ interface WorkspaceGridProps {
   onRestartScenario: () => void;
 }
 
-/**
- * 3.1 — WorkspaceGrid (60 lines): 3-column console layout
- * Left 5 cols: 3D Viewport or Ground Track | Center 4 cols: Telemetry | Right 3 cols: FDIR
- * Keeps App as shell; no business logic, pure layout.
- */
+/** Console instruments and the recovery desk. */
 export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
   satelliteState,
   alarms,
@@ -207,81 +203,86 @@ export const WorkspaceGrid: React.FC<WorkspaceGridProps> = ({
     (cmd: string, params?: Record<string, unknown>) => routeDashboardUplink(onExecuteCommand, cmd, params),
     [onExecuteCommand],
   );
+  // In a rehearsal the next action leads, including when the checklist is
+  // focused from the sample-drill entry. The keys keep both instruments mounted
+  // when the desk changes order; telemetry history does not restart here.
+  const panelClass = 'min-w-0 flex flex-col xl:min-h-0';
+  const checklist = (
+    <section
+      key="checklist"
+      id="fdir-checklist"
+      tabIndex={-1}
+      aria-label="FDIR Checklist and Procedures"
+      className={`${panelClass} focus-visible:outline-offset-4 ${activeScenario ? '' : 'md:col-span-2 xl:col-span-1'}`}
+    >
+      {activeScenario ? (
+        <FDIRChecklistPanel
+          key={`${activeScenario.id}:${scenarioRunId ?? 0}`}
+          scenario={activeScenario}
+          satelliteState={satelliteState}
+          onExecuteCommand={onExecuteCommand}
+          onCompleteScenario={onCompleteScenario}
+          onRestartScenario={onRestartScenario}
+        />
+      ) : (
+        <div className="mcc-panel flex-1 p-5">
+          <h2 className="text-lg font-semibold">Recovery checklist</h2>
+          <p className="mt-3 text-sm text-mcc-dim">No active scenario</p>
+          <p className="mt-1 max-w-[32ch] text-sm text-mcc-dim">Select a scenario to open its procedure.</p>
+        </div>
+      )}
+    </section>
+  );
+  const telemetry = (
+    <section key="telemetry" aria-label="Telemetry and Alarms Dashboard" className={panelClass}>
+      <React.Suspense fallback={
+        <div role="status" className="mcc-panel grid min-h-48 flex-1 place-items-center p-4 text-sm text-mcc-dim">
+          Loading telemetry…
+        </div>
+      }>
+        <TelemetryDashboard
+          state={satelliteState}
+          alarms={alarms ?? []}
+          onAcknowledgeAlarm={onAcknowledgeAlarm}
+          onExecuteCommand={routedExecuteCommand}
+        />
+      </React.Suspense>
+    </section>
+  );
+  const viewport = (
+    <section
+      key="viewport"
+      aria-label={viewMode === '3d' ? '3D Digital Twin Viewport' : 'Orbit Ground Track Map'}
+      className={`${panelClass} xl:overflow-y-auto ${activeScenario ? 'md:col-span-2 xl:col-span-1' : ''}`}
+    >
+      {viewMode === '3d' ? (
+        <div className="min-w-0 xl:min-h-0 xl:flex-1">
+          <React.Suspense fallback={
+            <div role="status" className="mcc-panel grid h-full min-h-56 place-items-center p-4 text-sm text-mcc-dim">
+              Initializing 3D Digital Twin…
+            </div>
+          }>
+            <Satellite3DViewerR3F state={satelliteState} onSelectComponent={setSelectedComponent} />
+          </React.Suspense>
+        </div>
+      ) : (
+        <OrbitGroundTrackMap state={satelliteState} />
+      )}
+    </section>
+  );
   return (
     <main
       id="main-content"
       tabIndex={-1}
       aria-label="Mission Console Workspace"
-      className="flex-1 p-3 grid grid-cols-12 gap-3 min-h-0 overflow-y-auto lg:overflow-hidden outline-none"
+      className={`grid min-h-0 min-w-0 flex-1 content-start gap-5 overflow-y-auto px-4 py-4 md:grid-cols-2 lg:gap-6 lg:p-6 xl:grid-rows-[minmax(0,1fr)] ${
+        activeScenario
+          ? 'xl:grid-cols-[minmax(0,0.87fr)_minmax(0,1.13fr)_minmax(0,1fr)]'
+          : 'xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1.1fr)_minmax(0,0.65fr)]'
+      }`}
     >
       <h1 className="sr-only">Mission Console Workspace</h1>
-      <section
-        aria-label={viewMode === '3d' ? '3D Digital Twin Viewport' : 'Orbit Ground Track Map'}
-        className="col-span-12 lg:col-span-5 h-full flex flex-col min-h-0"
-      >
-        {viewMode === '3d' ? (
-          <React.Suspense
-            fallback={
-              // N11: mcc token ladder (border-mcc-line / text-mcc-info) instead
-              // of the raw border-slate-300 + text-sky-400 that escaped the
-              // mcc-only palette scan.
-              <div className="w-full h-full bg-mcc-void border border-mcc-line rounded-xl flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse motion-reduce:animate-none">
-                Initializing 3D Digital Twin…
-              </div>
-            }
-          >
-            <Satellite3DViewerR3F state={satelliteState} onSelectComponent={setSelectedComponent} />
-          </React.Suspense>
-        ) : (
-          <OrbitGroundTrackMap state={satelliteState} />
-        )}
-      </section>
-
-      <section
-        aria-label="Telemetry and Alarms Dashboard"
-        className="col-span-12 lg:col-span-4 h-full flex flex-col min-h-0"
-      >
-        {/* W59: Suspense boundary for the lazy TelemetryDashboard. Falls back
-            to the same panel-sized placeholder the 3D viewer uses, so the
-            console grid keeps its layout instead of collapsing while the
-            recharts chunk streams in. */}
-        <React.Suspense
-          fallback={
-            <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30">
-              <span className="font-mono text-[12px] leading-tight uppercase tracking-widest text-mcc-crew">
-                Loading telemetry…
-              </span>
-            </div>
-          }
-        >
-          <TelemetryDashboard
-            state={satelliteState}
-            alarms={alarms ?? []}
-            onAcknowledgeAlarm={onAcknowledgeAlarm}
-            onExecuteCommand={routedExecuteCommand}
-          />
-        </React.Suspense>
-      </section>
-
-      <section
-        aria-label="FDIR Checklist and Procedures"
-        className="col-span-12 lg:col-span-3 h-full flex flex-col min-h-0"
-      >
-        {activeScenario ? (
-          <FDIRChecklistPanel
-            key={`${activeScenario.id}:${scenarioRunId ?? 0}`}
-            scenario={activeScenario}
-            satelliteState={satelliteState}
-            onExecuteCommand={onExecuteCommand}
-            onCompleteScenario={onCompleteScenario}
-            onRestartScenario={onRestartScenario}
-          />
-        ) : (
-          <div className="flex-1 min-h-0 flex items-center justify-center border border-white/10 bg-black/30 text-mcc-text font-mono text-xs">
-            No active scenario
-          </div>
-        )}
-      </section>
+      {activeScenario ? [checklist, telemetry, viewport] : [viewport, telemetry, checklist]}
     </main>
   );
 };

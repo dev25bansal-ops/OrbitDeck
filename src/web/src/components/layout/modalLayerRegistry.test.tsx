@@ -395,17 +395,8 @@ describe('ModalLayer — data-driven visibility across a ctx update', () => {
 });
 
 describe('ModalLayer — sibling-slot dialog stack ordering (production shape)', () => {
-  // The cert+aar pair is the only place two dialogs are visible at once. In the
-  // REAL app they are SIBLING <ModalSlot>s from MODAL_DEFS.map (cert at index 0,
-  // aar at index 1) — NOT nested JSX. Both render their own fixed z-50 overlay,
-  // so the browser paints the LATER sibling (aar) on top; the cert is buried.
-  //
-  // Modal.tsx keeps a module-level dialogStack and gives the Tab listener to
-  // dialogStack[last]. For sibling slots that must be the LAST-MOUNTED dialog
-  // (aar), which is only true if the stack is built with push (append in mount
-  // order). A previous build used unshift, which crowned the FIRST-mounted
-  // dialog (cert) — so an escaped Tab jumped focus into the BURIED cert overlay
-  // instead of the visible aar. This test reproduces the real sibling structure.
+  // Same-z overlays are siblings. The certificate launched from the report must
+  // be last in paint order, own escaped Tab, and close first with Escape.
 
   /** Render the layer with BOTH cert and aar visible (cert flag + shared record). */
   async function mountBothDialogs() {
@@ -431,19 +422,18 @@ describe('ModalLayer — sibling-slot dialog stack ordering (production shape)',
     };
   });
 
-  it('paints them as siblings in registry order (cert then aar), neither nested', async () => {
+  it('paints the certificate above the report as a sibling', async () => {
     const { certDialog, aarDialog } = await mountBothDialogs();
-    // Sibling, not nested — this is the shape the stack must model.
     expect(aarDialog.contains(certDialog)).toBe(false);
     expect(certDialog.contains(aarDialog)).toBe(false);
+    expect(aarDialog.compareDocumentPosition(certDialog) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   });
 
-  it('routes an escaped Tab to the VISIBLE (aar) dialog, not the buried cert', async () => {
+  it('routes an escaped Tab to the certificate rather than the underlying report', async () => {
     const { certDialog, aarDialog } = await mountBothDialogs();
 
     // Escape focus to the page background, then press Tab once. The trap must
-    // pull focus into whichever dialog is visually on top (aar, the later
-    // sibling). Landing in cert means the stack ordering is inverted.
+    // bring it back to the same dialog that paints on top.
     const bg = document.createElement('button');
     bg.textContent = 'page background';
     document.body.appendChild(bg);
@@ -453,9 +443,45 @@ describe('ModalLayer — sibling-slot dialog stack ordering (production shape)',
     fireEvent.keyDown(document.body, { key: 'Tab' });
 
     const landed = document.activeElement as HTMLElement;
-    expect(aarDialog.contains(landed), 'Tab must land in the visible AAR dialog').toBe(true);
-    expect(certDialog.contains(landed), 'Tab must NOT land in the buried cert dialog').toBe(false);
+    expect(certDialog.contains(landed), 'Tab must land in the foreground certificate').toBe(true);
+    expect(aarDialog.contains(landed), 'Tab must not land in the underlying report').toBe(false);
     bg.remove();
+  });
+});
+
+describe('Tools menu — dialog focus handoff', () => {
+  it('moves focus through the tools and returns it to the trigger on Escape', () => {
+    render(<HeaderToolMenu />);
+    const trigger = screen.getByRole('button', { name: /open tools menu/i });
+    fireEvent.click(trigger);
+    const items = screen.getAllByRole('menuitem');
+    expect(items.length).toBeGreaterThan(1);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: 'End' });
+    expect(document.activeElement).toBe(items.at(-1));
+    fireEvent.keyDown(items.at(-1)!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0], { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('restores focus to Tools after dismissing a dialog launched from a menu row', async () => {
+    render(<><HeaderToolMenu /><ModalLayer ctx={makeCtx()} /></>);
+    const trigger = screen.getByRole('button', { name: /open tools menu/i });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const tool = screen.getByRole('menuitem', { name: /open flight operations rulebook/i });
+    tool.focus();
+    fireEvent.click(tool);
+    const dialog = await screen.findByRole('dialog', { name: /flight operations directive/i });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(dialog);
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });
 
@@ -553,8 +579,11 @@ describe('ModalSlot — chrome contract and error isolation', () => {
     // React logs the caught error; silence just this one so the run stays readable.
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { container } = render(<ModalSlot def={def} ctx={makeCtx()} />);
-    expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    expect(screen.getByText(/Exploding modal/)).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Exploding modal' });
+    const alert = screen.getByRole('alert');
+    expect(container.querySelector('[role="alert"]')).toBe(alert);
+    expect(dialog.contains(alert)).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Could not open: Exploding modal' })).toBeTruthy();
     spy.mockRestore();
   });
 });

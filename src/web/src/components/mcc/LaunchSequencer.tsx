@@ -79,10 +79,10 @@ const KindIcon: React.FC<{ kind: MilestoneKind; className: string }> = ({ kind, 
 };
 
 const ROW_SHELL: Record<MilestoneStatus, string> = {
-  DONE: 'border-mcc-nominal/30 bg-mcc-nominal/5',
-  ACTIVE: 'border-mcc-info/60 bg-mcc-info/10 animate-pulse motion-reduce:animate-none',
-  HOLDABLE: 'border-mcc-caution/60 bg-mcc-caution/10 animate-pulse motion-reduce:animate-none',
-  PENDING: 'border-mcc-line bg-mcc-panel2',
+  DONE: 'border-transparent',
+  ACTIVE: 'border-mcc-info bg-mcc-info/10',
+  HOLDABLE: 'border-mcc-caution bg-mcc-caution/10',
+  PENDING: 'border-transparent',
 };
 
 const ROW_TEXT: Record<MilestoneStatus, string> = {
@@ -122,33 +122,32 @@ const MilestoneRow: React.FC<{ row: MilestoneViewRow; conflict?: GoNoGoConflict 
     <li
       data-testid={`milestone-row-${m.id}`}
       data-active={isActive ? 'true' : undefined}
-      className={`flex items-center gap-2 px-2 py-1 rounded border text-[10px] font-mono ${ROW_SHELL[status]}`}
+      className={`flex items-center gap-2.5 px-3 py-2.5 border-s-2 text-[13px] ${ROW_SHELL[status]}`}
     >
       {status === 'DONE' ? (
         <Check className="w-3 h-3 shrink-0 text-mcc-nominal" aria-hidden />
       ) : (
         <KindIcon kind={m.kind} className={`w-3 h-3 shrink-0 ${ROW_TEXT[status]}`} />
       )}
-      <span className={`w-16 shrink-0 tabular-nums ${ROW_TEXT[status]}`}>
+      <span className={`shrink-0 font-mono text-xs tabular-nums ${ROW_TEXT[status]}`}>
         {formatOffsetLabel(m.tOffsetS)}
       </span>
-      <span
-        className={`flex-1 truncate ${status === 'DONE' ? 'text-mcc-dim line-through' : 'text-mcc-text'}`}
-        title={m.label}
-      >
-        {m.label}
+      <span className="flex-1 min-w-0">
+        <span className={`block break-words font-semibold ${status === 'DONE' ? 'text-mcc-dim' : 'text-mcc-text'}`} title={m.label}>
+          {m.label}
+        </span>
+        <span className="block break-words text-xs text-mcc-dim">{m.owner}</span>
       </span>
-      <span className="shrink-0 uppercase text-mcc-dim">{m.owner}</span>
       {/* W54-M6: amber correlation cue when this step's station is NO-GO. */}
       {conflict && (
         <span
           data-testid={`milestone-conflict-${m.id}`}
           title={`GO/NO-GO conflict — ${conflict.position} is NO-GO`}
-          className="w-1.5 h-1.5 rounded-full shrink-0 bg-mcc-caution animate-pulse motion-reduce:animate-none"
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-mcc-caution"
           aria-hidden="true"
         />
       )}
-      <span className={`shrink-0 w-14 text-right tabular-nums ${ROW_TEXT[status]}`}>
+      <span className={`shrink-0 font-mono text-xs text-right tabular-nums ${ROW_TEXT[status]}`}>
         {status === 'DONE' ? 'PASS' : status === 'PENDING' ? '—' : `T-${Math.max(0, Math.ceil(deltaS))}s`}
       </span>
       {/* A05 MINOR-8: the row's state is carried by colour + icon only —
@@ -334,11 +333,11 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
   const upcoming = view.rows.filter((r) => r.status !== 'DONE');
 
   const hero = (
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex flex-col gap-0.5 min-w-0">
-        <span className="mcc-label">
-          {compact ? 'LAUNCH SEQ' : 'PSLV LAUNCH / LEOP SEQUENCE'}
-        </span>
+    <header className="mcc-inset flex flex-wrap items-end justify-between gap-3 px-4 py-3">
+      <div className="flex flex-col gap-2 min-w-0">
+        <h3 className="text-base font-semibold text-mcc-text">
+          {compact ? 'Launch sequence' : 'PSLV launch and LEOP sequence'}
+        </h3>
         <span
           data-testid="hero-clock"
           aria-label="Mission clock"
@@ -347,18 +346,18 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
           // transitions are announced by the AUTO HOLD banner (role=alert)
           // and the phase chip's change on the next focus, not by the clock.
           aria-live="off"
-          className={`mcc-readout text-3xl md:text-4xl font-bold tracking-tight leading-none ${heroCls}`}
+          className={`mcc-readout text-3xl md:text-4xl font-semibold tracking-tight leading-none ${heroCls}`}
         >
           {heroText}
         </span>
       </div>
       <span
         data-testid="phase-chip"
-        className={`shrink-0 px-2 py-1 rounded border text-[10px] font-mono font-bold tracking-widest ${chip.cls} ${clock.phase === 'HELD' ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+        className={`rounded-md px-2 py-1 border text-xs font-semibold ${chip.cls}`}
       >
         {chip.label}
       </span>
-    </div>
+    </header>
   );
 
   if (compact) {
@@ -367,10 +366,10 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       <section
         data-testid="launch-sequencer-compact"
         aria-label="Launch sequencer (compact)"
-        className={`flex flex-col gap-2 p-2 mcc-panel font-mono ${className}`}
+        className={`mcc-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4 ${className}`}
       >
         {hero}
-        <ul data-testid="compact-milestones" className="space-y-1 overflow-hidden">
+        <ul data-testid="compact-milestones" className="mcc-inset divide-y divide-mcc-line overflow-auto">
           {upcoming.slice(0, 3).map((r) => (
             <MilestoneRow
               key={r.milestone.id}
@@ -379,7 +378,7 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
             />
           ))}
           {upcoming.length === 0 && (
-            <li className="px-2 py-1 text-[10px] text-mcc-nominal tracking-widest">
+            <li className="px-3 py-4 text-sm text-mcc-nominal">
               SEQUENCE COMPLETE
             </li>
           )}
@@ -392,26 +391,22 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
     <section
       data-testid="launch-sequencer"
       aria-label="Launch and LEOP sequencer"
-      className={`flex flex-col gap-2 p-2 mcc-panel font-mono ${className}`}
+      className={`mcc-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4 ${className}`}
     >
       {hero}
 
       {/* Control row */}
-      <div className="flex items-stretch gap-1.5">
+      <div className="flex flex-wrap items-stretch gap-2">
         <button
           type="button"
           data-testid="begin-countdown-btn"
           onClick={beginCountdown}
           disabled={tSec !== null}
           aria-label="Begin 600-second terminal count"
-          className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
-            tSec === null
-              ? 'border-mcc-info bg-mcc-info/10 text-mcc-info hover:bg-mcc-info/20'
-              : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
-          }`}
+          className="od-control od-control-primary flex-1"
         >
           <Play className="w-3 h-3" aria-hidden />
-          BEGIN COUNTDOWN
+          Begin countdown
         </button>
         <button
           type="button"
@@ -421,20 +416,16 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
           // A05 NIT-11: expose the toggle's pressed state to AT.
           aria-pressed={autoHold}
           title="Auto-hold at HOLD_POINT nodes"
-          className={`px-2 py-1.5 rounded border text-[10px] font-bold tracking-widest transition-colors ${
-            autoHold
-              ? 'border-mcc-caution/60 bg-mcc-caution/10 text-mcc-caution'
-              : 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
-          }`}
+          className={`od-control ${autoHold ? 'border-mcc-caution/60 text-mcc-caution' : ''}`}
         >
-          AUTO HOLD {autoHold ? 'ON' : 'OFF'}
+          Auto hold {autoHold ? 'on' : 'off'}
         </button>
         <button
           type="button"
           data-testid="reset-btn"
           onClick={resetClock}
           aria-label="Reset mission clock"
-          className="px-2.5 py-1.5 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel transition-colors"
+          className="od-icon-button"
         >
           <RotateCcw className="w-3 h-3" aria-hidden />
         </button>
@@ -445,33 +436,31 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         <div
           data-testid="auto-hold-banner"
           role="alert"
-          className={`flex flex-col gap-1.5 p-2 rounded border border-mcc-caution bg-mcc-caution/10 ${
-            ackHoldId === shouldHold.id ? '' : 'animate-pulse motion-reduce:animate-none'
-          }`}
+          className="flex flex-col gap-3 border-s-2 border-mcc-caution bg-mcc-caution/10 px-3 py-3"
         >
-          <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-widest text-mcc-caution">
+          <div className="flex items-start gap-2 text-sm font-semibold text-mcc-caution">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden />
-            <span className="truncate">
-              AUTO HOLD — {shouldHold.label} @ {formatOffsetLabel(shouldHold.tOffsetS)} [
+            <span className="min-w-0 break-words">
+              Auto hold — {shouldHold.label} @ {formatOffsetLabel(shouldHold.tOffsetS)} [
               {shouldHold.owner}]
             </span>
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               data-testid="release-go-btn"
               onClick={() => releaseGo(shouldHold.id)}
               aria-label={`Release GO for ${shouldHold.label}`}
-              className="flex-1 px-2 py-1 rounded border border-mcc-nominal bg-mcc-nominal/10 text-mcc-nominal text-[10px] font-bold tracking-widest hover:bg-mcc-nominal/20 transition-colors"
+              className="od-control od-control-primary flex-1"
             >
-              RELEASE GO
+              Release GO
             </button>
             <button
               type="button"
               data-testid="keep-hold-btn"
               onClick={keepHold}
               aria-label={`Keep hold at ${shouldHold.label}`}
-              className="flex-1 px-2 py-1 rounded border border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-[10px] font-bold tracking-widest hover:bg-mcc-caution/20 transition-colors"
+              className="od-control flex-1"
             >
               {ackHoldId === shouldHold.id ? 'HOLD LATCHED' : 'KEEP HOLD'}
             </button>
@@ -487,10 +476,10 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
         data-testid="milestone-list"
         tabIndex={0}
         role="region"
-        className="max-h-64 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
+        className="mcc-inset max-h-72 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
         aria-label="Launch sequence milestones"
       >
-        <ul className="space-y-1">
+        <ul className="divide-y divide-mcc-line">
           {view.rows.map((r) => (
             <MilestoneRow
               key={r.milestone.id}
@@ -502,14 +491,14 @@ export const LaunchSequencer: React.FC<LaunchSequencerProps> = ({
       </div>
 
       {/* Footer: next node / terminal state */}
-      <div className="flex items-center justify-between text-[10px] font-mono">
-        <span className="mcc-label truncate">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mcc-line pt-3 text-[13px]">
+        <span className="text-mcc-dim">
           {view.nextMilestone
-            ? `NEXT: ${view.nextMilestone.label} @ ${formatOffsetLabel(view.nextMilestone.tOffsetS)} [${view.nextMilestone.owner}]`
-            : 'ALL NODES COMPLETE'}
+            ? `Next: ${view.nextMilestone.label} @ ${formatOffsetLabel(view.nextMilestone.tOffsetS)} [${view.nextMilestone.owner}]`
+            : 'All milestones complete'}
         </span>
         {view.isTerminalReached && tSec !== null && (
-          <span data-testid="terminal-flag" className="shrink-0 text-mcc-nominal font-bold tracking-widest">
+          <span data-testid="terminal-flag" className="text-mcc-nominal font-semibold">
             SEQUENCE COMPLETE
           </span>
         )}

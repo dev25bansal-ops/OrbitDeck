@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { compileScenario, loaderDiagnostics } from '../../src/scenarios/loader';
+import type { ScenarioDiagnostic } from '../../src/scenarios/loader';
 
 const libraryRoot = resolve(process.cwd(), 'src/scenarios/library');
 const templatesRoot = resolve(process.cwd(), '../../src/scenarios');
@@ -95,14 +96,49 @@ describe('K2-03: a malformed telemetry_signatures entry EXCLUDES the pack', () =
   const file = join(libraryRoot, '01_ADCS-RW-001.yaml');
   const base = () => parse(readFileSync(file, 'utf8')) as Record<string, any>;
 
+  // A4 narrowing (mirrors shippedErrorDiagnostics in scenarioLoader.test.ts):
+  // the base pack declares inert inject parameters by design, so the loader
+  // records a `fault/inert-parameter` WARNING diagnostic (errors: []) during
+  // compile BEFORE the exclusion is recorded. The exclusion claim is therefore
+  // "exactly one ERROR-bearing record", not "exactly one diagnostic record".
+  const errorRecords = (records: readonly ScenarioDiagnostic[]): ScenarioDiagnostic[] =>
+    records.filter((r) => r.errors.length > 0);
+
   function expectExcluded(doc: Record<string, any>, source: string, expectedError: string): void {
     const before = loaderDiagnostics.length;
     expect(compileScenario(stringify(doc), source), source).toBeNull();
-    const added = loaderDiagnostics.slice(before);
-    expect(added.length).toBe(1);
-    expect(added[0].source).toBe(source);
-    expect(added[0].errors.join(' ')).toContain(expectedError);
+    const errorRecordList = errorRecords(loaderDiagnostics.slice(before));
+    expect(errorRecordList.length).toBe(1);
+    expect(errorRecordList[0].source).toBe(source);
+    expect(errorRecordList[0].errors.join(' ')).toContain(expectedError);
   }
+
+  it('the error-record filter keeps exactly the error-bearing record (non-vacuous)', () => {
+    // Non-vacuity pin for the A4 narrowing above: if the predicate were
+    // inverted (warnings-aware) or broken, this fails instead of letting
+    // expectExcluded pass vacuously on a warning-only record.
+    const errorBearing: ScenarioDiagnostic = {
+      source: 'synthetic://error-bearing.yaml',
+      errors: ['/telemetry_signatures: synthetic exclusion'],
+    };
+    const warningOnly: ScenarioDiagnostic = {
+      source: 'synthetic://warning-only.yaml',
+      errors: [],
+      warnings: [
+        {
+          code: 'fault/inert-parameter',
+          message: 'synthetic inert-parameter warning',
+          fault: 'RW2_BEARING_DEGRADATION',
+          keys: ['motor_torque_constant_kt'],
+        },
+      ],
+    };
+    const mixed: ScenarioDiagnostic[] = [warningOnly, errorBearing];
+    expect(errorRecords(mixed)).toEqual([errorBearing]);
+    expect(errorRecords(mixed).length).toBe(1);
+    // An inverted predicate would keep the warning-only record instead:
+    expect(() => expect(mixed.filter((r) => r.errors.length === 0)).toEqual([errorBearing])).toThrow();
+  });
 
   it('the field must be an array when present', () => {
     const doc = base();

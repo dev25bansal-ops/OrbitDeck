@@ -45,6 +45,8 @@ COPY src/shared/ /repo/src/shared/
 # The web build is tsc -b + vite build (package.json "build"), matching the CI
 # web job. copy-vault-docs.mjs and the vault-snapshot feature were removed in
 # e6272187; no vault files are copied or read during the web build.
+# Optional public address baked into the Vite bundle, never a secret.
+ARG VITE_PILOT_CONTACT_EMAIL=""
 RUN npm run build
 
 # ---------- Stage 2: server production dependencies ----------

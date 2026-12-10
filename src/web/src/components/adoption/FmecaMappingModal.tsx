@@ -1,29 +1,8 @@
-/**
- * FmecaMappingModal — the product's strongest sales asset, at the point of
- * first contact.
- *
- * WHAT THIS IS. `docs/startup-strategy.md` §6 says the honest gap list IS the
- * sales asset: "send us your FMECA extract ... and we will tell you which lines
- * we can rehearse today and which we cannot." Until now that artefact could
- * only be produced by a person on a call. A visitor pastes their failure modes
- * here and gets the gap list immediately, against the seven fault models the
- * twin actually implements.
- *
- * THE HONESTY CONSTRAINT (the reason this is not marketing). Unmapped lines are
- * shown as prominently as mapped ones, counted in the headline, and listed with
- * an explicit "we cannot rehearse this yet" verdict. `fmecaMapping.ts` enforces
- * this in the data layer and `fmecaMapping.test.ts` pins it; this component
- * must not undo it in presentation — do not hide, sort away, or down-style the
- * unmapped block.
- *
- * COPY PROVENANCE. The fault names and one-line rationales come from
- * `fmecaMapping.ts` → `shared/faultNames.ts`; the "what this does not cover"
- * list is the same G2 gap recorded in `startup-strategy.md` §4. Nothing here
- * claims a capability the twin lacks.
- */
-import React, { useMemo, useState } from 'react';
-import { ClipboardCheck, X, CheckCircle2, XCircle, ArrowRight } from 'lucide-react';
-import { mapFmeca, SHIPPED_FAULTS } from '../../data/fmecaMapping';
+/** A local first pass for pilot scoping. Keep unmatched lines visible alongside
+ * the candidates: the mapper does not verify spacecraft coverage. */
+import React, { useRef, useState } from 'react';
+import { ClipboardCheck, X, ListChecks, CircleAlert, ArrowRight, Download, LockKeyhole } from 'lucide-react';
+import { formatFmecaCoverageNotes, mapFmeca, SHIPPED_FAULTS, type FmecaReport } from '../../data/fmecaMapping';
 
 export interface FmecaMappingModalProps {
   onClose: () => void;
@@ -31,191 +10,209 @@ export interface FmecaMappingModalProps {
   onOpenAdoption?: () => void;
 }
 
-const PLACEHOLDER = `Paste one failure mode per line, e.g.
+const SAMPLE_LINES = [
+  'POWER_RAIL_FAILURE',
+  'Dropout on the downlink',
+  'Solar array deployment hinge stuck',
+].join('\n');
 
-Reaction wheel 2 bearing friction increase
-Battery cell thermal runaway
-Solar array deployment hinge stuck
-Propellant tank overpressure
-Antenna deployment failure`;
+function downloadCoverageNotes(report: FmecaReport): void {
+  const blob = new Blob([formatFmecaCoverageNotes(report)], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'orbitdeck-pilot-coverage.txt';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Let the browser start the download before releasing the Blob.
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
 
 export const FmecaMappingModal: React.FC<FmecaMappingModalProps> = ({ onClose, onOpenAdoption }) => {
   const [raw, setRaw] = useState('');
-  // The report is only produced on demand — pasting does not immediately judge,
-  // so a visitor can finish editing before being told their lines are unmapped.
-  const [submitted, setSubmitted] = useState(false);
+  const [report, setReport] = useState<FmecaReport | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const hasInput = raw.trim() !== '';
 
-  const report = useMemo(() => mapFmeca(raw.split('\n')), [raw]);
-
-  const mappedRows = report.matches.filter((m) => m.mapped);
-  const unmappedRows = report.matches.filter((m) => !m.mapped);
+  const mappedRows = report?.matches.filter((m) => m.mapped) ?? [];
+  const unmappedRows = report?.matches.filter((m) => !m.mapped) ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel border border-mcc-line-strong max-w-4xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-6 py-4 border-b border-mcc-line flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info">
-              <ClipboardCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-mcc-text tracking-widest">MAP YOUR FMECA</h2>
-              <p className="text-[11px] text-mcc-dim mt-0.5 leading-snug">
-                Paste your failure modes. We tell you which ones OrbitDeck can rehearse today
-                and which it cannot — before you talk to anyone.
-              </p>
-            </div>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+      <div className="od-dialog-surface od-public flex max-h-[min(54rem,calc(100dvh-2rem))] w-full max-w-5xl flex-col overflow-hidden border-brief-line bg-brief-paper text-brief-ink [color-scheme:light]">
+        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 border-brief-line bg-brief-sheet px-4 py-4 sm:gap-6 sm:px-6 sm:py-5">
+          <div className="min-w-0">
+            <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-brief-mark">
+              <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" /> Pilot scoping
+            </p>
+            <h2 className="font-display text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">Map your FMECA</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-brief-muted sm:text-base">
+              Compare your failure modes with OrbitDeck’s fault models to scope a pilot.
+            </p>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close FMECA mapping"
-            className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label="Close FMECA mapping" className="od-public-button size-11 shrink-0 p-0">
+            <X className="size-5" aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
-          {/* Input */}
-          <div>
-            <label htmlFor="fmeca-input" className="block text-[11px] font-bold text-mcc-text mb-1.5">
-              YOUR FAILURE MODES — one per line
-            </label>
-            <textarea
-              id="fmeca-input"
-              value={raw}
-              onChange={(e) => {
-                setRaw(e.target.value);
-                setSubmitted(false);
-              }}
-              placeholder={PLACEHOLDER}
-              spellCheck={false}
-              className="w-full h-40 p-3 mcc-inset font-mono text-xs text-mcc-text placeholder:text-mcc-faint focus:outline-none focus:ring-2 focus:ring-mcc-accent focus:border-mcc-accent resize-y"
-            />
-            <div className="mt-2 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setSubmitted(true)}
-                disabled={raw.trim() === ''}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-mcc-info text-mcc-void text-[11px] font-bold hover:bg-white disabled:bg-mcc-panel2 disabled:text-mcc-faint disabled:border disabled:border-mcc-line disabled:cursor-not-allowed transition"
-              >
-                Map my FMECA <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              {submitted && (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
+          <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] lg:gap-6">
+            <section className="min-w-0 rounded-lg border border-brief-line bg-brief-sheet p-4 sm:p-5">
+              <label htmlFor="fmeca-input" className="block text-lg font-semibold">
+                Your failure modes <span className="text-sm font-normal text-brief-muted">— one per line</span>
+              </label>
+              <textarea
+                ref={inputRef}
+                id="fmeca-input"
+                aria-describedby="fmeca-input-privacy"
+                value={raw}
+                onChange={(e) => {
+                  setRaw(e.target.value);
+                  setReport(null);
+                }}
+                autoComplete="off"
+                spellCheck={false}
+                rows={5}
+                className="mt-3 block min-h-28 w-full min-w-0 resize-y rounded-md border border-brief-line bg-brief-paper p-3 font-mono text-base leading-relaxed text-brief-ink"
+              />
+              <p id="fmeca-input-privacy" className="mt-3 flex items-start gap-2 text-sm leading-relaxed text-brief-muted">
+                <LockKeyhole className="mt-0.5 size-4 shrink-0 text-brief-mark" aria-hidden="true" />
+                <span>Mapping stays in this tab. OrbitDeck does not upload or save what you enter. Downloaded notes include your input; redact it before sharing.</span>
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setRaw('');
-                    setSubmitted(false);
-                  }}
-                  className="text-[11px] text-mcc-dim hover:text-mcc-text underline"
+                  onClick={() => setReport(mapFmeca(raw.split('\n')))}
+                  disabled={!hasInput}
+                  className="od-public-button od-public-primary"
                 >
-                  Clear and start over
+                  Map my FMECA <ArrowRight className="size-4" aria-hidden="true" />
                 </button>
-              )}
-            </div>
-          </div>
-
-          {/* Results — only after the deliberate "Map" press. */}
-          {submitted && raw.trim() !== '' && (
-            <div className="space-y-4" data-testid="fmeca-results">
-              {/* Headline: mapped AND unmapped, side by side, equal weight. */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="border border-mcc-line bg-mcc-panel2 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-mcc-dim">Lines given</div>
-                  <div className="text-2xl font-bold text-mcc-text tabular-nums">{report.total}</div>
-                </div>
-                <div className="border border-mcc-nominal/40 bg-mcc-nominal/10 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-mcc-nominal">Rehearsable today</div>
-                  <div className="text-2xl font-bold text-mcc-nominal tabular-nums">{report.mapped}</div>
-                </div>
-                <div className="border border-mcc-caution/40 bg-mcc-caution/10 px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wide text-mcc-caution">Not yet covered</div>
-                  <div className="text-2xl font-bold text-mcc-caution tabular-nums">{report.unmapped}</div>
-                </div>
-              </div>
-
-              {/* Mapped */}
-              {mappedRows.length > 0 && (
-                <div>
-                  <h3 className="text-[11px] font-bold text-mcc-text mb-1.5 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-mcc-nominal" />
-                    WHAT WE CAN REHEARSE
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {mappedRows.map((m, i) => (
-                      <li key={`m-${i}`} className="border border-mcc-nominal/30 bg-mcc-nominal/5 px-3 py-1.5">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <span className="text-mcc-text">{m.line}</span>
-                          <span className="shrink-0 text-[10px] font-bold text-mcc-nominal">{m.fault}</span>
-                        </div>
-                        <div className="text-[10px] text-mcc-dim mt-0.5">
-                          {m.matchedBy === 'exact' ? 'Exact vocabulary match' : 'Suggested from wording — confirm in the scenario'}
-                          {m.rationale ? ` · ${m.rationale}` : ''}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* Unmapped — deliberately equal weight, NOT hidden. */}
-              {unmappedRows.length > 0 && (
-                <div>
-                  <h3 className="text-[11px] font-bold text-mcc-text mb-1.5 flex items-center gap-1.5">
-                    <XCircle className="w-3.5 h-3.5 text-mcc-caution" />
-                    WHAT WE CANNOT REHEARSE YET
-                  </h3>
-                  <ul className="space-y-1.5">
-                    {unmappedRows.map((m, i) => (
-                      <li key={`u-${i}`} className="border border-mcc-caution/30 bg-mcc-caution/5 px-3 py-1.5">
-                        <div className="text-mcc-text">{m.line}</div>
-                        <div className="text-[10px] text-mcc-dim mt-0.5">
-                          No engine model for this failure mode today. This is the honest gap list —
-                          it is what a pilot would scope with you, not something we hide.
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* What now */}
-              <div className="border border-mcc-line bg-mcc-panel2 px-3 py-2.5 space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wide text-mcc-dim">What now</div>
-                <p className="text-[11px] text-mcc-text leading-snug">
-                  If most of your lines are covered, the next step is the 90-day adoption plan and a
-                  runtime spacecraft profile so the console reads your channels. If most are not, the
-                  gap list above is the right first conversation — it is the scoping document a pilot
-                  would produce anyway.
-                </p>
-                {onOpenAdoption && (
+                <button
+                  type="button"
+                  disabled={hasInput}
+                  onClick={() => {
+                    if (hasInput) return;
+                    setRaw(SAMPLE_LINES);
+                    inputRef.current?.focus();
+                  }}
+                  className="od-public-button"
+                >
+                  Load sample lines
+                </button>
+                {report && (
                   <button
                     type="button"
-                    onClick={onOpenAdoption}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-mcc-info hover:underline"
+                    onClick={() => {
+                      setRaw('');
+                      setReport(null);
+                      inputRef.current?.focus();
+                    }}
+                    className="min-h-11 rounded px-2 text-sm font-semibold text-brief-mark underline underline-offset-4 hover:text-brief-ink"
                   >
-                    Open the adoption guide <ArrowRight className="w-3.5 h-3.5" />
+                    Clear and start over
                   </button>
                 )}
               </div>
-            </div>
-          )}
+            </section>
 
-          {/* The vocabulary legend — always visible, so a visitor can see the
-              full supported set even before they type anything. */}
-          <div className="border border-mcc-line mcc-inset px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wide text-mcc-dim mb-1">
-              The seven fault models the twin implements today
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {SHIPPED_FAULTS.map((f) => (
-                <span key={f} className="px-1.5 py-0.5 bg-mcc-panel2 border border-mcc-line text-[10px] text-mcc-text">
-                  {f}
-                </span>
-              ))}
-            </div>
+            <p role="status" className="sr-only">
+              {report ? `Coverage review. Candidate matches: ${report.mapped}. No match found: ${report.unmapped}.` : ''}
+            </p>
+            {report && (
+              <section aria-labelledby="fmeca-coverage-heading" className="min-w-0 rounded-lg border border-brief-line bg-brief-sheet p-4 sm:p-5 lg:col-span-2" data-testid="fmeca-results">
+                <h3 id="fmeca-coverage-heading" className="font-display text-xl font-semibold tracking-tight sm:text-2xl">Coverage review</h3>
+                <p className="mt-2 max-w-[72ch] text-sm leading-relaxed text-brief-muted sm:text-base">
+                  These matches are starting points, not verified coverage. An exact match means
+                  OrbitDeck recognizes the fault name, not that the model reproduces your spacecraft.
+                  Confirm every match in a scenario.
+                </p>
+                <dl className="mt-4 grid grid-cols-3 divide-x divide-brief-line rounded-lg border border-brief-line bg-brief-tint">
+                  {([
+                    ['Lines given', report.total],
+                    ['Candidate matches', report.mapped],
+                    ['No match found', report.unmapped],
+                  ] as const).map(([label, count]) => (
+                    <div key={label} className="flex min-w-0 flex-col gap-1 px-2.5 py-3 sm:px-4">
+                      <dt className="text-sm leading-snug text-brief-muted">{label}</dt>
+                      <dd className="order-first font-display text-2xl font-semibold tabular-nums sm:text-3xl">{count}</dd>
+                    </div>
+                  ))}
+                </dl>
+
+                <div className="mt-5 grid min-w-0 gap-4 md:grid-cols-2">
+                  <section className="min-w-0 rounded-lg border border-brief-line">
+                    <h4 className="flex items-start gap-2 p-3 text-base font-semibold sm:px-4">
+                      <ListChecks className="mt-0.5 size-4 shrink-0 text-brief-mark" aria-hidden="true" />
+                      Models to check in a scenario
+                    </h4>
+                    {mappedRows.length > 0 ? (
+                      <ul className="divide-y divide-brief-line border-t border-brief-line">
+                        {mappedRows.map((m, i) => (
+                          <li key={`m-${i}`} className="space-y-1.5 p-3 text-sm leading-relaxed [overflow-wrap:anywhere] sm:px-4">
+                            <p className="font-semibold">{m.line}</p>
+                            <p><code className="rounded bg-brief-tint px-1.5 py-0.5 font-mono text-[13px] text-brief-mark">{m.fault}</code></p>
+                            <p className="text-brief-muted">
+                              {m.matchedBy === 'exact' ? 'Exact vocabulary match' : 'Suggested from wording — confirm in the scenario'}
+                              {m.rationale ? ` · ${m.rationale}` : ''}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="border-t border-brief-line p-3 text-sm leading-relaxed text-brief-muted sm:px-4">No candidate models for these lines.</p>
+                    )}
+                  </section>
+
+                  <section className="min-w-0 rounded-lg border border-brief-line">
+                    <h4 className="flex items-start gap-2 p-3 text-base font-semibold sm:px-4">
+                      <CircleAlert className="mt-0.5 size-4 shrink-0 text-brief-ink" aria-hidden="true" />
+                      Lines to review in pilot scoping
+                    </h4>
+                    {unmappedRows.length > 0 ? (
+                      <ul className="divide-y divide-brief-line border-t border-brief-line">
+                        {unmappedRows.map((m, i) => (
+                          <li key={`u-${i}`} className="space-y-1.5 p-3 text-sm leading-relaxed [overflow-wrap:anywhere] sm:px-4">
+                            <p className="font-semibold">{m.line}</p>
+                            <p className="text-brief-muted">No match found from this wording.</p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="border-t border-brief-line p-3 text-sm leading-relaxed text-brief-muted sm:px-4">No unmatched lines in this review.</p>
+                    )}
+                  </section>
+                </div>
+
+                <div className="mt-5 border-t border-brief-line pt-4">
+                  <h4 className="text-base font-semibold">Next steps</h4>
+                  <p className="mt-1 text-sm leading-relaxed text-brief-muted">Use the adoption guide to check model fit and scope any gaps.</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    <button type="button" onClick={() => downloadCoverageNotes(report)} className="od-public-button od-public-primary">
+                      <Download className="size-4" aria-hidden="true" /> Download coverage notes
+                    </button>
+                    {onOpenAdoption && (
+                      <button type="button" onClick={onOpenAdoption} className="od-public-button">
+                        Open the adoption guide <ArrowRight className="size-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <aside className="min-w-0 self-start lg:col-start-2 lg:row-start-1 rounded-lg border border-brief-line bg-brief-tint p-4 sm:p-5">
+              <h3 className="text-base font-semibold">Fault models in the twin</h3>
+              <p className="mt-1 text-sm leading-relaxed text-brief-muted">The {SHIPPED_FAULTS.length} fault models the twin implements today.</p>
+              <ul className="mt-3 flex flex-wrap gap-1.5 lg:flex-col lg:items-start">
+                {SHIPPED_FAULTS.map((f) => (
+                  <li key={f} className="min-w-0 max-w-full rounded-md border border-brief-line bg-brief-sheet px-2 py-1 font-mono text-[13px] leading-snug text-brief-ink [overflow-wrap:anywhere]">
+                    {f}
+                  </li>
+                ))}
+              </ul>
+            </aside>
           </div>
         </div>
       </div>

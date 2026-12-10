@@ -48,7 +48,7 @@
  *   lod0 default: public/models/satellite/satellite.glb
  * Exit 0 = both gates pass. Exit 1 = the LOD1 is missing or invalid.
  */
-import { NodeIO } from '@gltf-transform/core';
+import { NodeIO, Primitive } from '@gltf-transform/core';
 
 const lod1 = process.argv[2] ?? 'public/models/satellite/satellite-lod1.glb';
 const lod0 = process.argv[3] ?? 'public/models/satellite/satellite.glb';
@@ -56,18 +56,38 @@ const lod0 = process.argv[3] ?? 'public/models/satellite/satellite.glb';
 /** How much of the LOD0 triangle budget a LOD1 may keep. */
 const MAX_TRI_RATIO = 0.5;
 
-/** Total triangles across the document's mesh primitives. */
-function countTriangles(root) {
+/** Inspect the scene that GLTFLoader exposes as `gltf.scene`. */
+function inspectDefaultScene(root) {
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  const meshes = new Set();
+  const nodeNames = new Set();
+  let nodeCount = 0;
+  scene?.traverse((node) => {
+    nodeCount++;
+    nodeNames.add(node.getName());
+    const mesh = node.getMesh();
+    if (mesh) meshes.add(mesh);
+  });
+
+  // Count unique geometry, not instances, as in the asset's triangle budget.
   let tris = 0;
-  for (const mesh of root.listMeshes()) {
+  for (const mesh of meshes) {
     for (const prim of mesh.listPrimitives()) {
-      const indices = prim.getIndices();
       const position = prim.getAttribute('POSITION');
       if (!position) continue;
-      tris += (indices ? indices.getCount() : position.getCount()) / 3;
+      const count = (prim.getIndices() ?? position).getCount();
+      switch (prim.getMode()) {
+        case Primitive.Mode.TRIANGLES:
+          tris += Math.floor(count / 3);
+          break;
+        case Primitive.Mode.TRIANGLE_STRIP:
+        case Primitive.Mode.TRIANGLE_FAN:
+          tris += Math.max(0, count - 2);
+          break;
+      }
     }
   }
-  return Math.round(tris);
+  return { tris, nodeNames, nodeCount };
 }
 
 /** Contract node names the fault shader/kinematics require (see gltfPipeline.test.ts). */
@@ -92,17 +112,22 @@ if (!fs.existsSync(lod1)) {
 }
 
 const io = new NodeIO();
-const document = await io.read(lod1);
-const root = document.getRoot();
-const trisLod1 = countTriangles(root);
-const trisLod0 = countTriangles((await io.read(lod0)).getRoot());
+const { tris: trisLod1, nodeNames, nodeCount } = inspectDefaultScene((await io.read(lod1)).getRoot());
+const { tris: trisLod0 } = inspectDefaultScene((await io.read(lod0)).getRoot());
+
+for (const [label, tris] of [['lod0', trisLod0], ['lod1', trisLod1]]) {
+  if (tris === 0) {
+    console.error(`${label} INVALID: no triangles in the default scene.`);
+    process.exit(1);
+  }
+}
 
 let failed = false;
 
 // GATE 1 — it must actually be a LOD. A re-quantized LOD0 is not a LOD, which
 // is precisely what the old producer would have shipped had its guard not
 // caught it.
-const ratio = trisLod0 > 0 ? trisLod1 / trisLod0 : 1;
+const ratio = trisLod1 / trisLod0;
 if (ratio > MAX_TRI_RATIO) {
   console.error(
     `lod1 INVALID: triangle count barely moved (${trisLod0} -> ${trisLod1}, ` +
@@ -115,7 +140,6 @@ if (ratio > MAX_TRI_RATIO) {
 // GATE 2 — the node-name contract must survive. These names are a product
 // requirement, not an optimisation: SatelliteModelGLTF.tsx and the fault
 // shaders resolve parts by name.
-const nodeNames = new Set(root.listNodes().map((n) => n.getName()));
 const missing = CONTRACT_NODES.filter((name) => !nodeNames.has(name));
 if (missing.length > 0) {
   console.error(`lod1 INVALID: contract nodes lost: ${missing.join(', ')}.`);
@@ -126,5 +150,5 @@ if (failed) process.exit(1);
 
 console.log(
   `lod1 VALID: ${lod1} (${trisLod0} -> ${trisLod1} triangles, ratio ${ratio.toFixed(3)}; ` +
-    `${root.listNodes().length} nodes, all ${CONTRACT_NODES.length} contract names present)`,
+    `${nodeCount} nodes, all ${CONTRACT_NODES.length} contract names present in default scene)`,
 );

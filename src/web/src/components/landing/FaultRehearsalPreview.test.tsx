@@ -5,7 +5,7 @@
  * explicit verification that NO '$' or '%' marketing glyphs leak into copy.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { FaultRehearsalPreview } from './FaultRehearsalPreview';
 import type { AARRecord } from '../../types/satellite';
@@ -13,43 +13,63 @@ import type { AARRecord } from '../../types/satellite';
 afterEach(cleanup);
 
 describe('FaultRehearsalPreview', () => {
-  it('switches fault presets and drives fault -> recovery -> reset transitions', () => {
+  it('starts nominal and preserves keyboard focus through Inject → Recover → Reset', () => {
     const onOpenConsole = vi.fn();
     render(<FaultRehearsalPreview onOpenConsole={onOpenConsole} />);
 
-    const root = screen.getByTestId('landing-interactive-preview');
-    expect(root.textContent).toContain('0.84 A');
-    expect(root.textContent).toContain('CRITICAL');
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(panel.getByText('0.19 A')).toBeTruthy();
+    expect(panel.getByRole('status').textContent).toContain('NOMINAL');
+    const inject = panel.getByRole('button', { name: 'Inject fault' });
+    expect(panel.queryByRole('button', { name: 'Recover' })).toBeNull();
+    expect(panel.queryByRole('button', { name: 'Reset' })).toBeNull();
 
-    // Recover the fault via the uplink control.
-    fireEvent.click(screen.getByRole('button', { name: /Uplink recovery command/i }));
-    expect(root.textContent).toContain('0.18 A');
-    expect(root.textContent).toContain('PASS');
-    // N5 pin change: this assertion used to read '94 / 100' — the fixed literal
-    // the preview shipped, which matched no artifact. It now pins the score of
-    // the REAL SAMPLE_AAR_RECORD (score: 71) the recovered phase quotes.
-    expect(root.textContent).toContain('71 / 100');
+    inject.focus();
+    fireEvent.click(inject);
+    expect(panel.getByText('0.84 A')).toBeTruthy();
+    expect(panel.getByRole('status').textContent).toContain('CRITICAL');
+    const recover = panel.getByRole('button', { name: 'Recover' });
+    expect(document.activeElement).toBe(recover);
+    fireEvent.click(screen.getByRole('tab', { name: 'ADCS-RW-001' }));
+    expect(panel.getByText('0.84 A')).toBeTruthy();
 
-    // Switch to EPS brownout preset -> resets cleanly to that preset's faulted state.
-    fireEvent.click(screen.getByRole('tab', { name: 'EPS-BUS-002' }));
-    expect(root.textContent).toContain('22.9 V');
-    expect(root.textContent).toContain('CRITICAL');
+    fireEvent.click(recover);
+    expect(panel.getByText('0.18 A')).toBeTruthy();
+    expect(panel.getByRole('status').textContent).toContain('RECOVERED');
+    const reset = panel.getByRole('button', { name: 'Reset' });
+    expect(document.activeElement).toBe(reset);
+    expect(panel.queryByRole('button', { name: 'Inject fault' })).toBeNull();
 
-    // Reset returns to nominal idle state, and Inject re-triggers the fault.
-    fireEvent.click(screen.getByRole('button', { name: /Reset/i }));
-    expect(root.textContent).toContain('28.1 V');
-    expect(root.textContent).toContain('IDLE');
+    fireEvent.click(reset);
+    expect(panel.getByText('0.19 A')).toBeTruthy();
+    expect(document.activeElement).toBe(panel.getByRole('button', { name: 'Inject fault' }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Inject fault/i }));
-    expect(root.textContent).toContain('22.9 V');
-
-    // Full console door fires once.
-    fireEvent.click(screen.getByRole('button', { name: /Launch full console/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Launch full console' }));
     expect(onOpenConsole).toHaveBeenCalledTimes(1);
+    const text = screen.getByTestId('landing-interactive-preview').textContent ?? '';
+    expect(text).not.toMatch(/[$%]|run live|uplink recovery/i);
+  });
 
-    // Zero dollar/percent marketing claims.
-    expect(root.textContent).not.toContain('$');
-    expect(root.textContent).not.toContain('%');
+  it('starts each selected preset nominal, with the fixed worked example outside the walkthrough', () => {
+    render(<FaultRehearsalPreview onOpenConsole={vi.fn()} />);
+    const panel = within(screen.getByRole('tabpanel'));
+    const example = screen.getByRole('region', { name: /worked example: reaction-wheel after-action report/i });
+    expect(example.textContent).toContain('Not a result of this walkthrough');
+    expect(example.textContent).toContain('71 / 100');
+    expect(panel.queryByText(/71 \/ 100/)).toBeNull();
+
+    fireEvent.click(panel.getByRole('button', { name: 'Inject fault' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'EPS-BUS-002' }));
+    expect(panel.getByText('28.1 V')).toBeTruthy();
+    fireEvent.click(panel.getByRole('button', { name: 'Inject fault' }));
+    expect(panel.getByText('22.9 V')).toBeTruthy();
+    fireEvent.click(panel.getByRole('button', { name: 'Recover' }));
+    expect(panel.getByText('27.8 V')).toBeTruthy();
+    expect(panel.queryByText(/71 \/ 100/)).toBeNull();
+    expect(example.textContent).toContain('71 / 100');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'ADCS-RW-001' }));
+    expect(panel.getByText('0.19 A')).toBeTruthy();
   });
 
   it('implements the WAI-ARIA tabs pattern: arrow-key selection, roving tabindex, aria wiring', () => {
@@ -84,7 +104,7 @@ describe('FaultRehearsalPreview', () => {
     expect(eps.getAttribute('aria-selected')).toBe('true');
     expect(tabs[0].getAttribute('aria-selected')).toBe('false');
     expect(document.activeElement, 'arrow-key selection did not move focus').toBe(eps);
-    expect(screen.getByTestId('landing-interactive-preview').textContent).toContain('22.9 V');
+    expect(panel.textContent).toContain('28.1 V');
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(eps.id);
 
     // ArrowLeft wraps backwards: EPS -> RW2, then past the first tab to the last.
@@ -92,23 +112,20 @@ describe('FaultRehearsalPreview', () => {
     expect(screen.getByRole('tab', { name: 'ADCS-RW-001' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
     expect(screen.getByRole('tab', { name: 'GNC-ST-003' }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByTestId('landing-interactive-preview').textContent).toContain('0 stars');
+    expect(panel.textContent).toContain('7 stars');
   });
 
-  // N5 (RED FIRST — this block was written before the component imported the
-  // record and fails on the shipped hardcoded "94 / 100": the mock answers 71 /
-  // 408 s, the rendered panel must quote THOSE numbers, not the literal).
-  it('N5: quotes the REAL sample AAR record — score and duration come from the artifact, not a literal', async () => {
+  it('N5: renders the worked report’s score and duration from the sample record', async () => {
     vi.resetModules();
     vi.doMock('../../data/sampleAarRecord', () => ({
       SAMPLE_AAR_RECORD: {
         scenarioId: 'DEMO-ADCS-RW2',
         scenarioTitle: 'Reaction Wheel Bearing Degradation (worked example)',
         startTime: 0,
-        endTime: 408_000,
-        durationSeconds: 408,
+        endTime: 512_000,
+        durationSeconds: 512,
         status: 'Mission Impaired',
-        score: 71,
+        score: 64,
         reactionTimeSeconds: 46,
         stepsCompleted: 4,
         totalSteps: 5,
@@ -117,7 +134,7 @@ describe('FaultRehearsalPreview', () => {
         seniorBaselineComparison: {
           averageOperatorTimeSeconds: 165,
           expertTimeSeconds: 95,
-          userTimeSeconds: 408,
+          userTimeSeconds: 512,
           basis: 'planning_estimate',
         },
         telemetryLogCount: 5112,
@@ -128,13 +145,11 @@ describe('FaultRehearsalPreview', () => {
     try {
       const mod = await import('./FaultRehearsalPreview');
       render(<mod.FaultRehearsalPreview onOpenConsole={vi.fn()} />);
-      fireEvent.click(screen.getByRole('button', { name: /Uplink recovery command/i }));
-      const text = screen.getByTestId('landing-interactive-preview').textContent ?? '';
-      // The rendered verdict quotes the record's OWN score and duration.
-      expect(text).toContain('71 / 100');
-      expect(text).toContain('in 408 s');
-      // The old hardcoded figures are gone — they belonged to no artifact.
-      expect(text).not.toContain('94 / 100');
+      const text = screen.getByRole('region', { name: /worked example: reaction-wheel after-action report/i }).textContent ?? '';
+      // Deliberately differs from the real fixture, so hardcoded figures fail.
+      expect(text).toContain('64 / 100');
+      expect(text).toContain('in 512 s');
+      expect(text).not.toContain('71 / 100');
       // And it names the record as the worked example it is, not a live run.
       expect(text).toMatch(/worked example/i);
     } finally {
@@ -142,14 +157,9 @@ describe('FaultRehearsalPreview', () => {
     }
   });
 
-  it('N5: the recovered verdict shows the record\'s baseline comparison and step counts, qualified as a planning estimate', () => {
-    // The shipped preview listed "Score, timeline, mistakes, baseline" as the
-    // artifact's contents but demonstrated only the score. The recovered phase
-    // now renders the baseline (with the W59 qualifier) and the step counts the
-    // record actually carries.
+  it('N5: the worked example shows step counts and qualifies the expert baseline as a planning estimate', () => {
     render(<FaultRehearsalPreview onOpenConsole={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /Uplink recovery command/i }));
-    const text = screen.getByTestId('landing-interactive-preview').textContent ?? '';
+    const text = screen.getByRole('region', { name: /worked example: reaction-wheel after-action report/i }).textContent ?? '';
 
     // Step counts, from the record the component now imports.
     expect(text).toMatch(/steps/i);

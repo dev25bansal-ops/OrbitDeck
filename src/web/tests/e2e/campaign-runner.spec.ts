@@ -33,13 +33,10 @@ test('campaign runner: renders scenario list, source-of-truth footer, start log,
   await page.goto('/?view=mcc');
   await expect(page.getByTestId('mcc-workspace')).toBeVisible({ timeout: 10000 });
 
-  // Open the orchestrator from the header; scope to its fixed overlay root
-  // (identified by its visible campaign heading text).
-  await page.getByRole('button', { name: 'Open PSLV-C59 campaign orchestrator' }).click();
-  const runner = page
-    .locator('div.fixed.inset-0.z-50')
-    .filter({ hasText: 'PSLV-C59 ISRO IMS-1 MicroSat' });
-  await expect(runner).toBeVisible({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('menuitem', { name: 'Open PSLV-C59 campaign orchestrator' }).click();
+  const runner = page.getByRole('dialog', { name: 'PSLV-C59 Campaign Orchestrator' });
+  await expect(runner.getByRole('heading', { name: /PSLV-C59 ISRO IMS-1 MicroSat/ })).toBeVisible({ timeout: 10000 });
 
   // Campaign header + full scenario list render from the bundled JSON.
   await expect(
@@ -74,10 +71,8 @@ test('campaign runner: renders scenario list, source-of-truth footer, start log,
   // (the verdict, identified by its visible h2) and the campaign log prints
   // the scored AAR line.
   await runner.getByRole('button', { name: /Complete Current \(AAR\)/ }).click();
-  const aarModal = page
-    .locator('div.fixed.inset-0.z-50')
-    .filter({ hasText: 'AFTER-ACTION REVIEW (AAR) DEBRIEF' });
-  await expect(aarModal).toBeVisible({ timeout: 15000 });
+  const aarModal = page.getByRole('dialog', { name: 'After-Action Review (AAR) Debrief' });
+  await expect(aarModal.getByRole('heading', { name: 'After-action review', exact: true })).toBeVisible({ timeout: 15000 });
   await expect(runner.getByText(/\[AAR\]/)).toBeVisible({ timeout: 15000 });
 
   // Dismiss the AAR (Escape — ModalLayer priority stack closes aarRecord first);

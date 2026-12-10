@@ -151,7 +151,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.I))
+            if (Input.GetKeyDown(KeyCode.I) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.I))
             {
                 ToggleFlightGauges();
             }

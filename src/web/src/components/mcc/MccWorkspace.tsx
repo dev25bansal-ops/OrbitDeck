@@ -11,7 +11,7 @@
  * viewMode === 'mcc' (deep link ?view=mcc&console=eps).
  *
  * W5B: the tab bar carries a LIVE CREW overlay — console seats
- * occupied by multiplayer-room members show a badge (cyan ring + YOU for
+ * occupied by multiplayer-room members show a badge (teal dot + You for
  * this console, green dot + name tooltip for others, hollow dot when free),
  * and members beyond the six desks surface as a "+n" standby chip. The
  * derivation is pure (seatOccupancy.ts) and the roster is sourced from the
@@ -23,11 +23,9 @@
  * tabindex lives on the tabs: only the selected tab is tabbable, every
  * other tab is tabbable=-1). ArrowLeft/ArrowRight move focus AND selection
  * together (automatic activation, matching the click path) with wrap-around.
- * Each tab carries aria-controls pointing at its docked panel id; the
- * docked <section> owns that id and role="tabpanel" + aria-labelledby, and
- * carries a visible heading so the panel has its own accessible name. In
- * WINDOWS mode the docked panel is unmounted, so aria-controls is withheld
- * and there is no tabpanel — the relation is honestly absent, not dangling.
+ * Each docked tab controls its own tabpanel; inactive panels are hidden and
+ * do not mount console contents. In WINDOWS mode the docked panels are
+ * unmounted, so aria-controls is withheld rather than left dangling.
  */
 import React, { Suspense, useRef, useState } from 'react';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
@@ -65,10 +63,12 @@ const VoiceLoop = React.lazy(() =>
   })),
 );
 const VoiceLoopOffline: React.FC = () => (
-  <div className="mcc-panel p-3 text-[12px] leading-tight text-mcc-dim font-mono">
-    VOICE LOOP — MODULE OFFLINE
+  <div className="mcc-panel p-4 text-sm text-mcc-dim">
+    Voice loop unavailable.
   </div>
 );
+
+const dockedPanelId = (position: ConsolePositionId): string => `mcc-tabpanel-${position}`;
 
 interface MccWorkspaceProps {
   position: ConsolePositionId;
@@ -158,78 +158,87 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
     <main
       id="main-content"
       tabIndex={-1}
-      className={`flex-1 min-h-0 flex flex-col gap-2 p-3 ${className} outline-none`}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 lg:gap-6 lg:px-6 ${className} outline-none`}
       data-testid="mcc-workspace"
     >
-      <h1 className="sr-only">Mission Control Center Workspace</h1>
-      {/* Console position tab bar — real MCC desks, one click to switch seats.
-          A02 MINOR-5: the role="tablist" now contains ONLY the six tabs; the
-          crew overflow chip, the console status label and the WM-mode toggle
-          are siblings in the same bar (non-tab children inside a tablist
-          break the AT contract). */}
-      <div className="flex items-center gap-1 shrink-0 border-b border-mcc-line">
+      <header className="flex shrink-0 flex-wrap items-end justify-between gap-x-5 gap-y-3">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-mcc-dim">
+            Mission control{active ? ` / ${active.callsign}` : ''}
+          </p>
+          <h1 className="mt-1 text-[26px] font-semibold leading-tight tracking-tight text-mcc-text lg:text-[32px]">
+            {active?.title ?? 'Mission control workspace'}
+          </h1>
+        </div>
+        <button
+          onClick={toggleWmMode}
+          aria-pressed={wmMode}
+          aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
+          data-testid="wm-mode-toggle"
+          title="Toggle between the fixed console grid and draggable, snappable MCC windows — layout saved per console position; mode is global"
+          className="od-control shrink-0"
+        >
+          <span aria-hidden="true">{wmMode ? '▣' : '▦'}</span>
+          {wmMode ? 'Floating windows' : 'Docked layout'}
+        </button>
+      </header>
+      {/* Crew overflow and layout actions remain outside the roving tablist. */}
+      <div className="grid shrink-0 min-w-0 gap-2">
         <div
           ref={tablistRef}
           role="tablist"
           aria-label="Console position"
           onKeyDown={onTablistKeyDown}
-          className="flex items-center min-w-0 overflow-x-auto mcc-hscroll"
+          className="grid min-w-0 grid-cols-3 gap-1 rounded-lg border border-mcc-line bg-mcc-panel p-1.5 md:grid-cols-6"
         >
-        {CONSOLE_POSITIONS.map((p) => {
-          const selected = p.id === position;
-          const occ = seats[p.id];
-          // W5B occupancy badge: YOU = cyan ring + tag, other = green dot +
-          // name in the tooltip, free = dim hollow dot.
-          // Architecture pass: crew identity is tokenized (--color-mcc-crew),
-          // occupants read nominal-green — no raw palette classes left in the
-          // console tab strip.
-          const dotClass = occ
-            ? occ.isMe
-              ? 'w-2 h-2 rounded-full bg-mcc-crew ring-2 ring-mcc-crew/70 shrink-0'
-              : 'w-2 h-2 rounded-full bg-mcc-nominal shrink-0'
-            : 'w-2 h-2 rounded-full border border-mcc-dim/60 shrink-0';
-          const seatTip = occ
-            ? `${occ.isMe ? 'OCCUPIED BY YOU' : `SEATED: ${occ.occupant}`} · ${initialsOf(occ.occupant)}`
-            : 'SEAT FREE';
-          return (
-            <button
-              key={p.id}
-              role="tab"
-              aria-selected={selected}
-              // A11Y: the tabpanel's aria-labelledby names this id. Without it
-              // that relation dangled and the tabpanel had an empty name.
-              id={`console-tab-${p.id}`}
-              // Roving tabindex: the selected tab is the only tabbable tab.
-              tabIndex={selected ? 0 : -1}
-              // A02 MINOR-5: point each tab at its ConsoleLayout panel id;
-              // in WINDOWS mode the docked panel is not mounted, so the
-              // relation is honestly withheld.
-              aria-controls={wmMode ? undefined : `mcc-console-${p.id}`}
-              onClick={() => onPosition(p.id)}
-              title={`${p.blurb} — ${seatTip}`}
-              data-testid={`console-tab-${p.id}`}
-              className={`mcc-tab px-3 py-2 min-h-[34px] text-[12px] leading-tight font-mono flex items-center gap-2 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                selected ? 'font-semibold' : ''
-              }`}
-            >
-              <span
-                aria-hidden
-                data-testid={`seat-dot-${p.id}`}
-                className={dotClass}
-              />
-              <span className="tracking-[0.1em] text-[11px]">{p.callsign}</span>
-              <span className="text-[11px] opacity-70">{p.title}</span>
-              {occ?.isMe && (
-                <span
-                  data-testid={`seat-you-${p.id}`}
-                  className="text-[9px] leading-tight font-bold px-1 py-px bg-mcc-crew/20 text-mcc-crew tracking-wider"
-                >
-                  YOU
+          {CONSOLE_POSITIONS.map((p) => {
+            const selected = p.id === position;
+            const occ = seats[p.id];
+            // W5B occupancy badge: You = teal dot + label, other = green dot +
+            // name in the tooltip, free = dim hollow dot.
+            // Architecture pass: crew identity is tokenized (--color-mcc-crew),
+            // occupants read nominal-green — no raw palette classes left in the
+            // console tab strip.
+            const dotClass = occ
+              ? occ.isMe
+                ? 'w-2 h-2 rounded-full bg-mcc-crew ring-2 ring-mcc-crew/70 shrink-0'
+                : 'w-2 h-2 rounded-full bg-mcc-nominal shrink-0'
+              : 'w-2 h-2 rounded-full border border-mcc-dim/60 shrink-0';
+            const seatTip = occ
+              ? `${occ.isMe ? 'OCCUPIED BY YOU' : `SEATED: ${occ.occupant}`} · ${initialsOf(occ.occupant)}`
+              : 'SEAT FREE';
+            return (
+              <button
+                key={p.id}
+                role="tab"
+                aria-selected={selected}
+                // A11Y: the tabpanel's aria-labelledby names this id. Without it
+                // that relation dangled and the tabpanel had an empty name.
+                id={`console-tab-${p.id}`}
+                // Roving tabindex: the selected tab is the only tabbable tab.
+                tabIndex={selected ? 0 : -1}
+                aria-controls={wmMode ? undefined : dockedPanelId(p.id)}
+                onClick={() => onPosition(p.id)}
+                title={`${p.blurb} — ${seatTip}`}
+                data-testid={`console-tab-${p.id}`}
+                className="mcc-tab min-h-[40px] min-w-0 cursor-pointer px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent after:inset-0 aria-selected:rounded-t-md aria-selected:bg-mcc-panel2"
+              >
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] font-semibold">
+                  <span aria-hidden data-testid={`seat-dot-${p.id}`} className={dotClass} />
+                  {p.callsign}
                 </span>
-              )}
-            </button>
-          );
-        })}
+                <span className="sr-only text-[13px] leading-tight text-mcc-dim lg:not-sr-only lg:block">{p.title}</span>
+                {occ?.isMe && (
+                  <span
+                    data-testid={`seat-you-${p.id}`}
+                    className="block text-[13px] font-medium leading-tight text-mcc-crew"
+                  >
+                    You
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
         {/* W5B: crew members beyond the six consoles — "standing by" */}
         {overflowCount > 0 && (
@@ -238,82 +247,67 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
             title={`Standing by (no console): ${overflow.map(occupantLabel).join(', ')}`}
             // A02 NIT: the bare "+n" glyph needs a spoken name.
             aria-label={`${overflowCount} crew standing by without a console`}
-            className="px-1.5 py-0.5 border border-mcc-line bg-mcc-panel2 text-[12px] leading-tight font-mono text-mcc-dim shrink-0"
+            className="justify-self-start rounded-md bg-mcc-panel2 px-2 py-1 text-[13px] text-mcc-dim"
           >
-            +{overflowCount}
+            +{overflowCount} crew standing by
           </span>
         )}
-        <span className="ml-auto text-[12px] leading-tight uppercase tracking-wider text-mcc-dim font-mono hidden xl:inline mr-2">
-          {active ? `CONSOLE ${active.callsign} — ${active.title}` : 'CONSOLE —'}
-        </span>
-        {/* W4: docked grid ⇄ floating window manager */}
-        <button
-          onClick={toggleWmMode}
-          aria-pressed={wmMode}
-          aria-label={wmMode ? 'Switch to docked console layout' : 'Switch to floating window layout'}
-          data-testid="wm-mode-toggle"
-          title="Toggle between the fixed console grid and draggable, snappable MCC windows — layout saved per console position; mode is global"
-          className={`px-3 py-1.5 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent border text-[12px] leading-tight font-mono tracking-wider transition-colors duration-200 cursor-pointer shrink-0 ${
-            wmMode
-              ? 'bg-mcc-info text-black border-mcc-info font-bold'
-              : 'bg-mcc-panel text-mcc-dim border-mcc-line hover:text-mcc-text hover:bg-mcc-panel2 hover:border-mcc-dim/50'
-          }`}
-        >
-          {wmMode ? '▣ WINDOWS' : '▦ DOCKED'}
-        </button>
       </div>
 
       {wmMode ? (
-        <div className="flex-1 min-h-0" data-testid="mcc-window-mode">
+        <div className="flex min-h-[25rem] min-w-0 flex-1 flex-col" data-testid="mcc-window-mode">
           {/* A02 MAJOR-2 (MINOR-4): a rejected lazy import throws PAST the
               Suspense fallback up to the route boundary and blanks the whole
               workspace — catch it here with an honest offline panel instead. */}
           <RouteErrorBoundary
             routeName="/mcc:window-manager"
             fallback={
-              <div className="h-full mcc-panel p-3 text-[11px] text-mcc-dim font-mono flex items-center justify-center">
-                WINDOW MANAGER — MODULE OFFLINE (switch back to DOCKED above)
+              <div className="h-full mcc-panel p-3 text-sm text-mcc-dim flex items-center justify-center">
+                Window manager unavailable. Switch back to the docked layout above.
               </div>
             }
           >
             <React.Suspense
               fallback={
-                <div className="h-full flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse motion-reduce:animate-none">
+                <div className="h-full flex items-center justify-center text-sm text-mcc-dim">
                   Starting window manager…
                 </div>
               }
             >
-              <WindowManagerShell positionId={position} className="h-full" />
+              <WindowManagerShell positionId={position} className="flex-1" />
             </React.Suspense>
           </RouteErrorBoundary>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col gap-3">
-          <div className="flex-1 min-h-0 grid grid-cols-12 gap-3">
-            {/* tabpanel: named by its tab via aria-labelledby. It does NOT own
-                the `mcc-console-<id>` id — ConsoleLayout's docked <section>
-                owns that landmark (see ConsoleLayout.tsx:591 and the e2e specs
-                that probe #mcc-console-FLIGHT), so the selected tab's
-                aria-controls resolves to exactly one element, never two. */}
+        <div className="grid shrink-0 min-w-0 gap-6 pb-2">
+          <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            {/* Keep ConsoleLayout's existing mcc-console-* landmark and
+                mount its contents only for the selected position. */}
             <section
-              className="col-span-12 xl:col-span-8 min-h-0"
+              className="min-w-0"
+              id={dockedPanelId(position)}
               role="tabpanel"
               aria-labelledby={`console-tab-${position}`}
             >
-              <h2 className="sr-only">{`${active?.callsign ?? position} console panel`}</h2>
-              <ConsoleLayout position={position} className="h-full" />
+              <ConsoleLayout position={position} />
             </section>
+            {CONSOLE_POSITION_IDS.filter((id) => id !== position).map((id) => (
+              <section
+                key={id}
+                id={dockedPanelId(id)}
+                role="tabpanel"
+                aria-labelledby={`console-tab-${id}`}
+                hidden
+              />
+            ))}
 
             <aside
-              className="col-span-12 xl:col-span-4 min-h-0 flex flex-col gap-3"
+              className="grid min-w-0 gap-4"
               aria-label="Flight director rail"
             >
-              {/* The rail is height-constrained (one viewport column), so its
-                  two tall panels SHARE the height and scroll internally —
-                  previously both were shrink-0, the stack grew to ~830 px in a
-                  620 px column, and the voice loop fell below the fold. */}
-              <LaunchSequencer className="flex-1 min-h-0 overflow-y-auto" />
-              <GoNoGoPoll label="FLIGHT READINESS" className="flex-1 min-h-0 overflow-y-auto" />
+              <h2 className="border-b border-mcc-line pb-2 text-lg font-semibold text-mcc-text">Flight operations</h2>
+              <LaunchSequencer className="min-w-0" />
+              <GoNoGoPoll label="FLIGHT READINESS" className="min-w-0" />
               {/* A02 MAJOR-2: a rejected lazy import escapes the Suspense
                   fallback to the route boundary — isolate it so the rail
                   degrades to the honest OFFLINE tile instead. */}
@@ -324,14 +318,8 @@ export const MccWorkspace: React.FC<MccWorkspaceProps> = ({
               </RouteErrorBoundary>
             </aside>
           </div>
-          {/* W5E: whole-mission Gantt docked along the bottom (windows mode
-              opens it via the START menu instead). Architecture pass: the old
-              fixed h-40 was shorter than the content-sized lane stack (axis +
-              up to 5 lanes ≈ 168px + header), so the EPS/GS lanes were clipped
-              behind the replay bar — the strip now takes its natural height
-              and the console grid above absorbs the squeeze via its own
-              internal scroll. */}
-          <MissionTimeline className="shrink-0 max-h-[32vh] overflow-hidden" trackSamples={trackSamples} />
+          {/* Windowed mode opens the same timeline from its panel menu. */}
+          <MissionTimeline className="min-w-0" trackSamples={trackSamples} />
         </div>
       )}
     </main>

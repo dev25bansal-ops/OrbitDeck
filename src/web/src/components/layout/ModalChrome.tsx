@@ -9,7 +9,7 @@
  * chrome = how that truth paints.
  */
 import React, { Suspense } from 'react';
-import { Menu, X } from 'lucide-react';
+import { ChevronDown, Wrench, PanelsTopLeft } from 'lucide-react';
 import { openModalId, useModalStore, type ModalId } from '../../state/modalStore';
 import { Modal } from './Modal';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
@@ -19,7 +19,7 @@ import { closeModalDef, getModalDef, NAV_HEADER } from './modalRegistry';
 /** Neutral chrome for a menu row: no per-tool hue. Colour in this console is
  *  reserved for flight severity, so a tool's identity is its icon + label. */
 const MENU_ROW =
-  'w-full flex items-center gap-2.5 px-3 py-2 min-h-[34px] text-left text-[12px] ' +
+  'flex w-full min-w-0 min-h-10 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm leading-snug ' +
   'text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel2 transition-colors ' +
   'focus-visible:bg-mcc-panel2 focus-visible:text-mcc-text ' +
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent';
@@ -27,16 +27,33 @@ const MENU_ROW =
 /**
  * Header tool menu — one quiet trigger, then every tool as a menu row.
  *
- * Behaviour is identical to the old pill row (same aria-label per item, same
- * store call); only the presentation changed. Closes on Escape, outside click,
- * or selection. The toggle item (instructor) reports aria-pressed.
+ * Keeps each tool's accessible label and store action. Escape, outside
+ * click and dialog launch close the menu; the instructor toggle stays open
+ * so its changed pressed state can be reviewed.
  */
 export const HeaderToolMenu: React.FC = () => {
   const [open, setOpen] = React.useState(false);
+  const [availableHeight, setAvailableHeight] = React.useState<number>();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
 
   const menuRef = React.useRef<HTMLDivElement>(null);
+  const menuId = React.useId();
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const bottom = triggerRef.current?.getBoundingClientRect().bottom ?? 0;
+      setAvailableHeight(Math.max(0, (viewport ? viewport.height + viewport.offsetTop : window.innerHeight) - bottom - 24));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+    };
+  }, [open]);
   React.useEffect(() => {
     if (!open) return;
     // Opening moves focus to the first tool (the trigger is a menu button; a
@@ -59,6 +76,7 @@ export const HeaderToolMenu: React.FC = () => {
       }
       // Tab leaves the menu entirely (a menu is not a tab stop region).
       if (e.key === 'Tab') {
+        triggerRef.current?.focus({ preventScroll: true });
         setOpen(false);
         return;
       }
@@ -87,6 +105,13 @@ export const HeaderToolMenu: React.FC = () => {
     };
   }, [open]);
 
+  const openToolDialog = (id: ModalId) => {
+    // The menu row unmounts; let Modal capture the persistent launcher instead.
+    triggerRef.current?.focus({ preventScroll: true });
+    setOpen(false);
+    openModalId(id);
+  };
+
   return (
     <div className="relative shrink-0" ref={rootRef}>
       <button
@@ -95,30 +120,52 @@ export const HeaderToolMenu: React.FC = () => {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-controls={open ? menuId : undefined}
         aria-label="Open tools menu"
-        title="Tools — co-pilot, ML, ingest, space weather, rulebook, packets"
-        className="mcc-tool-trigger flex items-center gap-1.5 px-2.5 h-8 text-[12px] font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+        className="od-control min-h-9 gap-1.5 px-2.5"
       >
-        {open ? <X className="w-3.5 h-3.5" /> : <Menu className="w-3.5 h-3.5" />}
-        <span className="hidden sm:inline">Tools</span>
+        <Wrench className="hidden size-4 sm:block" aria-hidden="true" />
+        <span>Tools</span>
+        <ChevronDown className={`size-3.5 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {open && (
         <div
+          id={menuId}
           ref={menuRef}
           role="menu"
           aria-label="Tools"
-          className="absolute right-0 top-[calc(100%+6px)] z-50 w-64 bg-mcc-panel border border-mcc-line-strong py-1 shadow-xl shadow-black/60"
+          style={{ maxHeight: availableHeight }}
+          className="absolute right-0 top-[calc(100%+8px)] z-50 w-[min(18rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-lg border border-mcc-line-strong bg-mcc-panel shadow-xl shadow-black/30 sm:w-80"
         >
-          {NAV_HEADER.map((id) => (
-            <ToolMenuRow key={id} def={getModalDef(id)} onDone={() => setOpen(false)} />
-          ))}
+          <div aria-hidden="true" className="border-b border-mcc-line px-4 py-3 text-sm font-semibold text-mcc-text">Rehearsal tools</div>
+          <div role="presentation" className="grid gap-1 p-2">
+            {NAV_HEADER.map((id) => (
+              <ToolMenuRow key={id} def={getModalDef(id)} onOpenDialog={openToolDialog} />
+            ))}
+          </div>
         </div>
       )}
     </div>
   );
 };
 
-const ToolMenuRow: React.FC<{ def: ModalDef; onDone: () => void }> = ({ def, onDone }) => {
+const TOOL_LABELS: Partial<Record<ModalId, string>> = {
+  aicopilot: 'AI co-pilot',
+  ml: 'ML anomaly monitor',
+  realdata: 'Telemetry feeds',
+  campaign: 'Campaign rehearsal',
+  instructor: 'Instructor controls',
+  alarmHistory: 'Alarm history',
+  spaceweather: 'Space weather',
+  rulebook: 'Operations rulebook',
+  ccsds: 'CCSDS packet inspector',
+  simulink: 'Simulink architecture',
+  room: 'Training room',
+  theater: 'Session replay',
+  pilot: 'Pilot report',
+};
+
+const ToolMenuRow: React.FC<{ def: ModalDef; onOpenDialog: (id: ModalId) => void }> = ({ def, onOpenDialog }) => {
   const nav = def.nav!;
   const Icon = nav.icon;
   const toggle = nav.toggle === true;
@@ -127,24 +174,24 @@ const ToolMenuRow: React.FC<{ def: ModalDef; onDone: () => void }> = ({ def, onD
     if (toggle) {
       useModalStore.getState().toggleModal(def.id as ModalId);
     } else {
-      openModalId(def.id as ModalId);
-      onDone();
+      onOpenDialog(def.id as ModalId);
     }
   };
   return (
     <button
       type="button"
       role="menuitem"
+      tabIndex={-1}
       onClick={onClick}
       aria-label={nav.ariaLabel}
       aria-pressed={toggle ? isOpen : undefined}
       title={nav.title}
       className={MENU_ROW}
     >
-      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden />
-      <span className="truncate">{nav.label}</span>
+      <Icon className="size-4 shrink-0 text-mcc-faint" aria-hidden="true" />
+      <span>{TOOL_LABELS[def.id as ModalId] ?? nav.label}</span>
       {toggle && isOpen && (
-        <span className="ml-auto text-[9px] uppercase tracking-wider text-mcc-caution">on</span>
+        <span className="ml-auto text-[13px] text-mcc-caution">On</span>
       )}
     </button>
   );
@@ -163,12 +210,13 @@ const OpenNavButton: React.FC<{ def: ModalDef }> = ({ def }) => {
   const Icon = nav.icon;
   return (
     <button
+      type="button"
       onClick={() => openModalId(def.id as ModalId)}
       aria-label={nav.ariaLabel}
-      className={`${nav.className} whitespace-nowrap shrink-0`}
+      className="od-control shrink-0 whitespace-nowrap"
       title={nav.title}
     >
-      <Icon className={`w-3.5 h-3.5 ${nav.iconClass ?? ''}`} />
+      <Icon className="size-4" aria-hidden="true" />
       <span>{nav.label}</span>
     </button>
   );
@@ -180,17 +228,28 @@ const ToggleNavButton: React.FC<{ def: ModalDef }> = ({ def }) => {
   const open = useModalStore((s) => s.open[def.id as ModalId] === true);
   return (
     <button
+      type="button"
       onClick={() => useModalStore.getState().toggleModal(def.id as ModalId)}
       aria-label={nav.ariaLabel}
       aria-pressed={open}
-      className={`${open && nav.activeClassName ? nav.activeClassName : nav.className} whitespace-nowrap shrink-0`}
+      className="od-control shrink-0 whitespace-nowrap aria-pressed:border-mcc-info"
       title={nav.title}
     >
-      <Icon className="w-3.5 h-3.5" />
+      <Icon className="size-4" aria-hidden="true" />
       <span>{nav.label}</span>
     </button>
   );
 };
+
+export const ToolLoading: React.FC<{ title?: string }> = ({ title }) => (
+  <div role="status" className="od-dialog-surface pointer-events-none fixed inset-x-4 bottom-4 z-40 flex items-center gap-3 px-4 py-3 sm:left-auto sm:right-6 sm:w-80">
+    <PanelsTopLeft className="size-5 shrink-0 text-mcc-info" aria-hidden="true" />
+    <div className="min-w-0">
+      <p className="text-sm font-semibold">Opening rehearsal tool…</p>
+      {title && <p className="mt-1 text-[13px] leading-snug text-mcc-dim">{title}</p>}
+    </div>
+  </div>
+);
 
 /**
  * One dialog slot: Suspense (D03-takeover: per-slot boundary so a chunk
@@ -204,12 +263,12 @@ export const ModalSlot: React.FC<{ def: ModalDef; ctx: ModalCtx }> = ({ def, ctx
   if (node === null) return null;
   if (def.variant === 'panel') {
     // Docked side panel (instructor): intentionally NOT a dialog overlay.
-    return <Suspense fallback={null}>{node}</Suspense>;
+    return <Suspense fallback={<ToolLoading title={def.title} />}>{node}</Suspense>;
   }
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<ToolLoading title={def.title} />}>
       <Modal title={def.title}>
-        <RouteErrorBoundary routeName={def.routeName} onDismiss={close}>
+        <RouteErrorBoundary routeName={def.routeName} dialogTitle={def.title} onDismiss={close}>
           {node}
         </RouteErrorBoundary>
       </Modal>

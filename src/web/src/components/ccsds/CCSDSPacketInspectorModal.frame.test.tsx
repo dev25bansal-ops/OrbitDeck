@@ -220,11 +220,10 @@ const TICK_MS = 400;
  * The clock the frame carries is the clock INSIDE the tick — the component calls
  * `new Date()` in the interval callback, not at mount. So the instant encoded is
  * `when + TICK_MS`, and `capturedAt` says so explicitly. Getting this wrong is a trap: the
- * discrepancy is exactly +1 s on a whole-second boundary, which looks like a one-digit
- * rounding error in the BCD packing rather than a clock bug, and at 23:59:59 it rolls the
+ * tick can cross a second boundary, and at the end of the UTC day it can roll the
  * whole field to zero.
  */
-const captureFrame = (state: SatelliteState = BASE, when = new Date(2026, 9, 5, 14, 23, 58, 789)): Captured => {
+const captureFrame = (state: SatelliteState = BASE, when = new Date('2026-10-05T14:23:58.789Z')): Captured => {
   const randomSpy = vi.spyOn(Math, 'random');
   let calls = 0;
   randomSpy.mockImplementation(() => {
@@ -269,52 +268,43 @@ describe('W59 (CCS-TIME) the secondary-header time code is decodable BCD', () =>
   // RED against the pre-fix bytes, which wrote raw Date components:
   //   14 -> 0x0E (correct BCD by luck), 23 -> 0x17 (raw, NOT 0x23), 58 -> 0x3A (raw).
   // Unpacking with the BCD rule recovers 14 / 7 / 28 instead of 14 / 23 / 58.
-  it('recovers the wall clock from the frame bytes with the CCSDS BCD rule', () => {
+  it('recovers the UTC clock from the frame bytes with the CCSDS BCD rule', () => {
     const { octets, now } = captureFrame();
 
     // Layout: 6-octet primary header, then the 6-octet secondary header (time code first).
     expect(octets.length).toBe(28); // 6 primary + 6 secondary + 14 user data + 2 frame CRC
-    const [, , , , , , hours, minutes, seconds] = octets;
-
-    expect(unpackBcd(hours)).toBe(now.getHours());
-    expect(unpackBcd(minutes)).toBe(now.getMinutes());
-    expect(unpackBcd(seconds)).toBe(now.getSeconds());
-    // And the recovered fields must equal the pinned clock's own components, so a decoder
-    // reading these bytes and the clock reading the DOM cannot disagree.
-    expect([unpackBcd(hours), unpackBcd(minutes), unpackBcd(seconds)])
-      .toEqual([now.getHours(), now.getMinutes(), now.getSeconds()]);
+    expect(octets.slice(6, 9).map(unpackBcd))
+      .toEqual([now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()]);
   });
 
-  // The raw packing happened to be correct for single-digit values, which is why this
-  // survived: a frame generated at 09:07:05 decodes correctly under BOTH rules. These
-  // times are the ones that actually expose the defect.
-  // The raw packing happened to be correct for single-digit values, which is why this
-  // survived review: 09:07:05 decodes correctly under BOTH rules. These are the times that
-  // actually expose the defect.
-  // Built as LOCAL dates (no trailing Z) so the expectation is the wall clock the
-  // component's own local accessors return in whatever timezone the suite runs in.
-  const CASES: Array<[string, number, number, number]> = [
-    ['single-digit time, where raw and BCD coincide', 9, 7, 5],
-    ['double-digit seconds', 9, 7, 58],
-    ['double-digit minutes and seconds', 9, 23, 58],
-    ['all fields double-digit', 14, 23, 58],
-    ['23:59:59, the last second of the day', 23, 59, 59],
+  it('encodes the same UTC time shown in the packet row even when local time differs', () => {
+    // Simulate a UTC+05:30 browser without depending on the runner's time zone.
+    const localHours = vi.spyOn(Date.prototype, 'getHours').mockReturnValue(19);
+    const localMinutes = vi.spyOn(Date.prototype, 'getMinutes').mockReturnValue(53);
+    try {
+      const { octets } = captureFrame(BASE, new Date('2026-10-05T14:23:58.789Z'));
+      expect(screen.getByRole('cell', { name: '14:23:59.189' })).toBeInTheDocument();
+      expect(octets.slice(6, 9).map(unpackBcd)).toEqual([14, 23, 59]);
+    } finally {
+      localHours.mockRestore();
+      localMinutes.mockRestore();
+    }
+  });
+
+  // Single-digit values coincide with raw bytes; include double-digit values to exercise BCD.
+  const CASES: Array<[string, number, number, number, number]> = [
+    ['single-digit time, where raw and BCD coincide', 9, 7, 5, 0],
+    ['double-digit seconds', 9, 7, 58, 0],
+    ['double-digit minutes and seconds', 9, 23, 58, 0],
+    ['all fields double-digit', 14, 23, 58, 0],
+    ['a tick that crosses UTC midnight', 23, 59, 59, 789],
   ];
 
-  it.each(CASES)('decodes %s', (_label, h, m, s) => {
-    const { octets } = captureFrame(BASE, new Date(2026, 9, 5, h, m, s, 0));
-    const hours = unpackBcd(octets[6]);
-    const minutes = unpackBcd(octets[7]);
-    const seconds = unpackBcd(octets[8]);
-    // The frame is stamped at mount + one 400 ms tick, so a whole-second pin advances by
-    // one — and 23:59:59 rolls over to 00:00:00, which is itself a useful case: it proves
-    // the packing is arithmetic on the Date fields, not a cached string.
-    const carried = new Date(2026, 9, 5, h, m, s, 0);
-    carried.setTime(carried.getTime() + TICK_MS);
-    expect([hours, minutes, seconds]).toEqual([carried.getHours(), carried.getMinutes(), carried.getSeconds()]);
-    // Every packed octet must also be VALID BCD (each nibble ≤ 9). A raw value like 58
-    // packs to 0x3A, whose upper nibble is 3 — valid — but 0x17 (raw 23) has a lower
-    // nibble of 7 against an upper nibble of 1, which a decoder reads as "17".
+  it.each(CASES)('decodes %s', (_label, h, m, s, ms) => {
+    const { octets, now } = captureFrame(BASE, new Date(Date.UTC(2026, 9, 5, h, m, s, ms)));
+    expect(octets.slice(6, 9).map(unpackBcd))
+      .toEqual([now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()]);
+    // Every packed octet must also be VALID BCD (each nibble ≤ 9).
     for (const b of octets.slice(6, 9)) {
       expect(b >> 4, `octet 0x${b.toString(16)} has a non-decimal high nibble`).toBeLessThanOrEqual(9);
       expect(b & 0x0f, `octet 0x${b.toString(16)} has a non-decimal low nibble`).toBeLessThanOrEqual(9);

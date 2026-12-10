@@ -108,7 +108,7 @@ describe('GroundTrackWall track samples (A06 T7)', () => {
  */
 describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
   const header = (m: string): string => {
-    const hit = /ALT ([-\d.e+]+) KM · FP-R ([-\d.e+]+)°/.exec(m);
+    const hit = /(?:Altitude|Reference altitude) <span class="mcc-readout">([-\d.e+]+) km<\/span>.*Footprint radius <span class="mcc-readout">([-\d.e+]+)°/.exec(m);
     if (!hit) throw new Error(`no altitude header in markup: ${m.slice(0, 300)}`);
     return hit[1] as string;
   };
@@ -132,6 +132,7 @@ describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
     // "ALT NaN KM · FP-R NaN°" — the clamped-gauge face's uglier cousin.
     const m = wall(Number.NaN);
     expect(header(m), 'a NaN altitude must not reach the header as NaN').toBe('550');
+    expect(m).toContain('Reference altitude');
     expect(m).not.toContain('NaN');
   });
 
@@ -150,7 +151,7 @@ describe('GroundTrackWall altitude header (F1 — the wall half)', () => {
     const m = renderToStaticMarkup(
       <GroundTrackWall compact trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
     );
-    expect(m, 'compact mode must not render the ALT header').not.toContain('FP-R');
+    expect(m, 'compact mode must not render the ALT header').not.toContain('Footprint radius');
   });
 });
 
@@ -208,7 +209,7 @@ describe('GroundTrackWall terminator clock (GT-03)', () => {
 });
 
 describe('GroundTrackWall minimum typography scale', () => {
-  it('uses text-[10px] rather than sub-10px text-[9px] on the Kp badge and legend strip', () => {
+  it('keeps weather metadata below the map at the secondary instrument size', () => {
     const markup = renderToStaticMarkup(
       <GroundTrackWall
         compact
@@ -219,11 +220,12 @@ describe('GroundTrackWall minimum typography scale', () => {
     );
     const badgeMatch = markup.match(/data-testid="kp-storm-badge" class="([^"]+)"/);
     expect(badgeMatch).not.toBeNull();
-    expect(badgeMatch![1]).toContain('text-[10px]');
+    expect(badgeMatch![1]).toContain('text-[12px]')
+    expect(markup.indexOf('data-testid="kp-storm-badge"')).toBeGreaterThan(markup.indexOf('</svg>'));
     expect(badgeMatch![1]).not.toContain('text-[9px]');
 
     const fullMarkup = renderToStaticMarkup(<GroundTrackWall trackSamples={[]} />);
-    expect(fullMarkup).toContain('STATIONS');
+    expect(fullMarkup).toMatch(/\d+ stations/);
     expect(fullMarkup).not.toContain('text-[9px]');
   });
 });

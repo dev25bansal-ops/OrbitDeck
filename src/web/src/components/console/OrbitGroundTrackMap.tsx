@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SatelliteState } from '../../types/satellite';
+import { SatelliteState, finiteCountdownSeconds, isStationInPassByGeometry } from '../../types/satellite';
 import { Globe2, Radio } from 'lucide-react';
 // W59: the twin-epoch singleton + its setter, and the pure polyline derivation, moved to
 // a sibling `.ts` module so this component module exports only components — Fast Refresh
@@ -34,7 +34,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   // a [-180, 180] projection fed the twin's [0, 360) longitude. For lng > 180 (the
   // western hemisphere, half of every orbit) it painted the dot past x = 100, where
   // the viewBox clips it — the satellite marker was INVISIBLE for half of every
-  // orbit while the station table below still annunciated "IN PASS (AOS)". Sharing
+  // orbit while the station table below still annunciated "In pass (AOS)". Sharing
   // `projectLongitudeX` with the polyline builder is also what makes the marker and
   // the track provably agree: they are now the same projection by construction.
   const satX = projectLongitudeX(state.longitudeDeg);
@@ -126,38 +126,41 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   );
 
   return (
-    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden font-mono text-xs shadow-lg">
-      {/* Header */}
-      <div className="bg-mcc-panel2 p-3 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center space-x-2">
-          <Globe2 className="w-3.5 h-3.5 text-mcc-info" />
-          <span className="font-bold text-mcc-text uppercase tracking-wider">
-            2D ORBITAL GROUND TRACK & GS PASS MATRIX
-          </span>
-        </div>
-        <div className="flex items-center space-x-2 text-[10px]">
-          <span className="text-mcc-dim">ALT: <strong className="text-mcc-info">{Number.isFinite(state.altitudeKm) ? state.altitudeKm.toFixed(1) : 'NO DATA'} km</strong></span>
-          <span className="text-mcc-line">|</span>
-          <span className="text-mcc-dim">VEL: <strong className="text-mcc-nominal">{Number.isFinite(state.velocityKmS) ? state.velocityKmS.toFixed(2) : 'NO DATA'} km/s</strong></span>
-          <span className="text-mcc-line">|</span>
-          <span className="text-mcc-dim">INC: <strong className="text-mcc-caution">{Number.isFinite(state.inclinationDeg) ? state.inclinationDeg.toFixed(1) : 'NO DATA'}°</strong></span>
-        </div>
-      </div>
+    <div className="mcc-panel flex min-h-max min-w-0 flex-1 flex-col">
+      <header className="mcc-tile-head rounded-t-[7px] px-4 py-4 sm:px-5">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Globe2 className="size-5 shrink-0 text-mcc-dim" aria-hidden="true" />
+          2D Orbital ground track
+        </h2>
+        <dl className="mt-3 grid grid-cols-3 gap-2">
+          <div className="min-w-0">
+            <dt className="text-[13px] text-mcc-dim">Altitude</dt>
+            <dd className="mt-1 break-words font-mono text-sm font-semibold tabular-nums">{Number.isFinite(state.altitudeKm) ? state.altitudeKm.toFixed(1) : 'NO DATA'} km</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[13px] text-mcc-dim">Velocity</dt>
+            <dd className="mt-1 break-words font-mono text-sm font-semibold tabular-nums">{Number.isFinite(state.velocityKmS) ? state.velocityKmS.toFixed(2) : 'NO DATA'} km/s</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[13px] text-mcc-dim">Inclination</dt>
+            <dd className="mt-1 break-words font-mono text-sm font-semibold tabular-nums">{Number.isFinite(state.inclinationDeg) ? state.inclinationDeg.toFixed(1) : 'NO DATA'}°</dd>
+          </div>
+        </dl>
+      </header>
 
-      {/* SVG Map Canvas */}
-      <div className="relative flex-1 bg-mcc-panel2 overflow-hidden flex items-center justify-center p-2.5">
+      <figure className="px-4 py-4 sm:px-5">
         <svg
           viewBox="0 0 100 60"
           role="img"
           aria-label={groundTrackAriaLabel}
-          className="w-full h-full border border-mcc-line bg-mcc-void shadow-inner"
+          className="mcc-inset block aspect-[5/3] w-full"
         >
           {/* Latitude & Longitude Grid Lines */}
           {[10, 20, 30, 40, 50].map(y => (
-            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="#2e4568" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lat-${y}`} x1="0" y1={y} x2="100" y2={y} stroke="var(--color-mcc-line)" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
           {[16.6, 33.3, 50, 66.6, 83.3].map(x => (
-            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="#2e4568" strokeWidth="0.3" strokeDasharray="1 1" />
+            <line key={`lng-${x}`} x1={x} y1="0" x2={x} y2="60" stroke="var(--color-mcc-line)" strokeWidth="0.3" strokeDasharray="1 1" />
           ))}
 
           {/* Continents Outline — W50: land fill was #0b1220, identical to the
@@ -165,29 +168,29 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
               brighter stroke gives real land/ocean separation. */}
           <path
             d="M 12 18 Q 18 12 25 15 Q 32 20 28 32 Q 22 42 16 30 Z"
-            fill="#1c3152"
-            stroke="#3d5a85"
+            fill="var(--color-mcc-panel2)"
+            stroke="var(--color-mcc-line-strong)"
             strokeWidth="0.4"
           />
           {/* Eurasia + Africa */}
           <path
             d="M 45 10 Q 60 8 75 14 Q 85 22 75 35 Q 65 30 55 25 Q 48 38 46 22 Z"
-            fill="#1c3152"
-            stroke="#3d5a85"
+            fill="var(--color-mcc-panel2)"
+            stroke="var(--color-mcc-line-strong)"
             strokeWidth="0.4"
           />
           {/* India Subcontinent Focus (muted so the cyan ground track dominates) */}
           <path
             d="M 68 24 Q 72 26 73 32 Q 70 38 67 33 Q 66 28 68 24 Z"
-            fill="rgba(56, 189, 248, 0.08)"
-            stroke="rgba(56, 189, 248, 0.45)"
+            fill="var(--color-mcc-panel2)"
+            stroke="var(--color-mcc-line-strong)"
             strokeWidth="0.45"
           />
           {/* Australia */}
           <path
             d="M 78 40 Q 86 42 85 49 Q 80 52 75 46 Z"
-            fill="#1c3152"
-            stroke="#3d5a85"
+            fill="var(--color-mcc-panel2)"
+            stroke="var(--color-mcc-line-strong)"
             strokeWidth="0.4"
           />
 
@@ -203,7 +206,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
             <polyline
               key={`track-${i}`}
               fill="none"
-              stroke="#22d3ee"
+              stroke="var(--color-mcc-crew)"
               strokeWidth="0.7"
               strokeDasharray="1.5 0.8"
               points={run}
@@ -214,6 +217,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           {(state.groundStations ?? []).map(gs => {
             const gx = projectLongitudeX(gs.longitude);
             const gy = Number.isFinite(gs.latitude) ? ((90 - gs.latitude) / 180) * 60 : 30;
+            const inPass = isStationInPassByGeometry(gs);
             return (
               <g key={gs.id}>
                 {/* Elevation Footprint Ring */}
@@ -221,8 +225,8 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cx={gx}
                   cy={gy}
                   r="6"
-                  fill={gs.isInPass ? 'rgba(34, 211, 238, 0.15)' : 'rgba(100, 116, 139, 0.15)'}
-                  stroke={gs.isInPass ? '#22d3ee' : '#9fb1c8'}
+                  fill={inPass ? 'color-mix(in srgb, var(--color-mcc-crew) 15%, transparent)' : 'rgba(100, 116, 139, 0.15)'}
+                  stroke={inPass ? 'var(--color-mcc-crew)' : 'var(--color-mcc-faint)'}
                   strokeWidth="0.3"
                 />
                 {/* Center Pin */}
@@ -230,19 +234,19 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                   cx={gx}
                   cy={gy}
                   r="1.0"
-                  fill={gs.isInPass ? '#22d3ee' : '#9fb1c8'}
+                  fill={inPass ? 'var(--color-mcc-crew)' : 'var(--color-mcc-faint)'}
                 />
                 <text
                   x={gx + 1.6}
                   y={gy - 1.2}
-                  fill="#eaf2fc"
+                  fill="var(--color-mcc-text)"
                   fontSize="2"
                   fontWeight="bold"
                   fontFamily="monospace"
                   /* W50: labels used to collide with the footprint ring and
                      with neighbouring stations; paint-order halo keeps them
                      legible over any layer underneath. */
-                  stroke="#0b1220"
+                  stroke="var(--color-mcc-void)"
                   strokeWidth="0.7"
                   paintOrder="stroke"
                   strokeLinejoin="round"
@@ -268,23 +272,16 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
                 cx={satX}
                 cy={satY}
                 r="7.5"
-                fill="rgba(225, 29, 72, 0.12)"
-                stroke="#e11d48"
+                fill="color-mix(in srgb, var(--color-mcc-caution) 12%, transparent)"
+                stroke="var(--color-mcc-caution)"
                 strokeWidth="0.4"
                 strokeDasharray="1 0.5"
               />
               <circle
                 cx={satX}
                 cy={satY}
-                r="1.5"
-                fill="#e11d48"
-                className="animate-ping"
-              />
-              <circle
-                cx={satX}
-                cy={satY}
                 r="1.1"
-                fill="#be123c"
+                fill="var(--color-mcc-caution)"
               />
             </g>
           )}
@@ -293,7 +290,7 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
               x="50"
               y="31"
               textAnchor="middle"
-              fill="#93a5bd"
+              fill="var(--color-mcc-dim)"
               fontSize="2.8"
               fontFamily="monospace"
             >
@@ -302,17 +299,23 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
           )}
         </svg>
 
-        {/* Floating Sub-Satellite Coordinates Badge */}
-        <div className="absolute bottom-4 left-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-1.5 border border-mcc-line text-[10px] space-y-0.5 shadow-md">
+        <figcaption className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-mcc-dim">
+          <span className="flex items-center gap-2"><span className="w-4 border-t-2 border-dashed border-mcc-crew" aria-hidden="true" /> Ground track</span>
+          <span className="flex items-center gap-2"><span className="size-2 rounded-full bg-mcc-caution" aria-hidden="true" /> Spacecraft fix</span>
+          <span className="flex items-center gap-2"><span className="size-2 rounded-full border border-mcc-faint" aria-hidden="true" /> Ground station</span>
+        </figcaption>
+      </figure>
+      <div className="px-4 pb-4 sm:px-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-mcc-line pt-3 text-[13px]">
           <div className="text-mcc-dim">
-            LAT: <span className="text-mcc-text font-bold">
+            Latitude: <span className="font-mono font-semibold tabular-nums text-mcc-text">
               {Number.isFinite(state.latitudeDeg)
                 ? (state.latitudeDeg >= 0 ? `${state.latitudeDeg.toFixed(2)}°N` : `${Math.abs(state.latitudeDeg).toFixed(2)}°S`)
                 : 'NO DATA'}
             </span>
           </div>
           <div className="text-mcc-dim">
-            LNG: <span className="text-mcc-text font-bold">
+            Longitude: <span className="font-mono font-semibold tabular-nums text-mcc-text">
               {Number.isFinite(state.longitudeDeg)
                 ? (() => {
                     const wrapped = (((state.longitudeDeg + 180) % 360) + 360) % 360 - 180;
@@ -325,12 +328,12 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
 
         {/* Active Ground Station Pass Telemetry */}
         {state.activeGroundStation && (
-          <div className="absolute top-4 right-4 bg-mcc-panel/95 backdrop-blur-md px-3.5 py-2 border border-mcc-line text-[10px] shadow-md max-w-[220px]">
-            <div className="flex items-center space-x-1.5 text-mcc-info font-bold mb-0.5">
-              <Radio className="w-3.5 h-3.5 text-mcc-info animate-pulse" />
-              <span className="truncate">{state.activeGroundStation.name}</span>
+          <div className="mt-3 border-t border-mcc-line pt-3 text-sm">
+            <div className="flex items-start gap-2 font-semibold text-mcc-nominal">
+              <Radio className="mt-0.5 size-4 shrink-0" />
+              <span>{state.activeGroundStation.name}</span>
             </div>
-            <div className="text-mcc-dim text-[9px] flex justify-between">
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs tabular-nums text-mcc-dim">
               <span>AZ: {Number.isFinite(state.activeGroundStation.azimuthDeg) ? state.activeGroundStation.azimuthDeg.toFixed(1) : 'NO DATA'}°</span>
               <span>EL: {Number.isFinite(state.activeGroundStation.elevationDeg) ? state.activeGroundStation.elevationDeg.toFixed(1) : 'NO DATA'}°</span>
               <span>RNG: {Number.isFinite(state.activeGroundStation.slantRangeKm) ? state.activeGroundStation.slantRangeKm.toFixed(0) : 'NO DATA'}km</span>
@@ -339,39 +342,41 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
         )}
       </div>
 
-      {/* Ground Station Network Table Footer */}
-      {(state.groundStations ?? []).length === 0 ? (
-        <div
-          role="status"
-          className="bg-mcc-panel2 p-3 border-t border-mcc-line text-[10px] leading-relaxed text-mcc-dim"
-        >
-          NO GROUND STATIONS IN THIS STATE — the map shows the ground track with no station
-          markers. Pass predictions and network status are unavailable.
-        </div>
-      ) : (
-        <div className="bg-mcc-panel2 p-2.5 border-t border-mcc-line grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 text-[10px]">
-          {(state.groundStations ?? []).map(gs => (
-            <div
-              key={gs.id}
-              className={`p-2 border shadow-sm ${
-                gs.isInPass
-                  ? 'bg-mcc-info/15 border-mcc-info/50 text-cyan-300 font-bold'
-                  : 'bg-mcc-panel border-mcc-line text-mcc-text'
-              }`}
-            >
-              <div className="truncate font-bold">{gs.shortCode ?? gs.name.split(' ')[0]}</div>
-              <div className="text-[9px] text-mcc-dim truncate">{gs.country} ({gs.frequencyBand})</div>
-              <div className="text-[9px] mt-0.5">
-                {gs.isInPass ? (
-                  <span className="text-mcc-nominal font-bold animate-pulse">IN PASS (AOS)</span>
-                ) : (
-                  <span className="text-mcc-dim">Pass in ~{Math.floor(gs.nextPassInSeconds / 60)}m</span>
-                )}
+      <div className="border-t border-mcc-line px-4 py-4 sm:px-5">
+        <h3 className="text-sm font-semibold">Ground station passes</h3>
+        {(state.groundStations ?? []).length === 0 ? (
+          <div
+            role="status"
+            className="mt-2 text-sm leading-relaxed text-mcc-dim"
+          >
+            NO GROUND STATIONS IN THIS STATE — the map shows the ground track with no station
+            markers. Pass predictions and network status are unavailable.
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line text-sm">
+            {(state.groundStations ?? []).map(gs => {
+              const inPass = isStationInPassByGeometry(gs);
+              const nextPassSeconds = finiteCountdownSeconds(gs.nextPassInSeconds);
+              return (
+              <div
+                key={gs.id}
+                className="min-w-0 bg-mcc-panel2 px-3 py-2.5"
+              >
+                <div className="truncate font-bold">{gs.shortCode ?? gs.name.split(' ')[0]}</div>
+                <div className="text-xs leading-snug text-mcc-dim">{gs.country} ({gs.frequencyBand})</div>
+                <div className="mt-1 text-xs">
+                  {inPass ? (
+                    <span className="text-mcc-nominal font-medium"><span className="lowercase first-letter:uppercase">IN PASS</span> (AOS)</span>
+                  ) : (
+                    <span className="text-mcc-dim">Pass in ~{nextPassSeconds !== null ? Math.floor(nextPassSeconds / 60) : '—'}m</span>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

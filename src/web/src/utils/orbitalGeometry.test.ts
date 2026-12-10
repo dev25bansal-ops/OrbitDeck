@@ -184,16 +184,16 @@ describe('lookAngles — degenerate input', () => {
 });
 
 /**
- * Cross-check fence against passLut's INDEPENDENT copies.
+ * Cross-check fence against passLut's DELEGATED wrappers.
  *
- * The engine and the planner both DELEGATE to lookAngles, so the only
- * genuinely independent copies left in the tree are passLut's
- * computeElevationDeg (passLut.ts:69) and computeAzimuthDeg (passLut.ts:95).
+ * The engine, the planner, and passLut all DELEGATE to lookAngles
+ * (passLut.computeElevationDeg/computeAzimuthDeg are thin wrappers).
  * The elevation fence lives at src/web/tests/unit/orbitalGeometry.test.ts;
- * this file carries the AZIMUTH fence, which nowhere else. Both copies differ
- * from the canonical math only in float op-order (dLng built as a−b vs
- * a·k−b·k; atan2° via /DEG vs ·180/PI), so the measured divergence is
- * ~8.7e-12° over an 8M-sample sweep — 1e-9 is the honest tolerance.
+ * this file carries the AZIMUTH fence, which nowhere else. Both sides are
+ * now the same call, so the diff is 0 identically; the 1e-9 tolerance and
+ * the NE-projection exclusion below are kept as a regression guard on the
+ * delegation signatures (a future re-fork reintroduces the ~8.7e-12°
+ * op-order divergence measured over an 8M-sample sweep pre-delegation).
  *
  * The one excluded region: the sub/anti-sub-point, where the azimuth is
  * ill-defined. There the look vector's north-east projection (x,y) has
@@ -201,7 +201,7 @@ describe('lookAngles — degenerate input', () => {
  * (due-east vs due-west) in BOTH formulas — no finite-tolerance equality is
  * meaningful there, and pinning it would assert on rounding noise.
  */
-describe('lookAngles — cross-check against passLut (independent copies)', () => {
+describe('lookAngles — cross-check against passLut (delegated wrappers)', () => {
   const STATIONS: Array<{ latDeg: number; lonDeg: number; altM: number }> = [
     { latDeg: 12.9716, lonDeg: 77.5946, altM: 0 }, // Bengaluru
     { latDeg: 78.2232, lonDeg: 15.6267, altM: 0 }, // Svalbard

@@ -507,7 +507,7 @@ describe('ConsoleLayout · position resolution', () => {
     render(<ConsoleLayout position={notAConsole as ConsolePositionId} className="h-full" />);
 
     const tile = screen.getByTestId('console-unknown');
-    expect(tile.textContent).toBe('CONSOLE POSITION NOT IN ROSTER: CAPCOM');
+    expect(tile.textContent).toBe('Console position not in roster: CAPCOM');
     expect(tile.classList.contains('mcc-panel')).toBe(true);
     expect(tile.classList.contains('h-full')).toBe(true);
     // The roster never renders: no identity placard, no clock, no tiles.
@@ -522,7 +522,7 @@ describe('ConsoleLayout · position resolution', () => {
     expect(screen.getByTestId('console-unknown').textContent).toContain('eps');
   });
 
-  it('builds the labelled, scrollable region + identity placard for a roster position', async () => {
+  it('builds the labelled, responsive region + status band for a roster position', async () => {
     render(<ConsoleLayout position="FLIGHT" className="console-shell" />);
     const section = consoleSection('FLIGHT');
 
@@ -531,21 +531,19 @@ describe('ConsoleLayout · position resolution', () => {
     expect(section.getAttribute('aria-label')).toBe('FLIGHT console');
     expect(section.tagName).toBe('SECTION');
     expect(section.classList.contains('bg-mcc-void')).toBe(true);
-    expect(section.classList.contains('overflow-y-auto')).toBe(true);
+    expect(section.classList.contains('@container')).toBe(true);
     expect(section.classList.contains('console-shell')).toBe(true);
 
     const placard = screen.getByTestId('console-callsign');
     expect(placard.textContent).toBe('FLIGHT');
-    const aside = section.querySelector('aside');
-    expect(aside?.getAttribute('class') ?? '').toContain('col-span-12');
-    expect(aside?.textContent ?? '').toContain('CONSOLE POSITION');
-    expect(aside?.textContent ?? '').toContain('Flight Director');
-    expect(aside?.textContent ?? '').toContain('Overall mission authority');
+    const aside = screen.getByRole('complementary', { name: 'Console status and mission clock' });
+    expect(aside.textContent).toContain('FLIGHT desk');
+    expect(aside.textContent).toContain('Flight Director');
+    expect(aside.textContent).toContain('Overall mission authority');
 
-    // Grid shell: identity column + the 9-col tile stack.
-    const grid = section.querySelector('div');
-    expect(grid?.getAttribute('class') ?? '').toContain('grid-cols-12');
-    expect(grid?.querySelectorAll(':scope > *').length).toBe(2);
+    // Status and instruments are separately arranged; the instrument grid
+    // responds to the console width instead of the viewport behind the rail.
+    expect(aside.nextElementSibling?.classList.contains('@2xl:grid-cols-2')).toBe(true);
     await settleLazyTiles();
   });
 });
@@ -566,10 +564,10 @@ describe('ConsoleLayout · roster → tiles', () => {
     }
   });
 
-  it('wraps the alarm roster tile in a MASTER ALARM frame (title default)', () => {
+  it('keeps the named MASTER ALARM region without adding a second visible frame', () => {
     render(<ConsoleLayout position="EPS" />);
     const frameEl = tileByLabel('MASTER ALARM');
-    expect(frameEl?.getAttribute('class') ?? '').toContain('mcc-panel');
+    expect(frameEl?.getAttribute('class') ?? '').not.toContain('mcc-panel');
     expect(frameEl?.querySelector('[data-testid="panel-alarms"]')).not.toBeNull();
   });
 
@@ -674,7 +672,7 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     render(<ConsoleLayout position="SCIENCE" />);
 
     const bank = tileByLabel(stubRegionLabel('PAYLOAD HEALTH', 4));
-    expect(bank?.textContent ?? '').toContain('4 CH · NO DOWNLINK');
+    expect(bank?.textContent ?? '').toContain('4 ch · No downlink');
     expect(bank?.textContent ?? '').toContain('PAYLOAD HEALTH');
     expect(screen.getAllByTestId(/^strip-nodata-/).length).toBe(4);
     // No StackedStripPanel at all when nothing is live.
@@ -691,7 +689,7 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
     expect(strip.getAttribute('data-channels')).toBe('sci-bay-temp');
     const bank = tileByLabel(stubRegionLabel('PAYLOAD HEALTH', 3));
     expect(bank?.getAttribute('aria-label')).toBe(stubRegionLabel('PAYLOAD HEALTH', 3));
-    expect(bank?.textContent ?? '').not.toContain('NO DOWNLINK');
+    expect(bank?.textContent ?? '').not.toMatch(/no downlink/i);
     // K3R-49 (D37 ticket) — DEFECT FIXED, pin rewritten to the new contract.
     // Previously the dead-stub section and the live StackedStripPanel were
     // SIBLING landmarks both named "PAYLOAD HEALTH engineering strips", so
@@ -795,8 +793,8 @@ describe('ConsoleLayout · mission clock tiles', () => {
     const placard = screen.getByTestId('identity-clock-primary');
     expect(placard.textContent).toBe('T-00:10');
     expect(placard.classList.contains('text-mcc-caution')).toBe(true);
-    expect(screen.getByText('CLOCK RUN')).not.toBeNull();
-    expect(screen.getByText('CONSOLE LIVE — DATA 1 Hz')).not.toBeNull();
+    expect(screen.getByText('Clock running')).not.toBeNull();
+    expect(screen.getByText('Simulating · 1 Hz')).not.toBeNull();
   });
 
   it('falls back to MET + info colour once liftoff is behind, and says STANDBY when stopped', () => {
@@ -807,8 +805,8 @@ describe('ConsoleLayout · mission clock tiles', () => {
     expect(hero.textContent).toBe('T+000:12:34');
     expect(hero.classList.contains('text-mcc-caution')).toBe(false);
     expect(hero.classList.contains('text-mcc-info')).toBe(true);
-    expect(screen.getByText('CLOCK STOP')).not.toBeNull();
-    expect(screen.getByText('CONSOLE STANDBY — NO DOWNLINK')).not.toBeNull();
+    expect(screen.getByText('Clock stopped')).not.toBeNull();
+    expect(screen.getByText('Standby · No downlink')).not.toBeNull();
 
     const placard = screen.getByTestId('identity-clock-primary');
     expect(placard.textContent).toBe('T+000:12:34');
@@ -909,13 +907,15 @@ describe('ConsoleLayout · space-weather tile', () => {
   it('keeps the HUD modal unmounted until the dock button opens it, and closes on request', async () => {
     const { container } = render(<ConsoleLayout position="COMMS" />);
     expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
-    expect(container.textContent ?? '').not.toContain('LOADING SPACE WEATHER HUD');
+    expect(container.textContent ?? '').not.toContain('Loading space weather hud');
 
     fireEvent.click(screen.getByTestId('spacewx-open-btn'));
     // The lazy modal chunk is still in flight → the tile's own Suspense stub.
-    expect(container.textContent ?? '').toContain('LOADING SPACE WEATHER HUD');
+    expect(container.textContent ?? '').toContain('Loading space weather hud');
 
     const modal = (await screen.findByTestId('panel-wx-modal')) as HTMLElement;
+    const dialog = screen.getByRole('dialog', { name: 'Space weather and orbital environment' });
+    expect(dialog.contains(modal)).toBe(true);
     // The modal mount subscribes to the live twin state (10 Hz while open).
     expect(modal.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
 

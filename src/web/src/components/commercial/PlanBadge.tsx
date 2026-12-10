@@ -43,7 +43,9 @@ export interface PlanBadgeProps {
   entitlements?: EntitlementSet | null;
   /** Makes the badge a button — typically to open the pricing surface. */
   onClick?: () => void;
-  /** Extra classes on the pill. */
+  /** Match the paper catalogue or the dark operating workspace. */
+  appearance?: 'paper' | 'console';
+  /** Extra classes on the badge. */
   className?: string;
 }
 
@@ -67,7 +69,7 @@ function seatUsage(entitlements: EntitlementSet): string | null {
   return `${entitlements.namedSeatsUsed}/${entitlements.namedSeatsTotal} named seats`;
 }
 
-export function PlanBadge({ entitlements, onClick, className }: PlanBadgeProps): React.ReactElement {
+export function PlanBadge({ entitlements, onClick, appearance = 'console', className }: PlanBadgeProps): React.ReactElement {
   const [live, setLive] = useState<EntitlementSet>(() => entitlements ?? getCurrentEntitlements());
 
   useEffect(() => {
@@ -82,8 +84,10 @@ export function PlanBadge({ entitlements, onClick, className }: PlanBadgeProps):
   const seats = seatUsage(live);
   const suspended = !live.trial && live.status !== 'active';
 
-  // Trial is neutral: the absence of an account, not a downgrade — same info tone as a named plan.
-  const tone = 'bg-mcc-info/10 border-mcc-info/60 text-mcc-info';
+  // Trial stays neutral: it is the absence of an account, not an alarm.
+  const isPaper = appearance === 'paper';
+  const tone = isPaper ? 'border-brief-line bg-brief-tint text-brief-ink' : 'border-mcc-line bg-mcc-panel2 text-mcc-text';
+  const quiet = isPaper ? 'text-brief-muted' : 'text-mcc-dim';
 
   const title = live.trial
     ? 'Trial seat — no organisation account. The platform defaults and the full baseline still apply.'
@@ -92,22 +96,21 @@ export function PlanBadge({ entitlements, onClick, className }: PlanBadgeProps):
   const inner = (
     <>
       {live.trial ? (
-        <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
+        <Users className={`size-4 shrink-0 ${quiet}`} aria-hidden="true" />
       ) : (
-        <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+        <ShieldCheck className={`size-4 shrink-0 ${quiet}`} aria-hidden="true" />
       )}
-      <span className="truncate">{label}</span>
+      <span>{label}</span>
       {suspended ? (
-        <span className="text-mcc-critical" title={`Subscription status: ${live.status}`}>
+        <span className={isPaper ? 'underline decoration-2 underline-offset-2' : 'text-mcc-critical'} title={`Subscription status: ${live.status}`}>
           {live.status}
         </span>
       ) : null}
-      {seats ? <span className="text-mcc-dim font-normal normal-case">{seats}</span> : null}
+      {seats ? <span className={`font-normal tabular-nums ${quiet}`}>{seats}</span> : null}
     </>
   );
 
-  const base =
-    `inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider ${tone}`;
+  const base = `inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2.5 py-1.5 text-[13px] font-semibold ${tone}`;
 
   if (onClick) {
     return (
@@ -116,7 +119,7 @@ export function PlanBadge({ entitlements, onClick, className }: PlanBadgeProps):
         onClick={onClick}
         title={title}
         aria-label={`Current plan: ${label}. Open pricing and plans.`}
-        className={`${base} hover:brightness-125 transition ${className ?? ''}`}
+        className={`${base} min-h-10 cursor-pointer transition-colors ${isPaper ? 'hover:border-brief-mark' : 'hover:border-mcc-line-strong hover:bg-mcc-line'} ${className ?? ''}`}
       >
         {inner}
       </button>

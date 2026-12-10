@@ -50,6 +50,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 const EARTH_NOISE_SEED = 0x2545f491;
+/**
+ * EARTH_CLOUD_SEED (2026-12-10, A1 rotation tick 1c): seed for the cloud
+ * field in getEarthClouds. Clouds were the last Math.random consumer in this
+ * file — every cold generation re-rolled 80 polar wisps + 60 scattered cells,
+ * so the cloud field changed on every cache miss (K4-31/NEW-PTX-2 precedent:
+ * seed the stream, keep the distributions). The stream is independent of
+ * EARTH_NOISE_SEED on purpose: the albedo grade carries a worker-parity
+ * contract (earthNoiseSeedParity.test.ts) and clouds do not, so they must not
+ * share a seed — retooling one must never silently re-roll the other.
+ * Changing this value is a deliberate art change (a new cloud field).
+ */
+const EARTH_CLOUD_SEED = 0x1f2e3d4c;
 export const textureCache: Map<string, THREE.CanvasTexture> = new Map();
 
 /**
@@ -632,14 +644,17 @@ export function getEarthClouds(): THREE.CanvasTexture {
   drawBand(150, 24, 0.25);  // N mid-latitudes
   drawBand(360, 24, 0.25);  // S mid-latitudes
 
-  // Polar wisps
+  // Polar wisps — one seeded stream for the whole cold generation (see
+  // EARTH_CLOUD_SEED); draw order and ranges are unchanged from the
+  // Math.random version, only the source of randomness changed.
+  const cloudRand = mulberry32(EARTH_CLOUD_SEED);
   const polarWisp = (cy: number, alpha: number) => {
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     for (let i = 0; i < 40; i++) {
-      const x = Math.random() * baseW;
-      const ry = 8 + Math.random() * 12;
+      const x = cloudRand() * baseW;
+      const ry = 8 + cloudRand() * 12;
       ctx.beginPath();
-      ctx.ellipse(x, cy, 30 + Math.random() * 50, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, cy, 30 + cloudRand() * 50, ry, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   };
@@ -648,13 +663,13 @@ export function getEarthClouds(): THREE.CanvasTexture {
 
   // Scattered tropical convective cells — delicate soft whisps over the ITCZ
   for (let i = 0; i < 60; i++) {
-    const x = Math.random() * baseW;
-    const y = 230 + (Math.random() - 0.5) * 50;
-    const rx = 12 + Math.random() * 24;
-    const ry = 6 + Math.random() * 10;
-    ctx.fillStyle = `rgba(255,255,255,${0.18 + Math.random() * 0.15})`;
+    const x = cloudRand() * baseW;
+    const y = 230 + (cloudRand() - 0.5) * 50;
+    const rx = 12 + cloudRand() * 24;
+    const ry = 6 + cloudRand() * 10;
+    ctx.fillStyle = `rgba(255,255,255,${0.18 + cloudRand() * 0.15})`;
     ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx, ry, cloudRand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
 

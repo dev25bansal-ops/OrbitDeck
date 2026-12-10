@@ -5,7 +5,9 @@
  * cited the TypeScript parity hash as `369edbd5274d6fe2`. That value appears
  * in no golden and is not reproduced by the current engine: `parity_golden_ts.txt`
  * records `# tsHash = d9fc6b24cd4adac0`, `tsCppParity.test.ts` passes against
- * it, and the C++ hash `8834ee2acbb4375e` matches `parity_golden.txt`. The
+ * it, and the C++ hashes recorded in `parity_golden.txt` (current MSVC
+ * `00fff8b8c443fbd3`, superseded GCC/clang `8834ee2acbb4375e`) match the
+ * README measurement log. The
  * cited hash was a WIP value during an October 2026 re-baseline and never
  * shipped into a golden — so the docs contradicted the artifact they pointed
  * at, on the one page whose entire argument is "we do not claim parity we
@@ -56,7 +58,8 @@ describe('adoption docs cite only measured parity hashes', () => {
     const known = goldenHashes();
     // Sanity: the guard is pointless if the goldens themselves yield nothing.
     expect(known.has('d9fc6b24cd4adac0'), 'TS golden hash missing from goldens').toBe(true);
-    expect(known.has('8834ee2acbb4375e'), 'C++ golden hash missing from goldens').toBe(true);
+    expect(known.has('00fff8b8c443fbd3'), 'current C++ hash missing from goldens').toBe(true);
+    expect(known.has('8834ee2acbb4375e'), 'superseded C++ hash missing from goldens').toBe(true);
 
     const offenders: string[] = [];
     for (const entry of readdirSync(CONTENT)) {

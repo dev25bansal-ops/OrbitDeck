@@ -97,8 +97,8 @@ export const RecordingImportButton: React.FC<RecordingImportButtonProps> = ({ on
   }, [onRecordingChange]);
 
   return (
-    <div className="flex flex-col items-end space-y-1">
-      <div className="flex items-center space-x-1.5">
+    <div className="min-w-0 max-w-full space-y-2">
+      <div className="flex min-w-0 max-w-full items-center">
         <input
           ref={inputRef}
           type="file"
@@ -114,46 +114,49 @@ export const RecordingImportButton: React.FC<RecordingImportButtonProps> = ({ on
         />
         {loaded ? (
           <button
+            type="button"
             onClick={clear}
-            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="od-control min-w-0 text-left max-sm:px-1.5 max-sm:text-[13px]"
             title="Stop replaying the imported recording and return to the simulator"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Recording: {loaded.samples} samples / {loaded.channels} ch</span>
           </button>
         ) : (
           <button
+            type="button"
             onClick={() => inputRef.current?.click()}
-            className="px-3 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border border-mcc-line flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="od-control max-sm:px-1.5 max-sm:text-[13px]"
             title="Load a recorded telemetry CSV and drive the strips from it (G3)"
           >
-            <Upload className="w-3.5 h-3.5 text-mcc-info" />
+            <Upload className="hidden size-3.5 shrink-0 text-mcc-dim sm:block" aria-hidden="true" />
             <span>Load recording</span>
           </button>
         )}
       </div>
 
       {loaded && (
-        <span className="text-[9px] text-mcc-caution font-mono">
-          Imported history — not simulator output
-        </span>
+        <p role="status" className="flex max-w-[30ch] items-start gap-2 text-[13px] leading-snug text-mcc-caution">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>Imported history — not simulator output</span>
+        </p>
       )}
 
       {errors.length > 0 && (
         <div
           role="alert"
-          className="max-w-md bg-mcc-void border border-mcc-caution/60 px-2 py-1.5 text-[10px] text-mcc-caution space-y-0.5"
+          className="mcc-inset w-full max-w-[36ch] p-3 text-[13px] leading-snug text-mcc-caution"
         >
-          <div className="font-bold flex items-center space-x-1">
-            <AlertTriangle className="w-3 h-3" />
+          <div className="flex items-start gap-2 font-semibold">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <span>Recording not loaded — {errors.length} problem{errors.length === 1 ? '' : 's'}</span>
           </div>
-          {errors.slice(0, 6).map((e, i) => (
-            <div key={i} className="font-mono">
-              {e.line > 0 ? `line ${e.line}: ` : ''}{e.message}
-            </div>
-          ))}
-          {errors.length > 6 && <div>…and {errors.length - 6} more</div>}
+          <ul className="mt-2 max-h-24 list-disc space-y-1 overflow-y-auto pl-4 text-mcc-dim [overflow-wrap:anywhere]">
+            {errors.slice(0, 6).map((e, i) => (
+              <li key={i}>{e.line > 0 ? `line ${e.line}: ` : ''}{e.message}</li>
+            ))}
+            {errors.length > 6 && <li>…and {errors.length - 6} more</li>}
+          </ul>
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 /**
  * M03 (2026-09-18): ConsoleLayout — one docked flight console position.
  *
- * Left column is the position identity placard + the independent mission
+ * A status band combines position identity and the independent mission
  * clock (M02); the main area renders the position's panel roster from
  * consolePositions.ts. Strip tiles are fed from the twinStore 1 Hz
  * presentation history (TelemetrySnapshot[] — each frame carries the full
@@ -16,14 +16,15 @@
  * modal) take the raw 10 Hz state because they legitimately re-render per
  * physics tick, while the map tile throttles its own state slice to ~1 Hz
  * (M11 MINOR-3) and keys track re-derivation on 10 s mission-time buckets
- * plus replay identity (A02 MINOR-7). The strip columns and the identity
- * placard therefore stay at 1 Hz.
+ * plus replay identity (A02 MINOR-7). The strip columns and the status
+ * band therefore stay at 1 Hz.
  *
  * Bundle budget: map / telemetry / checklist / space-weather are React.lazy
  * (three.js-free but still heavy: recharts, SGP4, world map); strips,
  * alarms and the clock are lightweight MCC modules imported directly.
  */
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import { Modal } from '../layout/Modal';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
 import { getChannel } from '../../data/channelResolver';
@@ -153,37 +154,33 @@ const TileFrame: React.FC<{ title: string; children: React.ReactNode; className?
   className = '',
 }) => (
   <section
-    className={`mcc-panel flex flex-col min-h-0 overflow-hidden ${className}`}
+    className={`mcc-panel flex min-h-0 min-w-0 flex-col overflow-hidden ${className}`}
     aria-label={title}
   >
-    <header className="mcc-tile-head mcc-label flex items-baseline justify-between gap-2 px-2.5 py-1.5 shrink-0">
-      <span className="text-[9px] font-semibold tracking-[0.14em] text-mcc-dim">{title}</span>
+    <header className="mcc-tile-head flex shrink-0 items-baseline px-4 py-2.5">
+      <h3 className="text-sm font-semibold text-mcc-text">{title}</h3>
     </header>
-    <div className="flex-1 min-h-0 p-2">{children}</div>
+    <div className="min-h-0 min-w-0 flex-1 p-3">{children}</div>
   </section>
 );
 
 const TileFallback: React.FC<{ title: string }> = ({ title }) => (
   <div className="h-full min-h-24 flex items-center justify-center border border-dashed border-mcc-line rounded bg-mcc-void">
-    <span className="text-[10px] font-mono tracking-widest text-mcc-dim animate-pulse motion-reduce:animate-none">
-      LOADING {title.toUpperCase()} …
+    <span className="text-sm text-mcc-dim">
+      Loading {title}…
     </span>
   </div>
 );
 
-/** Honest empty strip: the channel is docked but nothing is telemetered.
- *  Redesign: this is a NEGATIVE space, so it whispers — a faint dashed frame
- *  and a dim micro-label. It previously used the same 10px bold caution-yellow
- *  as a live alarm, which made "nothing here" the loudest thing on a quiet
- *  console. It must still be unmistakable (never a fake trace), just not shout. */
+/** Keep reserved channels visible without drawing a trace or implying an alarm. */
 const NoDataStrip: React.FC<{ def: ChannelDef }> = ({ def }) => (
   <div
     data-testid={`strip-nodata-${def.id}`}
-    className="px-2 py-1.5 border-b border-mcc-line/60 last:border-b-0"
+    className="border-b border-mcc-line px-4 py-2.5 last:border-b-0"
   >
-    <div className="flex items-baseline justify-between gap-2">
-      <span className="text-[10px] font-mono text-mcc-dim truncate">{def.title}</span>
-      <span className="text-[9px] font-mono text-mcc-faint shrink-0">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <span className="min-w-0 text-[13px] font-medium text-mcc-text">{def.title}</span>
+      <span className="shrink-0 text-[12px] text-mcc-dim">
         {def.unit ? `${def.unit} · ` : ''}not telemetered
       </span>
     </div>
@@ -256,16 +253,16 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
          and the two sibling landmarks never became distinct. */}
       {dead.length > 0 && (
         <section
-          className="bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2"
+          className="mcc-panel min-w-0"
           aria-label={`${title} engineering strips — ${dead.length} channel${dead.length === 1 ? '' : 's'} not telemetered`}
         >
           {live.length === 0 && (
-            <header className="flex items-baseline justify-between px-0.5">
-              <h3 className="text-[11px] font-mono font-bold tracking-[0.18em] text-mcc-dim uppercase">
+            <header className="mcc-tile-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-2.5">
+              <h3 className="text-sm font-semibold text-mcc-text">
                 {title}
               </h3>
-              <span className="text-[9px] font-mono text-mcc-dim tabular-nums">
-                {dead.length} CH · NO DOWNLINK
+              <span className="text-[12px] text-mcc-dim tabular-nums">
+                {dead.length} ch · No downlink
               </span>
             </header>
           )}
@@ -283,19 +280,19 @@ const BigClockTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const clock = useMissionClock();
   return (
     <TileFrame title={panel.title ?? 'MISSION CLOCK'}>
-      <div className="mcc-inset px-4 py-3 flex flex-col items-center gap-1">
-        <span className="mcc-label text-[9px]">{clock.phase}</span>
+      <div className="mcc-inset flex flex-col items-start gap-2 p-4">
+        <span className="text-[13px] font-medium text-mcc-dim">{clock.phase}</span>
         <span
           data-testid="big-clock-primary"
-          className={`mcc-readout text-4xl font-bold tracking-wider leading-tight ${
+          className={`mcc-readout text-[clamp(1.5rem,5cqw,2.25rem)] font-semibold leading-none tracking-tight ${
             clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
           }`}
         >
           {clock.tMinusDisplay ?? clock.metDisplay}
         </span>
-        <div className="flex items-center gap-4 text-[10px] font-mono text-mcc-dim tabular-nums">
-          <span>TET {clock.tetDisplay}</span>
-          <span>{clock.running ? 'CLOCK RUN' : 'CLOCK STOP'}</span>
+        <div className="flex flex-wrap items-center gap-3 text-[12px] text-mcc-dim">
+          <span>TET <span className="mcc-readout">{clock.tetDisplay}</span></span>
+          <span>{clock.running ? 'Clock running' : 'Clock stopped'}</span>
         </div>
       </div>
     </TileFrame>
@@ -307,17 +304,17 @@ const SpaceWxTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const [open, setOpen] = useState(false);
   return (
     <TileFrame title={panel.title ?? 'SPACE WEATHER'}>
-      <div className="mcc-inset px-3 py-4 flex flex-col items-center gap-2">
-        <span className="text-[10px] font-mono text-mcc-dim tracking-widest">
-          HELIOPHYSICAL ENVIRONMENT MONITOR
+      <div className="mcc-inset flex flex-col items-start gap-3 p-4">
+        <span className="text-[13px] text-mcc-dim">
+          Orbital environment and space weather conditions.
         </span>
         <button
           type="button"
           data-testid="spacewx-open-btn"
           onClick={() => setOpen(true)}
-          className="px-3 py-1.5 rounded border border-mcc-info/50 bg-mcc-info/10 text-mcc-info text-[11px] font-mono font-bold tracking-widest hover:bg-mcc-info/20"
+          className="od-control"
         >
-          OPEN SPACE WX HUD
+          Open space weather
         </button>
       </div>
       {open && (
@@ -332,7 +329,11 @@ const SpaceWxTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
 /** Modal mount: isolates the 10 Hz state subscription to while it is open. */
 const SpaceWxMount: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const state = useTwinState();
-  return <SpaceWeatherHUDModal state={state} onClose={onClose} />;
+  return (
+    <Modal title="Space weather and orbital environment">
+      <SpaceWeatherHUDModal state={state} onClose={onClose} />
+    </Modal>
+  );
 };
 
 /** M10: MCC map tile = GroundTrackWall (coastlines + footprint + station
@@ -384,9 +385,9 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
     };
   }, [kp]);
   return (
-    <TileFrame title={panel.title ?? 'GROUND TRACK WALL — STATION NETWORK'}>
-      <div className="flex flex-col gap-2">
-        <div className="h-72">
+    <TileFrame title={panel.title ?? 'GROUND TRACK WALL — STATION NETWORK'} className="@2xl:col-span-2">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="h-52 sm:h-72">
           <GroundTrackWall
             trackSamples={samples}
             scLat={state.latitudeDeg}
@@ -395,6 +396,7 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
             kpReading={kpReading}
             nowMs={state.timestamp}
             compact
+            className="h-full"
           />
         </div>
         <PassLutTable passes={passes} nowMs={state.timestamp} trackAvailable={samples.length > 0} />
@@ -415,7 +417,7 @@ const TelemetryTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   );
   const alarms = useTwinAlarms();
   return (
-    <TileFrame title={panel.title ?? 'TELEMETRY DASHBOARD'}>
+    <TileFrame title={panel.title ?? 'TELEMETRY DASHBOARD'} className="@2xl:col-span-2">
       <div className="h-96">
         <React.Suspense fallback={<TileFallback title="telemetry dashboard" />}>
           <TelemetryDashboard
@@ -434,7 +436,7 @@ const ChecklistTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   const state = useTwinState();
   const { activeScenario, scenarioRunId } = useTwinScenario();
   return (
-    <TileFrame title={panel.title ?? 'FDIR CHECKLIST'}>
+    <TileFrame title={panel.title ?? 'FDIR CHECKLIST'} className="@2xl:col-span-2">
       <div className="h-96 overflow-hidden">
         <React.Suspense fallback={<TileFallback title="fdir checklist" />}>
           <FDIRChecklistPanel
@@ -460,102 +462,55 @@ const ChecklistTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   );
 };
 
-// ── identity column ──────────────────────────────────────────────────────────
+// ── console status ───────────────────────────────────────────────────────────
 
-const IdentityColumn: React.FC<{ callsign: string; title: string; blurb: string }> = ({
+const ConsoleStatus: React.FC<{ callsign: string; title: string; blurb: string }> = ({
   callsign,
   title,
   blurb,
 }) => {
   const clock = useMissionClock();
   return (
-    // self-start: the tiles column next to this one is taller than the
-    // viewport, and a stretched aside painted ~700 px of empty panel below
-    // the last card. The identity cards take their natural height instead.
-    // At 1024-1279 px this is the only view in the app: the docked console and
-    // this rail are the whole workspace, and that width has the least vertical
-    // room. Below xl the identity panel therefore collapses to a single quiet
-    // status line (callsign + clock preserved, the blurb and duplicate clock
-    // suppressed) so the instruments below it are not pushed off screen. One
-    // DOM node at every width keeps the test-id contract unchanged.
-    <aside className="col-span-12 xl:col-span-3 flex flex-col gap-3 min-h-0 self-start">
-      <div className="mcc-panel p-2.5 xl:p-3">
-        <div className="mcc-label text-[9px] hidden xl:block">CONSOLE POSITION</div>
-        <div className="flex items-baseline justify-between gap-2 xl:block">
-          <div
-            data-testid="console-callsign"
-            className="mcc-readout text-[13px] xl:text-3xl font-bold tracking-[0.18em] xl:tracking-[0.2em] text-mcc-accent xl:mt-1"
-          >
-            {callsign}
-          </div>
+    <aside
+      aria-label="Console status and mission clock"
+      className="mcc-panel grid min-w-0 gap-4 p-4 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] @lg:items-start"
+    >
+      <div className="min-w-0">
+        <p className="text-[13px] font-semibold text-mcc-text">
+          <span className="sr-only">{title} · </span>
+          <span data-testid="console-callsign">{callsign}</span> desk
+        </p>
+        <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">{blurb}</p>
+        <p className="mt-3 flex items-center gap-2 text-[13px] font-medium text-mcc-text">
           <span
-            className={`mcc-readout text-[13px] tabular-nums font-bold xl:hidden ${
-              clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
-            }`}
-          >
-            {clock.tMinusDisplay ?? clock.metDisplay}
-          </span>
-        </div>
-        <div className="text-[10px] xl:text-[11px] font-mono text-mcc-text mt-0.5">
-          {title}
-          <span className="xl:hidden text-mcc-dim">
-            {' · '}
-            {clock.running ? 'LIVE — 1 Hz' : 'STANDBY — NO DOWNLINK'}
-          </span>
-        </div>
-        <p className="hidden xl:block text-[10px] font-mono text-mcc-dim leading-relaxed mt-2">{blurb}</p>
+            className={`h-2 w-2 shrink-0 rounded-full ${clock.running ? 'bg-mcc-nominal' : 'bg-mcc-dim'}`}
+            aria-hidden="true"
+          />
+          {clock.running ? 'Simulating · 1 Hz' : 'Standby · No downlink'}
+        </p>
+        {!clock.running && (
+          <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">
+            Press <strong className="text-mcc-text">BEGIN COUNTDOWN</strong> in PSLV Launch /
+            LEOP Sequence to start the run.
+          </p>
+        )}
       </div>
-      <div className="mcc-panel p-3 flex-col gap-2 hidden xl:flex">
-        <div className="mcc-label text-[9px]">MISSION CLOCK</div>
-        {/* The one thing on a quiet console that should carry weight: the
-            primary readout at display size, tabular, no decoration. Its colour
-            is NOT decorative — caution while counting down and info after
-            liftoff is a flight-state signal several tests pin. */}
+      <div className="min-w-0 border-t border-mcc-line pt-3 @lg:border-t-0 @lg:border-l @lg:pt-0 @lg:pl-4">
+        <h2 className="text-[13px] font-semibold text-mcc-text">Mission clock</h2>
         <div
           data-testid="identity-clock-primary"
-          className={`mcc-readout text-[28px] leading-none font-bold tabular-nums tracking-tight ${
+          className={`mcc-readout mt-2 text-[26px] font-semibold leading-none tracking-tight tabular-nums ${
             clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
           }`}
         >
           {clock.tMinusDisplay ?? clock.metDisplay}
         </div>
-        <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] font-mono">
-          <dt className="mcc-label">TET</dt>
-          <dd className="mcc-readout text-right tabular-nums text-mcc-dim">{clock.tetDisplay}</dd>
-          <dt className="mcc-label">MET</dt>
-          <dd className="mcc-readout text-right tabular-nums text-mcc-dim">{clock.metDisplay}</dd>
-          <dt className="mcc-label">PHASE</dt>
-          <dd className="mcc-readout text-right text-mcc-nominal">{clock.phase}</dd>
-          <dt className="mcc-label">STATUS</dt>
-          <dd className={`mcc-readout text-right ${clock.running ? 'text-mcc-nominal' : 'text-mcc-faint'}`}>
-            {clock.running ? 'RUN' : 'STOP'}
-          </dd>
+        <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
+          <div><dt className="text-mcc-dim">TET</dt><dd className="mcc-readout tabular-nums">{clock.tetDisplay}</dd></div>
+          <div><dt className="text-mcc-dim">MET</dt><dd className="mcc-readout tabular-nums">{clock.metDisplay}</dd></div>
+          <div><dt className="text-mcc-dim">Phase</dt><dd className="text-mcc-text">{clock.phase}</dd></div>
+          <div><dt className="text-mcc-dim">Status</dt><dd className={clock.running ? 'text-mcc-nominal' : 'text-mcc-faint'}>{clock.running ? 'Running' : 'Stopped'}</dd></div>
         </dl>
-      </div>
-      <div className="mcc-panel p-3 flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <span
-            className={`w-2.5 h-2.5 rounded-full shrink-0 ${clock.running ? 'bg-mcc-nominal' : 'bg-mcc-dim'}`}
-            aria-hidden
-          />
-          <span className="mcc-label text-[9px]">
-            {clock.running ? 'CONSOLE LIVE — DATA 1 Hz' : 'CONSOLE STANDBY — NO DOWNLINK'}
-          </span>
-        </div>
-        {/* The console is honest that it is stopped, but a first-time visitor
-            reads "STANDBY — NO DOWNLINK" as "this is broken", not "waiting for
-            you". Walking the flow on 2026-11-29 established the actual gate:
-            picking a scenario leaves PHASE at PRELAUNCH, and only BEGIN
-            COUNTDOWN in the LaunchSequencer starts the clock. Saying so here
-            (rather than only in the cold-entry banner, which a visitor has
-            already left by the time they see this) is what makes the console
-            self-explanatory. */}
-        {!clock.running && (
-          <span className="text-[9.5px] leading-snug text-mcc-dim pl-[18px]">
-            Press <span className="font-bold text-mcc-info">BEGIN COUNTDOWN</span> in PSLV Launch /
-            LEOP Sequence to start the run.
-          </span>
-        )}
       </div>
     </aside>
   );
@@ -590,9 +545,9 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
     return (
       <section
         data-testid="console-unknown"
-        className={`mcc-panel p-6 font-mono text-mcc-caution text-sm tracking-widest ${className}`}
+        className={`mcc-panel p-6 text-sm text-mcc-caution ${className}`}
       >
-        CONSOLE POSITION NOT IN ROSTER: {String(position)}
+        Console position not in roster: {String(position)}
       </section>
     );
   }
@@ -603,44 +558,42 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
       id={`mcc-console-${pos.id}`}
       data-testid={`console-${pos.id}`}
       aria-label={`${pos.callsign} console`}
-      // Short viewports must not clip the tile stack (the strip bank is the
-      // tallest column) — the console section scrolls internally instead.
-      className={`bg-mcc-void border border-mcc-line p-3 font-mono overflow-y-auto ${className}`}
+      className={`@container w-full min-w-0 bg-mcc-void ${className}`}
     >
-      <div className="grid grid-cols-12 gap-3">
-        <IdentityColumn callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />
-        <div className="col-span-12 xl:col-span-9 grid grid-cols-1 lg:grid-cols-2 gap-3 content-start auto-rows-min">
+      <div className="grid min-w-0 gap-4">
+        <ConsoleStatus callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />
+        <div className="grid min-w-0 auto-rows-min items-start gap-4 @2xl:grid-cols-2">
           {(() => {
             const keyFor = panelKey(pos.panels);
             return pos.panels.map((panel) => {
-            // CORRECTNESS (F3): identity key, never the array index — see
-            // panelKey above.
-            const key = keyFor(panel);
-            switch (panel.kind) {
-              case 'strip':
-                return <StripTile key={key} panel={panel} history={history} />;
-              case 'alarms':
-                return (
-                  <TileFrame key={key} title={panel.title ?? 'MASTER ALARM'}>
-                    <MasterAlarmPanel />
-                  </TileFrame>
-                );
-              case 'clock':
-                return <BigClockTile key={key} panel={panel} />;
-              case 'map':
-                return <MapTile key={key} panel={panel} />;
-              case 'telemetry':
-                return <TelemetryTile key={key} panel={panel} />;
-              case 'checklist':
-                return <ChecklistTile key={key} panel={panel} />;
-              case 'spacewx':
-                return <SpaceWxTile key={key} panel={panel} />;
-              // A02 NIT-12: the old 'UNDOCKED' default branch was removed —
-              // PanelKind is a closed union and all seven kinds are handled
-              // above (verified by tsc exhaustiveness). A future new kind
-              // without a case here is a compile-visible gap, not a runtime
-              // surprise.
-            }
+              // CORRECTNESS (F3): identity key, never the array index — see
+              // panelKey above.
+              const key = keyFor(panel);
+              switch (panel.kind) {
+                case 'strip':
+                  return <StripTile key={key} panel={panel} history={history} />;
+                case 'alarms':
+                  return (
+                    <section key={key} aria-label={panel.title ?? 'MASTER ALARM'} className="min-w-0">
+                      <MasterAlarmPanel />
+                    </section>
+                  );
+                case 'clock':
+                  return <BigClockTile key={key} panel={panel} />;
+                case 'map':
+                  return <MapTile key={key} panel={panel} />;
+                case 'telemetry':
+                  return <TelemetryTile key={key} panel={panel} />;
+                case 'checklist':
+                  return <ChecklistTile key={key} panel={panel} />;
+                case 'spacewx':
+                  return <SpaceWxTile key={key} panel={panel} />;
+                // A02 NIT-12: the old 'UNDOCKED' default branch was removed —
+                // PanelKind is a closed union and all seven kinds are handled
+                // above (verified by tsc exhaustiveness). A future new kind
+                // without a case here is a compile-visible gap, not a runtime
+                // surprise.
+              }
             });
           })()}
         </div>

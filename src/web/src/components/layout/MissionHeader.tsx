@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { SPACECRAFT_MODELS } from '../../sim/spacecraftModels';
-import { SatelliteState, SpacecraftModel } from '../../types/satellite';
+import { SatelliteState, SpacecraftModel, finiteCountdownSeconds, isStationInPassByGeometry } from '../../types/satellite';
 import {
   Orbit, Clock, Radio, Globe2, Layers, Volume2, VolumeX,
-  Satellite, TimerReset, LayoutDashboard, MonitorPlay,
+  Satellite, TimerReset, LayoutDashboard, MonitorPlay, BookOpen,
 } from 'lucide-react';
 import { getApiToken, getApiTokenExpiresInMs } from '../../services/apiAuth';
 import { VoiceIOButton } from './VoiceIOButton';
@@ -13,7 +13,7 @@ import { HeaderToolMenu } from './ModalChrome';
 
 /** M10: MET / T- mission clock chip (M02 module, independent of the sim tick).
  *  Shows T-MM:SS while counting down, T+HHH:MM:SS after liftoff, and an amber
- *  HELD badge when the clock is on hold. Quiet "MET —" until a countdown starts. */
+ *  Held label when the clock is on hold. Quiet "MET —" until a countdown starts. */
 const MissionClockChip: React.FC = () => {
   const clock = useMissionClock();
   const held = clock.phase === 'HELD';
@@ -21,16 +21,16 @@ const MissionClockChip: React.FC = () => {
   const display = clock.tMinusDisplay ?? clock.metDisplay;
   return (
     <div
-      className="flex items-center space-x-1.5"
+      className="flex items-center gap-2 whitespace-nowrap"
       title="Mission clock — MET/T- from the MCC mission-clock module (M02)"
       data-testid="mission-clock-chip"
     >
-      <span className={`font-bold tabular-nums ${held ? 'text-mcc-caution' : 'text-mcc-info'}`}>
+      <span className={`font-mono font-semibold tabular-nums ${held ? 'text-mcc-caution' : 'text-mcc-info'}`}>
         {cold ? 'MET —' : display}
       </span>
       {held && (
-        <span className="px-1.5 py-0.5 rounded text-[12px] leading-tight font-extrabold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 animate-pulse motion-reduce:animate-none">
-          HELD
+        <span className="text-[13px] font-semibold text-mcc-caution">
+          Held
         </span>
       )}
     </div>
@@ -95,15 +95,15 @@ const SessionExpiryChip: React.FC = () => {
   const critical = ms < 2 * 60 * 1000;
   return (
     <span
-      className={`flex items-center space-x-1 px-2 py-0.5 border text-[12px] leading-tight font-bold ${
+      className={`inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 border text-[13px] leading-tight font-semibold ${
         critical
-          ? 'bg-mcc-critical/15 border-mcc-critical/50 text-rose-300 animate-pulse'
-          : 'bg-mcc-caution/15 border-mcc-caution/50 text-amber-300'
+          ? 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical'
+          : 'bg-mcc-caution/15 border-mcc-caution/50 text-mcc-caution'
       }`}
       title="Mission session token window — API calls auto-refresh before expiry (ENH-06)"
     >
       <TimerReset className="w-3 h-3" />
-      <span>Session {mm}:{String(ss).padStart(2, '0')}</span>
+      <span>Session expires in <span className="font-mono tabular-nums">{mm}:{String(ss).padStart(2, '0')}</span></span>
     </span>
   );
 };
@@ -120,31 +120,15 @@ interface MissionHeaderProps {
   onSelectSpacecraft: (m: SpacecraftModel) => void;
 }
 
-/**
- * 3.1 — MissionHeader: brand + spacecraft selector + wall clocks + view
- * toggles + tool nav. Architecture pass: the fifteen modal-open setter
- * props are GONE — nav buttons render from the modal registry
- * (<ModalNavButton>), so the header no longer knows anything about modal
- * state (it used to take 22 props, 15 of them setShow*Modal).
- */
-export const MissionHeader: React.FC<MissionHeaderProps> = ({
-  satelliteState,
-  viewMode,
-  setViewMode,
-  isAudioMuted,
-  onToggleAudio,
-  onSelectSpacecraft,
-}) => {
-  // A02 MINOR-6: the 1 Hz UTC/IST wall clock is owned here (its only consumer)
-  // instead of being prop-drilled from App — App no longer re-renders once per
-  // second just to repaint these two header spans. Cleaned up on unmount.
-  // I7: the cluster renders `hidden 2xl:flex` (min-width: 1536px), so on any
-  // narrower viewport the interval was a per-second wake-up painting spans the
-  // browser never shows. Gate it on the same media query as the CSS; when the
-  // viewport crosses 1536px the interval arms and one immediate tick fills the
-  // spans, and it disarms again on the way back down. No matchMedia support
-  // (jsdom, ancient browsers) degrades to always ticking — the spans still
-  // exist and the try/catch pattern matches prefersReducedMotion elsewhere.
+const VIEW_LINKS = [
+  ['3d', '3D Twin', Layers, 'Switch to 3D digital twin view', 'Spacecraft twin'],
+  ['groundtrack', 'Ground Track', Globe2, 'Switch to ground-track map view', 'Ground track workspace'],
+  ['mcc', 'MCC', LayoutDashboard, 'Switch to MCC console workspace', 'Mission control'],
+  ['wall', 'Wall', MonitorPlay, 'Switch to video wall big-screen mode', 'Video wall'],
+] as const;
+
+/** Wall clocks run only while the operational readouts are visible (≥1440px). */
+const MissionReadouts: React.FC<{ station: SatelliteState['activeGroundStation'] }> = ({ station }) => {
   const [missionClockUtc, setMissionClockUtc] = useState('');
   const [missionClockIst, setMissionClockIst] = useState('');
   useEffect(() => {
@@ -157,7 +141,7 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
     };
     let mql: MediaQueryList | null = null;
     try {
-      mql = window.matchMedia?.('(min-width: 1536px)') ?? null;
+      mql = window.matchMedia?.('(min-width: 1440px)') ?? null;
     } catch {
       mql = null;
     }
@@ -192,174 +176,189 @@ export const MissionHeader: React.FC<MissionHeaderProps> = ({
       };
     }
   }, []);
-  const isLanding = viewMode === 'landing';
+  const live = station ? isStationInPassByGeometry(station) : false;
+  const passLeftSeconds = finiteCountdownSeconds(station?.passDurationSeconds);
+  const aosSeconds = finiteCountdownSeconds(station?.nextPassInSeconds);
   return (
-    // Below md the header takes two rows (brand+select+fleet, then the
-    // view switch and controls right-aligned). On the landing view, spacecraft
-    // controls stay hidden so a first-time visitor meets a calm startup bar
-    // while keeping every primary view route accessible.
-    <header className="min-h-12 bg-mcc-void border-b border-mcc-line text-mcc-text px-3 md:px-6 py-1.5 md:py-0 flex flex-col md:flex-row md:flex-nowrap md:items-center justify-between gap-y-1.5 md:gap-y-0 md:gap-x-3 shrink-0 font-mono text-xs z-20">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0 overflow-hidden">
+    <div className="hidden min-w-0 items-center gap-4 text-[13px] text-mcc-dim min-[1440px]:flex">
+      <div className="flex items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+        <Clock className="size-4 shrink-0" aria-hidden="true" />
+        {/* Read on demand rather than re-announcing every second. */}
+        <span>{missionClockUtc}</span>
+        <span className="text-mcc-faint">{missionClockIst}</span>
+      </div>
+      <div className="border-l border-mcc-line pl-4"><MissionClockChip /></div>
+      <div className="flex min-w-0 items-center gap-2 border-l border-mcc-line pl-4">
+        <Radio
+          data-testid="link-state-icon"
+          className={`size-4 shrink-0 ${live ? 'text-mcc-nominal' : 'text-mcc-faint'}`}
+          aria-hidden="true"
+        />
+        <span className="truncate" title={station?.name}>{station?.name ?? 'No Ground Station'}</span>
+        <span className="sr-only">{live ? 'LINK LIVE' : 'NO LINK'}</span>
+        {station && (
+          <span className="shrink-0 whitespace-nowrap font-mono text-mcc-faint tabular-nums">
+            {live
+              ? (passLeftSeconds !== null ? `PASS ${Math.max(0, Math.ceil(passLeftSeconds))}s LEFT` : '')
+              : (aosSeconds !== null ? `(AOS ${Math.max(0, Math.ceil(aosSeconds))}s)` : '')}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const MissionHeader: React.FC<MissionHeaderProps> = ({
+  satelliteState, viewMode, setViewMode, isAudioMuted, onToggleAudio, onSelectSpacecraft,
+}) => {
+  const isAdopt = viewMode === 'adopt';
+  const isPublic = viewMode === 'landing' || isAdopt;
+  const activeView = VIEW_LINKS.find(([mode]) => mode === viewMode);
+  const headerRef = React.useRef<HTMLElement>(null);
+  const pendingFocus = React.useRef<MissionHeaderProps['viewMode'] | null>(null);
+  const navigate = (mode: MissionHeaderProps['viewMode']) => {
+    // Switching between paper and instrument navigation replaces the launcher.
+    // Return keyboard focus to its new counterpart, not the document body.
+    if (mode !== viewMode) pendingFocus.current = mode;
+    setViewMode(mode);
+  };
+  React.useLayoutEffect(() => {
+    if (pendingFocus.current === viewMode) {
+      headerRef.current?.querySelector<HTMLButtonElement>(`[data-view-target="${viewMode}"]`)?.focus({ preventScroll: true });
+    }
+    pendingFocus.current = null;
+  }, [viewMode]);
+  const brand = (
+    <button
+      type="button"
+      data-view-target="landing"
+      onClick={() => navigate('landing')}
+      aria-label="OrbitDeck home"
+      className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+    >
+      <span className={`grid size-8 shrink-0 place-items-center rounded-md ${isPublic ? 'bg-brief-ink text-brief-sheet' : 'border border-mcc-line bg-mcc-panel2 text-mcc-text'}`}>
+        <Orbit className="size-5" aria-hidden="true" />
+      </span>
+      <span className="text-lg font-semibold leading-none">OrbitDeck</span>
+    </button>
+  );
+  const views = (
+    <nav aria-label="Primary views" className={isPublic
+      ? 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 md:gap-x-5'
+      : 'grid w-full grid-cols-[auto_auto_auto_auto] justify-between gap-1 sm:flex sm:w-auto sm:justify-start sm:gap-2'}
+    >
+      {VIEW_LINKS.map(([mode, label, Icon, ariaLabel]) => (
         <button
+          key={mode}
           type="button"
-          onClick={() => setViewMode('landing')}
-          aria-label="OrbitDeck home"
-          className="flex items-center gap-2 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer"
+          data-view-target={mode}
+          onClick={() => navigate(mode)}
+          aria-label={ariaLabel}
+          aria-pressed={viewMode === mode}
+          className={isPublic
+            ? `min-h-9 rounded-md px-1 text-[13px] font-semibold hover:text-brief-mark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark ${mode === 'mcc' ? 'od-public-button px-2.5' : 'text-brief-muted'}`
+            : `flex min-h-9 items-center justify-center gap-1.5 rounded-md border px-1.5 text-[13px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mcc-info sm:px-3 ${viewMode === mode ? 'border-mcc-line-strong bg-mcc-panel2 text-mcc-text' : 'border-transparent text-mcc-dim hover:bg-mcc-panel2 hover:text-mcc-text'}`}
         >
-          <div className="w-6 h-6 border border-mcc-line-strong flex items-center justify-center bg-mcc-panel2">
-            <Orbit className="w-3.5 h-3.5 text-mcc-info" aria-hidden />
-          </div>
-          <span className="font-bold text-[13px] tracking-[0.14em] text-mcc-text">
-            ORBIT<span className="text-mcc-dim">DECK</span>
-          </span>
+          {!isPublic && <Icon className="hidden size-4 shrink-0 sm:block" aria-hidden="true" />}
+          {isPublic && mode === 'mcc' ? 'MCC console' : label}
         </button>
-        {!isLanding && (
-          <>
-            <span className="w-px h-5 bg-mcc-line shrink-0" aria-hidden />
-            <select
-              value={satelliteState?.spacecraftModel?.id ?? ''}
-              // A11y (audit): the only name this control had was its visual
-              // position in the bar — screen readers announced a bare combobox.
-              aria-label="Select spacecraft model"
-              onChange={(e) => {
-                const m = SPACECRAFT_MODELS.find((x) => x.id === e.target.value);
-                if (m) onSelectSpacecraft(m);
-              }}
-              className="bg-transparent border border-mcc-line text-mcc-text pl-2 pr-6 h-8 rounded-none text-[12px] leading-tight font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent cursor-pointer min-w-0 flex-1 max-w-[10.5rem] xl:max-w-[19rem] truncate"
-            >
-              {SPACECRAFT_MODELS.map((model) => (
-                <option key={model.id} value={model.id} className="bg-mcc-panel2 text-mcc-text">
-                  {model.name} ({model.category})
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() => openModalId('fleet')}
-              aria-label="Open constellation fleet overview"
-              className="px-2 h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-mcc-dim hover:text-mcc-text border border-mcc-line hover:border-mcc-line-strong text-[12px] leading-tight flex items-center gap-1.5 transition-colors shrink-0"
-            >
-              <Satellite className="w-3.5 h-3.5" aria-hidden />
-              {/* Label collapses to the count on narrow widths so the bar never
-                  overflows into the view switch (the collision the pills caused). */}
-              <span className="hidden lg:inline">Fleet</span>
-              <span className="tabular-nums">{SPACECRAFT_MODELS.length}</span>
-            </button>
-          </>
-        )}
-      </div>
+      ))}
+    </nav>
+  );
+  const spacecraftControls = (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial sm:gap-2">
+      <select
+        value={satelliteState?.spacecraftModel?.id ?? ''}
+        aria-label="Select spacecraft model"
+        title={satelliteState?.spacecraftModel?.name}
+        onChange={(e) => {
+          const model = SPACECRAFT_MODELS.find((item) => item.id === e.target.value);
+          if (model) onSelectSpacecraft(model);
+        }}
+        className="min-h-9 min-w-0 flex-1 cursor-pointer rounded-md border border-mcc-line bg-mcc-panel2 px-2 text-[13px] text-mcc-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mcc-info sm:max-w-64"
+      >
+        {SPACECRAFT_MODELS.map((model) => (
+          <option key={model.id} value={model.id}>{model.name} ({model.category})</option>
+        ))}
+      </select>
+      <button
+        type="button"
+        onClick={() => openModalId('fleet')}
+        aria-label="Open constellation fleet overview"
+        title="Fleet overview"
+        className="od-control min-h-9 shrink-0 gap-1.5 px-2"
+      >
+        <Satellite className="size-4" aria-hidden="true" />
+        <span className="hidden sm:inline">Fleet</span>
+        <span className="hidden font-mono tabular-nums lg:inline">{SPACECRAFT_MODELS.length}</span>
+      </button>
+    </div>
+  );
+  const consoleControls = (
+    <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <button
+        type="button"
+        onClick={onToggleAudio}
+        aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+        aria-pressed={isAudioMuted}
+        className="od-icon-button size-9 shrink-0"
+        title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+      >
+        {isAudioMuted ? <VolumeX className="size-4" aria-hidden="true" /> : <Volume2 className="size-4" aria-hidden="true" />}
+      </button>
+      <VoiceIOButton />
+      <HeaderToolMenu />
+    </div>
+  );
 
-      {/* 2xl (was xl): the UTC/IST/MET/pass cluster is ~420px wide — showing it
-          at 1280px alongside the 19rem select and view labels exceeded 1280px
-          and squeezed the left cluster until Fleet overlapped 3D Twin. */}
-      {!isLanding && (
-        <div className="hidden 2xl:flex items-center space-x-4 bg-mcc-void px-4 py-1 border border-mcc-line shrink-0">
-        <div className="flex items-center space-x-1.5 text-mcc-text font-semibold">
-          <Clock className="w-3.5 h-3.5 text-mcc-info" />
-          {/* A02 MAJOR-4 (supersedes W35): NO aria-live on the wall clocks — a
-              polite live region re-announced every second is SR spam, not an
-              affordance. UTC/IST and the mission T+ readouts are visual-only;
-              operators who need them can query them on demand. */}
-          <span>{missionClockUtc}</span>
-        </div>
-        <span className="text-mcc-dim">/</span>
-        <div className="text-mcc-dim font-medium">
-          <span>{missionClockIst}</span>
-        </div>
-        <span className="text-mcc-dim">/</span>
-        <MissionClockChip />
-        <span className="text-mcc-dim">/</span>
-        <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
-          {/* N8: the pulse respects prefers-reduced-motion (the F8 scan fences
-              components/mcc only, so this outlier needed its own companion
-              class). The text state below, not this colour/pulse, is what
-              carries the "linked" meaning to a screen reader. */}
-          <Radio
-            data-testid="link-state-icon"
-            className="w-3.5 h-3.5 text-mcc-nominal animate-pulse motion-reduce:animate-none"
-            aria-hidden
-          />
-          <span>{satelliteState?.activeGroundStation?.name ?? 'No Ground Station'}</span>
-          {/* N8: text equivalent for the colour+pulse link state, so colour is
-              not the sole carrier. Visually hidden: the station name and the
-              green dot already say "linked" to sighted operators, but a screen
-              reader heard only a station name. */}
-          <span className="sr-only">
-            {satelliteState?.activeGroundStation ? 'LINK LIVE' : 'NO LINK'}
-          </span>
-          {/* N8 + H-2: passDurationSeconds is DECREMENTED by the producer
-              (physicsEngine.updateGroundStations: `passDurationSeconds -=
-              stepSeconds` until LOS) — it is REMAINING pass time, so the chip
-              says LEFT; the bare "(PASS 192s)" read exactly like a duration.
-              Without a station the AOS countdown is meaningless, so no state
-              suffix renders. */}
-          {satelliteState?.activeGroundStation && (
-            <span className="text-mcc-dim font-normal">
-              {satelliteState.activeGroundStation.isInPass
-                ? `PASS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.passDurationSeconds ?? 0))}s LEFT`
-                : `(AOS ${Math.max(0, Math.ceil(satelliteState.activeGroundStation.nextPassInSeconds ?? 0))}s)`}
-            </span>
-          )}
-        </div>
-      </div>
-      )}
-
-      {/* Right cluster: view switch + tools menu + (on operational views) audio/voice.
-          When viewMode === 'landing', hide cockpit-only audio/voice/session controls
-          so a first-time visitor meets a clean startup navigation bar. */}
-      <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
-        {!isLanding && <SessionExpiryChip />}
-        <nav
-          aria-label="Primary views"
-          className="flex items-center border border-mcc-line shrink-0"
-        >
-          {([
-            ['3d', '3D Twin', Layers, 'Switch to 3D digital twin view'],
-            ['groundtrack', 'Ground Track', Globe2, 'Switch to ground-track map view'],
-            ['mcc', 'MCC', LayoutDashboard, 'Switch to MCC console workspace'],
-            ['wall', 'Wall', MonitorPlay, 'Switch to video wall big-screen mode'],
-          ] as const).map(([mode, label, Icon, ariaLabel]) => {
-            const active = viewMode === mode;
-            return (
-              <button
-                key={mode}
-                onClick={() => setViewMode(mode)}
-                aria-label={ariaLabel}
-                aria-pressed={active}
-                className={`h-8 px-2.5 flex items-center gap-1.5 text-[12px] font-mono border-r border-mcc-line last:border-r-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus-visible:z-10 ${
-                  active
-                    ? 'bg-mcc-panel2 text-mcc-text font-semibold shadow-[inset_0_-2px_0_0_var(--color-mcc-accent)]'
-                    : 'text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" aria-hidden />
-                <span className="hidden lg:inline">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
-        {/* I13: the Tools menu is flight-only — every NAV_HEADER entry is a console
-            surface (ML, campaign, rulebook, CCSDS, instructor, pilot report, …). The
-            front-door entries (plans & pricing, FMECA mapping) live on the landing
-            page itself and are deliberately NOT in NAV_HEADER (see modalRegistry.tsx
-            on the `fmeca` def). So on landing the trigger hides with the other
-            cockpit controls above, and no flight tool is offered before entry. */}
-        {!isLanding && <HeaderToolMenu />}
-        {!isLanding && (
-          <>
+  if (isPublic) {
+    return (
+      <header ref={headerRef} className="relative z-20 shrink-0 border-b border-brief-line bg-brief-sheet text-brief-ink">
+        <div className="mx-auto flex max-w-[90rem] flex-wrap items-center justify-between gap-x-8 gap-y-2 px-4 py-2.5 sm:px-6 md:py-3.5 lg:px-8">
+          <div className="flex min-w-0 flex-1 basis-full items-center justify-between gap-3 md:basis-auto md:justify-start md:gap-5">
+            {brand}
             <button
-              onClick={onToggleAudio}
-              aria-label={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
-              aria-pressed={isAudioMuted}
-              className="h-8 w-8 flex items-center justify-center border border-mcc-line text-mcc-dim hover:text-mcc-text hover:border-mcc-line-strong transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shrink-0"
-              title={isAudioMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+              type="button"
+              aria-current={isAdopt ? 'page' : undefined}
+              data-view-target="adopt"
+              onClick={() => navigate('adopt')}
+              className="inline-flex min-h-9 items-center gap-2 rounded-md text-[13px] font-semibold text-brief-mark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark md:border-l md:border-brief-line md:pl-5"
             >
-              {!isAudioMuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <BookOpen className="size-4" aria-hidden="true" /> Adoption guide
             </button>
-            <VoiceIOButton />
-          </>
+          </div>
+          {views}
+        </div>
+        {isAdopt && (
+          // Preserve controls available on adoption deep links in a separate strip.
+          <div className="flex flex-wrap items-center gap-2 border-t border-mcc-line bg-mcc-panel px-4 py-1.5 text-mcc-text sm:px-6 lg:px-8">
+            {spacecraftControls}
+            <MissionReadouts station={satelliteState?.activeGroundStation} />
+            <SessionExpiryChip />
+            <div className="ml-auto">{consoleControls}</div>
+          </div>
         )}
+      </header>
+    );
+  }
+
+  return (
+    <header ref={headerRef} className="relative z-20 shrink-0 border-b border-mcc-line bg-mcc-panel text-mcc-text">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 px-4 py-2 sm:px-6 lg:px-8">
+        <div className="flex basis-full items-center gap-3 sm:basis-auto">
+          {brand}
+          <span className="border-l border-mcc-line pl-3 text-[13px] font-medium text-mcc-dim">{activeView?.[4]}</span>
+        </div>
+        <MissionReadouts station={satelliteState?.activeGroundStation} />
+        <div className="ml-auto flex w-full min-w-0 items-center justify-between gap-2 sm:w-auto sm:flex-1 sm:justify-end xl:flex-none">
+          {spacecraftControls}
+          {consoleControls}
+        </div>
       </div>
-      <footer className="sr-only">Mission header</footer>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-mcc-line bg-mcc-void px-4 py-1 sm:px-6 lg:px-8">
+        {views}
+        <SessionExpiryChip />
+      </div>
     </header>
   );
 };

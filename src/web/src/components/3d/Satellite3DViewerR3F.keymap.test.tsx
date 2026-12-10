@@ -30,7 +30,7 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import React from 'react';
-import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act, within, waitFor } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({ r: null as null | import('../../../tests/helpers/r3fHarness').R3FHarness }));
 
@@ -94,7 +94,7 @@ vi.mock('@react-three/xr', () => ({
 // WebXR: the viewer probes navigator.xr on mount. jsdom has none, and the
 // probe's rejection path is what the component already handles — this keeps
 // the mount from awaiting a real session promise.
-vi.mock('../webxrManager', () => ({
+vi.mock('../../utils/webxrManager', () => ({
   webxrManager: {
     isSupported: () => Promise.resolve(false),
     isActive: () => false,
@@ -310,22 +310,57 @@ describe('Satellite3DViewerR3F — keyboard dispatch is actually bound', () => {
     expect(pressed('Toggle thermal infrared shading')).toBe(false);
   });
 
-  it('uses high-contrast mcc-info/mcc-void active pills and wraps Row 2 toolbar on narrow viewports', () => {
+  it('keeps camera and display controls in discrete groups with visible pressed labels', () => {
     render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
-    const freeBtn = screen.getByRole('button', FREE_PRESET);
-    expect(freeBtn.classList.contains('bg-mcc-info')).toBe(true);
-    expect(freeBtn.classList.contains('text-mcc-void')).toBe(true);
-    expect(freeBtn.classList.contains('font-bold')).toBe(true);
-    expect(freeBtn.classList.contains('bg-sky-600')).toBe(false);
-
-    const row2 = freeBtn.closest('[role="group"]')?.parentElement as HTMLElement;
-    expect(row2.classList.contains('flex-wrap')).toBe(true);
-    expect(row2.classList.contains('gap-y-1')).toBe(true);
+    const camera = within(screen.getByRole('group', { name: 'Camera presets' }));
+    expect(camera.getAllByRole('button')).toHaveLength(4);
+    const free = camera.getByRole('button', FREE_PRESET);
+    expect(free.textContent?.trim()).toBe('Free');
+    expect(free.classList.contains('od-imaging-control')).toBe(true);
+    expect(isActive(free)).toBe(true);
 
     press('w');
-    const wireBtn = screen.getByRole('button', { name: 'Toggle CAD wireframe shading' });
-    expect(wireBtn.classList.contains('bg-mcc-info')).toBe(true);
-    expect(wireBtn.classList.contains('text-mcc-void')).toBe(true);
-    expect(wireBtn.classList.contains('bg-sky-600')).toBe(false);
+    const display = within(screen.getByRole('group', { name: 'Overlay and shading controls' }));
+    const wire = display.getByRole('button', { name: 'Toggle CAD wireframe shading' });
+    expect(wire.textContent?.trim()).toBe('Wireframe');
+    expect(wire.classList.contains('od-imaging-control')).toBe(true);
+    expect(isActive(wire)).toBe(true);
+    expect(isActive(free)).toBe(false);
+    expect(screen.getByText('CAD wireframe', { exact: true, selector: 'strong' })).toBeTruthy();
+  });
+
+  it('retains the hotspot action while docking the readings in the viewport plate', () => {
+    const onSelectComponent = vi.fn();
+    render(<Satellite3DViewerR3F onSelectComponent={onSelectComponent} />);
+    const pins = screen.getByRole('group', { name: 'Telemetry hotspot pins' });
+    expect(pins.closest('.od-imaging-plate')).not.toBeNull();
+    fireEvent.click(within(pins).getByRole('button', { name: /RW-2 hotspot/ }));
+    expect(onSelectComponent).toHaveBeenCalledWith('RW-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle telemetry hotspot pins' }));
+    expect(screen.queryByRole('group', { name: 'Telemetry hotspot pins' })).toBeNull();
+  });
+
+  it('pairs guidance arrows with a labelled legend only when the layer is shown', () => {
+    render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+    const name = 'Guidance vector legend';
+    expect(screen.queryByRole('list', { name })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Toggle orbital guidance vectors' });
+    fireEvent.click(toggle);
+    expect(isActive(toggle)).toBe(true);
+    const legend = within(screen.getByRole('list', { name }));
+    expect(legend.getByText('Nadir')).toBeTruthy();
+    expect(legend.getByText('Body X')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('list', { name })).toBeNull();
+  });
+
+  it('discloses shortcuts and capability reasons alongside the gated XR controls', async () => {
+    render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+    fireEvent.click(screen.getByText('Camera keys & XR'));
+    expect(screen.getByText('Nadir Earth-facing view')).toBeTruthy();
+    const immersive = within(screen.getByRole('group', { name: 'Immersive viewing' }));
+    await waitFor(() => expect(immersive.getAllByText('Unavailable in this browser')).toHaveLength(2));
+    expect((immersive.getByRole('button', { name: 'Enter WebXR' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((immersive.getByRole('button', { name: 'Enter immersive VR' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

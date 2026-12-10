@@ -319,43 +319,37 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   const feed = alarms ?? [];
 
   return (
-    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden shadow-lg">
-      <h1 className="sr-only">Telemetry Dashboard</h1>
-      {/* Top Alarm Annunciator Banner */}
-      <div className="bg-mcc-panel2 px-3.5 py-2.5 border-b border-mcc-line flex items-center justify-between">
-        <div className="flex items-center space-x-2 overflow-x-auto">
-          <span className="text-[12px] leading-tight font-mono font-extrabold text-mcc-dim uppercase tracking-wider flex items-center space-x-1 shrink-0">
-            <ShieldAlert className="w-3.5 h-3.5 text-mcc-info" />
-            {/* Label collapses below sm: at 375 px "ANNUNCIATOR:" alone
-                ate 104 px of a 298 px row, leaving the one alarm button —
-                the control that clears a critical — 143 px wide with its
-                title and ACK badge clipped. The shield keeps the row's
-                identity; the word returns at sm. */}
-            <span className="hidden sm:inline">ANNUNCIATOR:</span>
-          </span>
-
-          {/* ALARM-EMPTY (audit 2026-12-01): the pre-fix banner keyed GREEN on LIST EMPTINESS
-              (`alarms.length === 0`), so an absent OR empty alarm feed rendered "ALL SUBSYSTEMS
-              NOMINAL (GREEN)". An empty feed is NOT a healthy reading — it is the absence of a
-              reading, and announcing GREEN there asserts a health the console was never told
-              (an empty list is also what a dead/stalled feed delivers). Two fixes: `(alarms ?? [])`
-              so an undefined feed cannot throw on `.length`, and green now requires a POSITIVE
-              health signal — a PRESENT feed (`feedPresent`) AND a REAL, healthy measurement from
-              the SAME state (globalHealth finite and ≥ the single-sourced flt-health warnLow,
-              channelCatalog.ts:66). Absence of the feed, or of a healthy reading, reads ALARM
-              FEED — NO DATA. NOTHING here pairs "empty" with "green"; the no-item state is
-              neutral, never green by default. */}
+    <div className="mcc-panel flex max-h-full min-w-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0">
+      <header className="mcc-tile-head rounded-t-[7px] px-4 py-4 sm:px-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">Telemetry Dashboard</h2>
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundMuted ? 'Unmute audio cues' : 'Mute audio cues'}
+            aria-pressed={soundMuted}
+            className="od-icon-button shrink-0"
+            title={soundMuted ? 'Unmute Audio Cues' : 'Mute Audio Cues'}
+          >
+            {soundMuted ? <VolumeX className="size-4" aria-hidden="true" /> : <Volume2 className="size-4" aria-hidden="true" />}
+          </button>
+        </div>
+        <div className="mt-2 space-y-1.5">
+          <h3 className="flex items-center gap-2 text-sm font-medium text-mcc-dim">
+            <ShieldAlert className="size-4" aria-hidden="true" />
+            Alarm annunciator
+          </h3>
           {!feedPresent || feed.length === 0 ? (
             feedPresent && Number.isFinite(state.globalHealth) && state.globalHealth >= FEED_HEALTHY_WARN_LOW ? (
-              <span className="text-xs font-mono text-mcc-nominal font-bold flex items-center space-x-1 min-w-0">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">ALL SUBSYSTEMS NOMINAL (GREEN)</span>
-              </span>
+              <p className="flex items-start gap-2 text-sm font-medium text-mcc-nominal">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>ALL SUBSYSTEMS NOMINAL (GREEN)</span>
+              </p>
             ) : (
-              <span className="text-xs font-mono text-mcc-caution font-bold flex items-center space-x-1 min-w-0">
-                <AlertOctagon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">ALARM FEED — NO DATA</span>
-              </span>
+              <p className="flex items-start gap-2 text-sm font-medium text-mcc-caution">
+                <AlertOctagon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>ALARM FEED — NO DATA</span>
+              </p>
             )
           ) : (
             feed.slice(0, 2).map(alarm => (
@@ -363,52 +357,24 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 key={alarm.id}
                 type="button"
                 onClick={() => onAcknowledgeAlarm(alarm.id)}
-                // W59 (audit): this was a `<div onClick>` — not focusable, not in the
-                // tab order, and invisible to a screen-reader user, so the one control
-                // that clears an annunciated critical alarm was reachable by mouse
-                // ONLY. In a keyboard-driven console that means an alarm can fire and
-                // never be acknowledged without a pointing device. `role="button"` is
-                // implied by the element; the aria-label names the action and the
-                // subsystem together so the button announces what it acknowledges.
                 aria-label={`Acknowledge ${alarm.severity} alarm on ${alarm.subsystem}: ${alarm.title}`}
-                className={`px-2.5 py-1 min-h-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-xs font-mono flex items-center space-x-2 cursor-pointer transition shadow-sm text-left ${
-                  alarm.severity === 'emergency' || alarm.severity === 'critical'
-                    ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-critical animate-pulse motion-reduce:animate-none'
-                    : 'bg-mcc-caution/15 border border-mcc-caution/50 text-mcc-caution'
-                } ${alarm.acknowledged ? 'opacity-60 ring-1 ring-mcc-line' : 'ring-2 ring-mcc-critical font-bold'}`}
+                className="od-control w-full cursor-pointer text-left"
               >
-                <AlertOctagon className="w-3.5 h-3.5 text-mcc-critical" />
-                <span className="font-extrabold">[{alarm.subsystem.toUpperCase()}]</span>
-                <span className="truncate max-w-[200px]">{alarm.title}</span>
-                {!alarm.acknowledged && (
-                  // F7: the ACK chip used raw hover:bg-rose-700; the token
-                  // ladder's hover step is a deeper critical tint.
-                  <span className="bg-mcc-critical hover:bg-mcc-critical/80 text-white text-[12px] leading-tight px-1.5 py-0.5 rounded font-bold uppercase">
-                    ACK
+                <span className="grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-2">
+                  <AlertOctagon className={`mt-0.5 size-4 ${alarm.severity === 'emergency' || alarm.severity === 'critical' ? 'text-mcc-critical' : 'text-mcc-caution'}`} aria-hidden="true" />
+                  <span className="min-w-0 break-words">
+                    <span className="block font-semibold">{alarm.title}</span>
+                    <span className="block text-xs text-mcc-dim"><span className="capitalize">{alarm.severity}</span> · {alarm.subsystem.toUpperCase()}</span>
                   </span>
-                )}
+                  <span className="pt-0.5 text-xs font-semibold text-mcc-dim">{alarm.acknowledged ? 'Acknowledged' : 'ACK'}</span>
+                </span>
               </button>
             ))
           )}
         </div>
+      </header>
 
-        <button
-          onClick={toggleSound}
-          // W59 (audit): the dashboard's mute control was named by `title` alone,
-          // which a screen reader does not reliably expose as the accessible name.
-          // An explicit aria-label (matching MissionHeader's wording for the same
-          // action) makes both controls announce identically.
-          aria-label={soundMuted ? 'Unmute audio cues' : 'Mute audio cues'}
-          aria-pressed={soundMuted}
-          className="text-mcc-dim hover:text-mcc-text p-1 min-h-[24px] min-w-[24px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent text-xs"
-          title={soundMuted ? 'Unmute Audio Cues' : 'Mute Audio Cues'}
-        >
-          {!soundMuted ? <Volume2 className="w-4 h-4 text-mcc-info" /> : <VolumeX className="w-4 h-4 text-mcc-dim" />}
-        </button>
-      </div>
-
-      {/* Subsystem Navigation Tabs */}
-      <div className="flex border-b border-mcc-line bg-mcc-void/70 px-2 pt-1.5 text-xs font-mono overflow-x-auto">
+      <div role="group" aria-label="Telemetry subsystem" className="flex flex-wrap gap-x-3 border-b border-mcc-line px-4 sm:px-5">
         {[
           { id: 'adcs', label: 'ADCS Attitude', icon: Activity },
           { id: 'eps', label: 'EPS Power', icon: Zap },
@@ -429,13 +395,9 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               // this strip does not implement arrow-key tab navigation yet — claiming
               // the tab role without the roving-focus contract would misrepresent it.
               aria-pressed={isActive}
-              className={`flex items-center space-x-1.5 px-3 py-2 font-bold rounded-t-lg transition border-t-2 shrink-0 ${
-                isActive
-                  ? 'bg-mcc-panel text-mcc-info border-mcc-info shadow-sm'
-                  : 'text-mcc-dim border-transparent hover:text-mcc-text hover:bg-mcc-panel/60'
-              }`}
+              className="mcc-tab flex min-h-9 items-center gap-1.5 py-1.5 text-[13px] font-semibold aria-pressed:border-mcc-info aria-pressed:text-mcc-text"
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
               <span>{tab.label}</span>
             </button>
           );
@@ -443,32 +405,32 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
       </div>
 
       {/* Active Tab Panel Content */}
-      <div className="flex-1 p-3.5 overflow-y-auto space-y-3 bg-mcc-panel2/50">
+      <div className="flex-1 space-y-4 p-4 sm:p-5">
         {/* TAB 1: ADCS */}
         {activeTab === 'adcs' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">ATTITUDE MODE</div>
-                <div className="text-sm font-extrabold text-mcc-info mt-0.5">{state.attitude.mode}</div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Rates: {state.attitude.ratesDegS.map(r => readTelemetry(r, 3)).join(', ')} °/s</div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">ATTITUDE MODE</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{state.attitude.mode}</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Rates: {state.attitude.ratesDegS.map(r => readTelemetry(r, 3)).join(', ')} °/s</div>
               </div>
 
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">RW-2 MOTOR CURRENT</div>
-                <div className={`text-sm font-extrabold mt-0.5 ${
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">RW-2 MOTOR CURRENT</div>
+                <div className={`mt-1 break-words font-mono text-base font-semibold tabular-nums ${
                   // RW2-CURRENT-TIER: the trip is the single-sourced fault-trip constant —
                   // imported, not restated as a 0.6 literal (was `> 0.6`, the same value).
                   (rw2?.currentDrawAmps ?? 0) > ADCS_FAULT_TRIP_CURRENT_AMPS ? 'text-mcc-critical animate-pulse motion-reduce:animate-none' : 'text-mcc-nominal'
                 }`}>
                   {readTelemetry(rw2?.currentDrawAmps, 3)} A
                 </div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Threshold: &lt; {ADCS_FAULT_TRIP_CURRENT_AMPS.toFixed(2)} A</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Threshold: &lt; {ADCS_FAULT_TRIP_CURRENT_AMPS.toFixed(2)} A</div>
               </div>
 
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">RW-2 TEMPERATURE</div>
-                <div className={`text-sm font-extrabold mt-0.5 ${
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">RW-2 TEMPERATURE</div>
+                <div className={`mt-1 break-words font-mono text-base font-semibold tabular-nums ${
                   // RW2-TEMP-TIER: the trip is the single-sourced WHEEL critical-temperature
                   // tier the twin classifies with (physicsEngine.ts:1018:
                   // `rw2.temperatureC > THRESHOLDS.rw2Temp.critC`, which
@@ -482,17 +444,17 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 </div>
                 {/* RW2-TEMP-TIER: the caption names the tier the tile actually trips on — the
                     single-sourced wheel crit tier, so trigger and label cannot drift. */}
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Limit: &gt; {FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC}°C</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Limit: &gt; {FOD_THRESHOLDS.adcs.rwCurrent.criticalTempC}°C</div>
               </div>
 
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">STAR TRACKER #1</div>
-                <div className={`text-sm font-extrabold mt-0.5 ${
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">STAR TRACKER #1</div>
+                <div className={`mt-1 break-words font-mono text-base font-semibold tabular-nums ${
                   state.starTrackers[0]?.locked ? 'text-mcc-nominal' : 'text-mcc-critical animate-pulse motion-reduce:animate-none'
                 }`}>
                   {state.starTrackers[0]?.locked ? `LOCKED (${state.starTrackers[0].trackedStars}★)` : 'LOCK LOST'}
                 </div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">ST-2: {state.starTrackers[1]?.locked ? 'Online' : 'Off'}</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">ST-2: {state.starTrackers[1]?.locked ? 'Online' : 'Off'}</div>
               </div>
             </div>
 
@@ -507,21 +469,21 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
         {/* TAB 2: EPS POWER */}
         {activeTab === 'eps' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">BUS VOLTAGE</div>
-                <div className="text-sm font-extrabold text-mcc-info mt-0.5">{readTelemetry(state.battery?.busVoltageV, 2)} V</div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">28V Regulated Bus</div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">BUS VOLTAGE</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.battery?.busVoltageV, 2)} V</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">28V Regulated Bus</div>
               </div>
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">BATTERY STATE OF CHARGE</div>
-                <div className="text-sm font-extrabold text-mcc-nominal mt-0.5">{readTelemetry(state.battery?.stateOfChargePct, 1)}%</div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Li-Ion 4S Pack</div>
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">BATTERY STATE OF CHARGE</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.battery?.stateOfChargePct, 1)}%</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Li-Ion 4S Pack</div>
               </div>
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">SOLAR GENERATION</div>
-                <div className="text-sm font-extrabold text-mcc-caution mt-0.5">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">SOLAR GENERATION</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">
                   {(() => {
                     // SOLAR-ABSENT (audit 2026-12-01): a missing array is NOT 0 W. The pre-fix
                     // expression `(a ?? 0) + (b ?? 0)` silently contributed 0 for an absent wing,
@@ -536,11 +498,11 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                     return ok0 && ok1 ? `${(p0 + p1).toFixed(1)} W` : 'NO DATA W';
                   })()}
                 </div>
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Port + Starboard</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Port + Starboard</div>
               </div>
-              <div className="bg-mcc-panel p-2.5 border border-mcc-line shadow-sm">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">CELL #2 TEMPERATURE</div>
-                <div className={`text-sm font-extrabold mt-0.5 ${
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">CELL #2 TEMPERATURE</div>
+                <div className={`mt-1 break-words font-mono text-base font-semibold tabular-nums ${
                   // NEW-POSCELL: cell #2 by id — index 1 was correct only by seed order.
                   // CELL2-WARN-TIER: the trip is the single-sourced warning tier the twin
                   // classifies cell #2 with (isFodBatteryWarning → warningTempC, 35 °C), the
@@ -565,23 +527,23 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 </div>
                 {/* CELL2-WARN-TIER: the caption names the tier the tile actually trips on —
                     the single-sourced warning tier (35 °C), not the 45 it never checks. */}
-                <div className="text-[12px] leading-tight text-mcc-dim mt-1">Limit: {FOD_THRESHOLDS.eps.batteryCell.warningTempC}°C</div>
+                <div className="mt-1 text-xs leading-snug text-mcc-faint">Limit: {FOD_THRESHOLDS.eps.batteryCell.warningTempC}°C</div>
               </div>
             </div>
 
             {/* Battery Cells Matrix */}
-            <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm">
-              <span className="text-xs font-mono font-bold text-mcc-text mb-2 block">BATTERY CELL HEALTH & VOLTAGE DISTRIBUTION</span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="min-w-0">
+              <span className="mb-2 block text-sm font-semibold text-mcc-text">BATTERY CELL HEALTH & VOLTAGE DISTRIBUTION</span>
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
                 {state.battery.cells.map(cell => (
-                  <div key={cell.id} className={`p-2.5 border text-xs font-mono ${
+                  <div key={cell.id} className={`min-w-0 p-3 text-sm ${
                     cell.status === 'critical' ? 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical' :
                     cell.status === 'offline' ? 'bg-mcc-void border-mcc-line text-mcc-dim' :
                     'bg-mcc-panel2 border-mcc-line text-mcc-text'
                   }`}>
-                    <div className="font-bold flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-1 font-semibold">
                       <span>Cell #{cell.id}</span>
-                      <span className={`text-[12px] leading-tight uppercase font-extrabold ${cell.status === 'nominal' ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
+                      <span className={`capitalize text-xs font-medium ${cell.status === 'nominal' ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
                         {cell.status}
                       </span>
                     </div>
@@ -589,8 +551,8 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                         cell. This block renders all N cells, so one malformed cell
                         blanked the whole console. Routed through `readTelemetry` like the
                         RW-2 and cell-#2 tiles. */}
-                    <div className="text-mcc-dim text-[12px] leading-tight mt-1">{readTelemetry(cell.voltageV, 2)} V | {readTelemetry(cell.temperatureC, 1)}°C</div>
-                    <div className="text-mcc-dim text-[12px] leading-tight">{readTelemetry(cell.currentDrawAmps, 2)} A Draw</div>
+                    <div className="mt-1 font-mono text-xs tabular-nums text-mcc-dim">{readTelemetry(cell.voltageV, 2)} V | {readTelemetry(cell.temperatureC, 1)}°C</div>
+                    <div className="font-mono text-xs tabular-nums text-mcc-dim">{readTelemetry(cell.currentDrawAmps, 2)} A Draw</div>
                   </div>
                 ))}
               </div>
@@ -600,27 +562,27 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
         {/* TAB 3: THERMAL */}
         {activeTab === 'thermal' && (
-          <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm space-y-2 text-xs font-mono">
-            <span className="font-bold text-mcc-text block">SATELLITE THERMAL NODAL NETWORK</span>
-            <div className="space-y-1.5">
+          <div className="min-w-0 space-y-2 text-sm">
+            <span className="block font-semibold text-mcc-text">Satellite thermal nodes</span>
+            <div className="divide-y divide-mcc-line">
               {(state.thermalNodes ?? []).length === 0 && (
                 <div
                   data-testid="thermal-empty"
                   className="flex items-center justify-center border border-dashed border-mcc-line bg-mcc-panel2 p-4"
                 >
-                  <span className="text-[11px] font-mono tracking-widest text-mcc-caution">NO THERMAL DATA</span>
+                  <span className="text-sm text-mcc-caution">NO THERMAL DATA</span>
                 </div>
               )}
               {(state.thermalNodes ?? []).map(node => (
-                <div key={node.id} className="flex items-center justify-between p-2.5 bg-mcc-panel2 border border-mcc-line">
+                <div key={node.id} className="flex flex-wrap items-start justify-between gap-2 py-3">
                   <div>
                     <span className="text-mcc-info font-extrabold">{node.id}</span> — <span className="text-mcc-text font-semibold">{node.name}</span>
                   </div>
-                  <div className="flex items-center space-x-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
                     <span className={`font-bold ${(node.temperatureC ?? 0) > node.maxTempLimitC ? 'text-mcc-critical' : 'text-mcc-nominal'}`}>
                       {readTelemetry(node.temperatureC, 1)} °C
                     </span>
-                    <span className="text-mcc-dim text-[12px] leading-tight">[{node.minTempLimitC}°C / {node.maxTempLimitC}°C]</span>
+                    <span className="font-mono text-xs tabular-nums text-mcc-dim">[{node.minTempLimitC}°C / {node.maxTempLimitC}°C]</span>
                   </div>
                 </div>
               ))}
@@ -630,20 +592,20 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
         {/* TAB 4: COMMS */}
         {activeTab === 'comms' && (
-          <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm text-xs font-mono space-y-2">
-            <span className="font-bold text-mcc-text block">S-BAND LINK BUDGET & DOWNLINK TELEMETRY</span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">CARRIER FREQUENCY</div>
-                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{state.rf?.frequencyMhz ?? 'NO DATA'} MHz</div>
+          <div className="min-w-0 space-y-3 text-sm">
+            <span className="block font-semibold text-mcc-text">S-band link budget & downlink</span>
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">CARRIER FREQUENCY</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{state.rf?.frequencyMhz ?? 'NO DATA'} MHz</div>
               </div>
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">SIGNAL-TO-NOISE (SNR)</div>
-                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{readTelemetry(state.rf?.snrDb, 1)} dB</div>
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">SIGNAL-TO-NOISE (SNR)</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.rf?.snrDb, 1)} dB</div>
               </div>
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">BIT ERROR RATE (BER)</div>
-                <div className="text-mcc-text font-extrabold text-sm mt-0.5">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">BIT ERROR RATE (BER)</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">
                   {typeof state.rf?.bitErrorRate === 'number' && Number.isFinite(state.rf.bitErrorRate)
                     ? state.rf.bitErrorRate.toExponential(1)
                     : 'NO DATA'}
@@ -655,24 +617,24 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
 
         {/* TAB 5: PROPULSION */}
         {activeTab === 'propulsion' && (
-          <div className="bg-mcc-panel p-3.5 border border-mcc-line shadow-sm text-xs font-mono space-y-3">
-            <span className="font-bold text-mcc-text block">COLD-GAS RCS PROPULSION TELEMETRY</span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">TANK PRESSURE</div>
-                <div className="text-mcc-info font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.tankPressureBar, 1)} Bar</div>
+          <div className="min-w-0 space-y-3 text-sm">
+            <span className="block font-semibold text-mcc-text">Cold-gas RCS propulsion</span>
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">TANK PRESSURE</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.propulsion?.tankPressureBar, 1)} Bar</div>
               </div>
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">PROPELLANT REMAINING</div>
-                <div className="text-mcc-nominal font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.propellantMassKg, 2)} kg</div>
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">PROPELLANT REMAINING</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.propulsion?.propellantMassKg, 2)} kg</div>
               </div>
-              <div className="p-2.5 bg-mcc-panel2 border border-mcc-line">
-                <div className="text-mcc-dim text-[12px] leading-tight font-bold">CHAMBER TEMP</div>
-                <div className="text-mcc-text font-extrabold text-sm mt-0.5">{readTelemetry(state.propulsion?.chamberTempC, 1)} °C</div>
+              <div className="min-w-0 bg-mcc-panel2 p-3">
+                <div className="text-mcc-dim text-[13px] leading-snug font-medium">CHAMBER TEMP</div>
+                <div className="mt-1 break-words font-mono text-base font-semibold tabular-nums text-mcc-text">{readTelemetry(state.propulsion?.chamberTempC, 1)} °C</div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-mcc-line">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-mcc-line pt-3">
               <span className="text-[12px] leading-tight text-mcc-dim">Valve State: <strong className="text-mcc-text">{state.propulsion.valveState}</strong></span>
               {/* B06 (A07 MAJOR-1): quick buttons honor the seat's actual
                   authority — a trainee seat cannot uplink this one. */}
@@ -680,7 +642,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
                 onClick={() => handleSendCommand(CMD_PURGE_VALVE)}
                 disabled={!canUplink(CMD_PURGE_VALVE)}
                 title={canUplink(CMD_PURGE_VALVE) ? undefined : `${CMD_PURGE_VALVE} — NOT AUTHORIZED for this seat (instructor only)`}
-                className="px-2.5 py-1 bg-mcc-void hover:bg-mcc-line text-mcc-info border border-mcc-line transition text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-void"
+                className="od-control"
               >
                 Purge RCS Manifold
               </button>
@@ -690,20 +652,20 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
       </div>
 
       {/* Bottom Command Uplink Console */}
-      <div className="bg-mcc-panel2 p-3 border-t border-mcc-line">
-        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
-          <span className="text-[12px] leading-tight font-mono font-bold text-mcc-dim flex items-center space-x-1">
+      <div className="border-t border-mcc-line px-4 py-4 sm:px-5">
+        <div className="mb-3 space-y-2.5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-mcc-text">
             <Terminal className="w-3 h-3 text-mcc-info" />
-            <span>COMMAND UPLINK TERMINAL</span>
-          </span>
-          <div className="flex items-center space-x-1.5 text-[12px] leading-tight font-mono">
+            <span className="block lowercase first-letter:uppercase">COMMAND UPLINK TERMINAL</span>
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
             {/* B06 (A07 MAJOR-1): both shortcuts are instructor-only —
                 disabled on a trainee seat (server RBAC is authoritative). */}
             <button
               onClick={() => handleSendCommand(CMD_SWITCH_WHEEL_SPARE)}
               disabled={!canUplink(CMD_SWITCH_WHEEL_SPARE)}
               title={canUplink(CMD_SWITCH_WHEEL_SPARE) ? undefined : `${CMD_SWITCH_WHEEL_SPARE} — NOT AUTHORIZED for this seat (instructor only)`}
-              className="bg-mcc-panel hover:bg-mcc-line text-mcc-info px-2 py-0.5 border border-mcc-line transition font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-panel"
+              className="od-control"
             >
               Uplink: RW-2 -&gt; RW-4 Spare
             </button>
@@ -711,7 +673,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
               onClick={() => handleSendCommand(CMD_ENTER_SAFE_HOLD)}
               disabled={!canUplink(CMD_ENTER_SAFE_HOLD)}
               title={canUplink(CMD_ENTER_SAFE_HOLD) ? undefined : `${CMD_ENTER_SAFE_HOLD} — NOT AUTHORIZED for this seat (instructor only)`}
-              className="bg-mcc-panel hover:bg-mcc-caution/15 text-mcc-caution px-2 py-0.5 border border-mcc-line transition font-bold shadow-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-mcc-panel"
+              className="od-control"
             >
               Uplink: Safe-Hold
             </button>
@@ -719,7 +681,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         </div>
 
         {/* Command Output Log */}
-        <div className="bg-mcc-void h-16 p-2 overflow-y-auto font-mono text-[12px] leading-tight text-mcc-text space-y-0.5 border border-mcc-line shadow-inner">
+        <div role="log" aria-label="Command results" className="mcc-inset bg-mcc-void h-16 space-y-1 overflow-auto break-words p-2.5 font-mono text-xs leading-snug text-mcc-text">
           {commandLogs.map(log => (
             <div key={log.id} className={log.success ? 'text-mcc-nominal' : 'text-mcc-critical'}>
               <span className="text-mcc-dim">[{log.time}]</span> {log.text}
@@ -730,7 +692,7 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
         {/* Input Form */}
         <form
           onSubmit={(e) => { e.preventDefault(); handleSendCommand(); }}
-          className="mt-2 flex items-center space-x-2"
+          className="mt-2 flex min-w-0 items-center gap-2"
         >
           <label htmlFor="cmd-uplink-input" className="sr-only">
             Telemetry command uplink — type a command name (e.g. ADCS_SWITCH_WHEEL_SPARE)
@@ -740,17 +702,17 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
             type="text"
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
-            placeholder="Type command name (e.g. ADCS_SWITCH_WHEEL_SPARE, EPS_ISOLATE_BATTERY_CELL)..."
+            placeholder="Enter flight command"
             // W59 (audit): the placeholder was the field's ONLY name. A placeholder is
             // not an accessible name — it vanishes as soon as the operator types, and
             // several screen readers skip it entirely, leaving an unlabelled text
             // field at the bottom of the console. The visible <label> is sr-only so the
             // layout is unchanged.
-            className="flex-1 bg-mcc-panel border border-mcc-line px-3 py-1 text-xs font-mono text-mcc-text placeholder-mcc-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shadow-sm"
+            className="mcc-inset min-h-9 min-w-0 flex-1 px-3 py-1.5 font-mono text-[13px] text-mcc-text placeholder-mcc-faint"
           />
           <button
             type="submit"
-            className="bg-mcc-accent hover:bg-white text-mcc-void px-3.5 py-1 text-xs font-mono flex items-center space-x-1 transition font-bold shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+            className="od-control od-control-primary shrink-0"
           >
             <span>Uplink</span>
             <Send className="w-3 h-3" />

@@ -192,7 +192,8 @@ describe('lamp rendering per severity and ack state', () => {
     expect(lampState('lamp-caution')).toBe('OFF');
     expect(lampState('lamp-nominal')).toBe('STEADY');
     expect(lampFace('lamp-nominal').classList.contains('bg-mcc-nominal')).toBe(true);
-    expect(lampFace('lamp-critical').classList.contains('bg-mcc-panel2')).toBe(true);
+    expect(lampFace('lamp-critical').classList.contains('bg-mcc-line')).toBe(true);
+    expect(lamp('lamp-critical').textContent).toContain('Off');
     expect(screen.getByTestId('alarm-list').textContent).toContain('ALL SYSTEMS NOMINAL');
     // A live console must NOT be labelled stale.
     expect(screen.getByTestId('alarm-list').textContent).not.toContain('NO DOWNLINK');
@@ -273,15 +274,15 @@ describe('lamp rendering per severity and ack state', () => {
     );
   });
 
-  it('an unacknowledged critical flashes the red lamp (pulse on face and label)', () => {
+  it('an unacknowledged critical keeps the FLASH state and a static, explicit status', () => {
     seed([alarm({ id: 'C-1', severity: 'critical', title: 'Bus undervoltage' })]);
     render(<MasterAlarmPanel />);
     expect(lampState('lamp-critical')).toBe('FLASH');
     expect(lampState('lamp-caution')).toBe('OFF');
     expect(lampState('lamp-nominal')).toBe('OFF');
     expect(lampFace('lamp-critical').classList.contains('bg-mcc-critical')).toBe(true);
-    expect(lampFace('lamp-critical').classList.contains('animate-pulse')).toBe(true);
-    expect(lamp('lamp-critical').textContent).toContain('CRITICAL');
+    expect(lamp('lamp-critical').textContent).toContain('Unacknowledged');
+    expect(lamp('lamp-critical').textContent).toContain('Critical');
   });
 
   it('the same alarm, once acknowledged, holds STEADY without pulsing', () => {
@@ -289,7 +290,7 @@ describe('lamp rendering per severity and ack state', () => {
     render(<MasterAlarmPanel />);
     expect(lampState('lamp-critical')).toBe('STEADY');
     expect(lampFace('lamp-critical').classList.contains('bg-mcc-critical')).toBe(true);
-    expect(lampFace('lamp-critical').classList.contains('animate-pulse')).toBe(false);
+    expect(lamp('lamp-critical').textContent).not.toContain('Unacknowledged');
   });
 
   it('a warning drives the amber CAUTION lamp only; emergency joins the red lamp', () => {
@@ -337,18 +338,18 @@ describe('lamp rendering per severity and ack state', () => {
 
 // ── master escalation ────────────────────────────────────────────────────────
 describe('master escalation and the control row', () => {
-  it('MASTER ALARM pulses and both ack controls are live only while something is unacked', async () => {
+  it('the acknowledgement warning and both ack controls are active only while something is unacked', async () => {
     const crit = alarm({ id: 'C-1', severity: 'critical' });
     seed([crit]);
     render(<MasterAlarmPanel />);
     const master = screen.getByTestId('master-alarm-btn');
     expect((master as HTMLButtonElement).disabled).toBe(false);
-    expect(master.classList.contains('animate-pulse')).toBe(true);
+    expect(screen.getByText('Acknowledgement required')).toBeTruthy();
     expect((screen.getByTestId('ack-btn') as HTMLButtonElement).disabled).toBe(false);
 
     await pushAlarms([{ ...crit, acknowledged: true }]);
     expect((master as HTMLButtonElement).disabled).toBe(true);
-    expect(master.classList.contains('animate-pulse')).toBe(false);
+    expect(screen.queryByText('Acknowledgement required')).toBeNull();
     expect((screen.getByTestId('ack-btn') as HTMLButtonElement).disabled).toBe(true);
   });
 

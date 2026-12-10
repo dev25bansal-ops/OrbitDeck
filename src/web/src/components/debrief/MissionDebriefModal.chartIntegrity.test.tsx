@@ -207,13 +207,13 @@ describe('MISSION-COMP (a) · a non-finite sample is a gap, a non-finite figure 
     const { container } = render(<MissionDebriefModal onClose={() => {}} />);
     await runAndWait();
 
-    const peak = Array.from(container.querySelectorAll('span'))
-      .find((s) => (s.textContent ?? '').startsWith('Peak RW-2:'));
-    const soc = Array.from(container.querySelectorAll('span'))
-      .find((s) => (s.textContent ?? '').startsWith('End SoC:'));
-    expect(peak, 'peak summary span must render').toBeTruthy();
-    expect(soc, 'soc summary span must render').toBeTruthy();
-    // RED on revert: both spans would contain the literal "NaN".
+    const figure = (label: string) => Array.from(container.querySelectorAll('dl dt'))
+      .find((term) => term.textContent === label)?.parentElement?.querySelector('dd');
+    const peak = figure('Peak RW-2');
+    const soc = figure('End SoC');
+    expect(peak, 'peak summary value must render').toBeTruthy();
+    expect(soc, 'soc summary value must render').toBeTruthy();
+    // RED on revert: both values would contain the literal "NaN".
     expect(peak!.textContent).not.toContain('NaN');
     expect(soc!.textContent).not.toContain('NaN');
     // The placeholder carries the unit, so the figure reads as "absent", not as a value.

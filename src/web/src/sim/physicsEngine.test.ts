@@ -361,3 +361,28 @@ describe('W59: spacecraft model swap', () => {
     expect(twin.getStateRef().battery.status).toBe('nominal');
   });
 });
+
+describe('A2-Ticket-2: countdown mechanics and RF gate are unchanged', () => {
+  // The rehearsal countdown is an admitted device: it must keep flipping
+  // isInPass on elapsed time, and the RF carrier must keep requiring
+  // elevation >= minElevationDeg. These pins keep a Phase-2 display fix from
+  // "fixing" the countdown itself or weakening the (correct) RF gate.
+  it('keeps isInPass countdown-driven across a tick', () => {
+    // istrac-blr seeds in-pass over Bengaluru (satellite starts co-located, so
+    // geometry also agrees). Place the satellite on the far side of Earth so
+    // elevation goes negative: the countdown must STILL say in-pass and the
+    // RF carrier must STILL be down — the disagreement the renderer pins cover.
+    const s = twin.getStateRef();
+    const blr = s.groundStations.find((g) => g.id === 'istrac-blr')!;
+    expect(blr.isInPass).toBe(true);
+    s.latitudeDeg = -blr.latitude;
+    s.longitudeDeg = blr.longitude + 180;
+    twin.update(0.1);
+    const after = twin.getStateRef();
+    const blrAfter = after.groundStations.find((g) => g.id === 'istrac-blr')!;
+    expect(blrAfter.isInPass).toBe(true); // countdown unchanged by geometry
+    expect(blrAfter.elevationDeg).toBeLessThan(blrAfter.minElevationDeg);
+    expect(after.activeGroundStation.id).toBe('istrac-blr');
+    expect(after.rf.carrierLock).toBe(false); // RF gate requires elevation
+  });
+});

@@ -85,6 +85,7 @@ commercial use in this product. Only verified CC BY 4.0 telemetry is consumed.
 | Space Grotesk | SIL Open Font License 1.1 | `@fontsource-variable/space-grotesk` 5.2.5 (`space-grotesk-latin-wght-normal.woff2`) |
 | Plus Jakarta Sans | SIL Open Font License 1.1 | `@fontsource-variable/plus-jakarta-sans` 5.2.5 (`plus-jakarta-sans-latin-wght-normal.woff2`) |
 | JetBrains Mono | SIL Open Font License 1.1 | `@fontsource-variable/jetbrains-mono` 5.2.5 (`jetbrains-mono-latin-wght-normal.woff2`) |
+| Instrument Sans | SIL Open Font License 1.1 | [Instrument Sans](https://github.com/Instrument/instrument-sans), [Google Fonts Latin WOFF2 400–700](https://fonts.gstatic.com/s/instrumentsans/v4/pxiTypc9vsFDm051Uf6KVwgkfoSxQ0GsQv8ToedPibnr0SZe1Q.woff2); notice in [`Instrument-Sans-OFL.txt`](../src/web/public/fonts/Instrument-Sans-OFL.txt). |
 
 ## Repository application code licence (TD-07, resolved 2026-09-09)
 

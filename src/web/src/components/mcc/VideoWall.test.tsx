@@ -168,30 +168,19 @@ describe('VideoWall — structure', () => {
     }
   });
 
-  it('uses responsive grid breakpoints so narrow viewports do not crush col-span-1 tiles', () => {
+  it('stacks from one column and gives the map the full left bank at wall widths', () => {
     render(<VideoWall />);
-    const wall = screen.getByTestId('video-wall');
-    const classes = wall.className.split(/\s+/);
-    expect(classes).toContain('grid-cols-1');
-    expect(classes).toContain('md:grid-cols-2');
-    expect(classes).toContain('xl:grid-cols-4');
-    expect(classes).toContain('xl:grid-rows-[auto_1fr_1fr]');
-    expect(classes).not.toContain('grid-cols-4');
-
-    const clockWrap = screen.getByTestId('videowall-clock').closest('.col-span-1');
-    expect(clockWrap?.className).toContain('md:col-span-2');
-    expect(clockWrap?.className).toContain('xl:col-span-4');
-
-    const trackWrap = screen.getByTestId('videowall-groundtrack').parentElement;
-    expect(trackWrap?.className).toContain('col-span-1');
-    expect(trackWrap?.className).toContain('md:col-span-2');
-    expect(trackWrap?.className).toContain('xl:col-span-2');
-    expect(trackWrap?.className).toContain('xl:row-span-2');
-
-    const alarmWrap = screen.getByTestId('tile-alarms').parentElement;
-    expect(alarmWrap?.className).toContain('col-span-1');
-    expect(alarmWrap?.className).toContain('md:col-span-2');
-    expect(alarmWrap?.className).toContain('xl:col-span-2');
+    const clock = screen.getByTestId('videowall-clock').closest('.mcc-panel');
+    const track = screen.getByTestId('videowall-groundtrack').parentElement;
+    const alarm = screen.getByTestId('tile-alarms').parentElement;
+    expect(screen.getByRole('heading', { name: 'Video wall', level: 1 })).not.toBeNull();
+    expect(screen.getByTestId('video-wall').classList.contains('overflow-y-auto')).toBe(true);
+    expect(clock?.parentElement).toBe(track?.parentElement);
+    expect(alarm?.parentElement).toBe(track?.parentElement);
+    expect(track?.parentElement?.classList.contains('md:grid-cols-2')).toBe(true);
+    expect(track?.parentElement?.classList.contains('xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]')).toBe(true);
+    expect(clock?.classList.contains('md:col-span-2')).toBe(true);
+    expect(track?.classList.contains('xl:row-span-3')).toBe(true);
   });
 
   it('starts with the ground-track tile focused', () => {
@@ -263,19 +252,19 @@ describe('VideoWall — reduced motion (W1, WCAG 2.2.2)', () => {
     const toggle = screen.getByTestId('videowall-rotation-toggle') as HTMLButtonElement;
     // A visible, *named* control — WCAG 2.2.2 needs a pause affordance a
     // viewer can find, not just a preference the browser may report.
-    expect(toggle.textContent).toBe('PAUSE ROTATION');
+    expect(toggle.textContent).toBe('Pause rotation');
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
 
     const first = ringedTiles()[0];
     fireEvent.click(toggle);
-    expect(toggle.textContent).toBe('RESUME ROTATION');
+    expect(toggle.textContent).toBe('Resume rotation');
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     tick(24_000);
     expect(ringedTiles()[0], 'a paused wall must not advance').toBe(first);
 
     // And resuming works: the ring moves again on the 8 s cadence.
     fireEvent.click(toggle);
-    expect(toggle.textContent).toBe('PAUSE ROTATION');
+    expect(toggle.textContent).toBe('Pause rotation');
     tick(8000);
     expect(ringedTiles()[0]).not.toBe(first);
   });
@@ -286,7 +275,7 @@ describe('VideoWall — reduced motion (W1, WCAG 2.2.2)', () => {
     const toggle = screen.getByTestId('videowall-rotation-toggle') as HTMLButtonElement;
     // The control announces the paused state, and pressing it is a user
     // action, which may re-enable the motion.
-    expect(toggle.textContent).toBe('RESUME ROTATION');
+    expect(toggle.textContent).toBe('Resume rotation');
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     const first = ringedTiles()[0];
     fireEvent.click(toggle);
@@ -361,11 +350,11 @@ describe('VideoWall — clock hero', () => {
     h.clock.tMinusDisplay = null;
   });
 
-  it('reads LIVE while the clock runs and STOP once paused', () => {
+  it('reads Running while the clock runs and Stopped once paused', () => {
     h.clock.running = true;
     render(<VideoWall />);
     expect(screen.getByTestId('videowall-clock').textContent).toBe('T+000:01:00');
-    // VACUOUS-TEST FIX: this case was named for the LIVE/STOP word but only
+    // VACUOUS-TEST FIX: this case was named for the Running/Stopped word but only
     // asserted that the wall root exists — so deleting VideoWall.tsx:115
     // (`{clock.running ? 'LIVE' : 'STOP'}`) left the suite fully green while the
     // one state indicator a viewer reads silently died. Assert the word itself,
@@ -373,12 +362,12 @@ describe('VideoWall — clock hero', () => {
     // so a regression that inverts one must invert the other.
     const stateBadge = (): HTMLElement => {
       const badge = screen
-        .getAllByText(/^(LIVE|STOP)$/)
+        .getAllByText(/^(Running|Stopped)$/)
         .find((el) => el.className.includes('rounded'));
-      expect(badge, 'the run-state badge (LIVE/STOP) is not rendered at all').toBeTruthy();
+      expect(badge, 'the run-state badge (Running/Stopped) is not rendered at all').toBeTruthy();
       return badge as HTMLElement;
     };
-    expect(stateBadge().textContent, 'a running clock must read LIVE').toBe('LIVE');
+    expect(stateBadge().textContent, 'a running clock must read Running').toBe('Running');
     expect(stateBadge().className, 'a running clock must read nominal, not dimmed').toContain(
       'border-mcc-nominal',
     );
@@ -388,11 +377,11 @@ describe('VideoWall — clock hero', () => {
     render(<VideoWall />);
     expect(
       stateBadge().textContent,
-      'a paused clock must read STOP — the wall freezes on a paused timeline and the operator has to be able to see that',
-    ).toBe('STOP');
+      'a paused clock must read Stopped — the wall freezes on a paused timeline and the operator has to be able to see that',
+    ).toBe('Stopped');
     expect(
       stateBadge().className,
-      'a paused clock must read dimmed, so STOP is not mistaken for a nominal feed',
+      'a paused clock must read dimmed, so Stopped is not mistaken for a nominal feed',
     ).toContain('text-mcc-dim');
     h.clock.running = true;
   });

@@ -297,6 +297,61 @@ describe('webxrManager — thermal overlay builder (via the public AR path)', ()
     expect(overlay()).toBeNull();
   });
 
+  it('ends a native session granted after the AR entry was cancelled', async () => {
+    const session = fakeSession();
+    let grantSession!: (value: typeof session) => void;
+    const grant = new Promise<typeof session>((resolve) => { grantSession = resolve; });
+    const requestSession = vi.fn(() => grant);
+    (navigator as unknown as { xr?: unknown }).xr = {
+      isSessionSupported: () => Promise.resolve(true),
+      requestSession,
+    };
+    const onSessionChange = vi.fn();
+
+    const entering = webxrManager.enterAR([node('OBC', 20)], undefined, onSessionChange);
+    await Promise.resolve();
+    expect(requestSession).toHaveBeenCalledTimes(1);
+    webxrManager.exitAR();
+    grantSession(session);
+    await entering;
+
+    expect(session.ended.value).toBe(true);
+    expect(webxrManager.isActive()).toBe(false);
+    expect(overlay()).toBeNull();
+    expect(onSessionChange).not.toHaveBeenCalled();
+  });
+
+  it('cleans up immediately if the headset ends AR while hit testing is being set up', async () => {
+    let grantSource!: (value: { cancel: () => void }) => void;
+    const grant = new Promise<{ cancel: () => void }>((resolve) => { grantSource = resolve; });
+    let hitTestRequested!: () => void;
+    const hitTestPending = new Promise<void>((resolve) => { hitTestRequested = resolve; });
+    const session = {
+      ...fakeSession(),
+      requestHitTestSource: () => { hitTestRequested(); return grant; },
+    };
+    (navigator as unknown as { xr?: unknown }).xr = {
+      isSessionSupported: () => Promise.resolve(true),
+      requestSession: () => Promise.resolve(session),
+    };
+    const seen: boolean[] = [];
+    const entering = webxrManager.enterAR([node('OBC', 20)], undefined, (active) => seen.push(active));
+    await hitTestPending;
+    expect(overlay()).not.toBeNull();
+    await session.end();
+    const overlayAfterEnd = overlay();
+    const activeAfterEnd = webxrManager.isActive();
+    const cancel = vi.fn();
+    grantSource({ cancel });
+    await entering;
+
+    expect(overlayAfterEnd).toBeNull();
+    expect(activeAfterEnd).toBe(false);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(session.requestAnimationFrame).not.toHaveBeenCalled();
+    expect(seen).toEqual([true, false]);
+  });
+
   it('the onSessionChange callback tracks the real session lifecycle', async () => {
     installXr();
     const seen: boolean[] = [];

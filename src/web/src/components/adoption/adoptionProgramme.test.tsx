@@ -277,6 +277,8 @@ describe('AdoptionWorkspace', () => {
     const target = path[path.length - 1];
     fireEvent.click(screen.getByRole('button', { name: new RegExp(target.title.slice(0, 18), 'i') }));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(target.title);
+    expect(document.activeElement).toBe(screen.getByRole('article', { name: 'Guide section' }));
+    expect(screen.getByRole('button', { name: new RegExp(target.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
   });
 
   it('restricts the rail to the selected audience', () => {

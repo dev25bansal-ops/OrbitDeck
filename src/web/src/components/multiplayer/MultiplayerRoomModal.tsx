@@ -49,7 +49,7 @@
  * admit ignorance rather than show a definite state).
  */
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert, X } from 'lucide-react';
+import { Check, Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert, X } from 'lucide-react';
 import {
   configureRoomRole,
   createRoom,
@@ -79,6 +79,8 @@ const SUPPORTED_COMMANDS = FLIGHT_COMMANDS;
 type Phase = 'setup' | 'connected' | 'joined';
 
 interface MultiplayerRoomModalProps {
+  /** ModalLayer owns the role and focus when this tool is hosted there. */
+  hostedByModal?: boolean;
   onClose: () => void;
 }
 
@@ -100,7 +102,7 @@ const UNMOUNT_NOTICES: Record<SeatMode, string> = {
 // Modal's `close`. The shared Modal chrome owns Escape; the body now also renders
 // its own named close control (bare-overlay audit: the prop was renamed `_onClose`
 // and never invoked, so the dialog had no clickable dismissal of its own).
-export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose }) => {
+export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onClose, hostedByModal = false }) => {
   const headingId = useId();
   const [role, setRole] = useState<Role>('trainee');
   const [secret, setSecret] = useState('');
@@ -409,277 +411,296 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel text-mcc-text border border-mcc-line-strong max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl font-mono text-xs">
-        <div className="p-4 sm:p-6 space-y-4">
-      {/* status row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-mcc-line">
-        <div className="flex items-center space-x-2">
-          {connected ? <Wifi className="w-4 h-4 text-mcc-nominal" /> : <WifiOff className="w-4 h-4 text-mcc-faint" />}
-          <span className="text-[11px] font-bold text-mcc-text">
-            {connected ? `GATEWAY LINKED · SEAT: ${role.toUpperCase()}` : 'NOT CONNECTED'}
-          </span>
+    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
+      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface bg-mcc-panel flex w-full max-w-3xl max-h-[calc(100dvh-2rem)] flex-col overflow-hidden text-sm">
+        <div className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-6">
+          <div className="min-w-0">
+            <h2 id={headingId} className="text-xl font-semibold leading-tight">Multiplayer training room</h2>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-mcc-dim">
+              <span className="inline-flex items-center gap-2">
+                {connected ? <Wifi className="size-4 text-mcc-nominal" aria-hidden="true" /> : <WifiOff className="size-4" aria-hidden="true" />}
+                {connected ? `Gateway linked · ${role} seat` : 'Not connected'}
+              </span>
+              {roomId && <span className="min-w-0 break-all">Room <code>{roomId}</code></span>}
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close multiplayer training room" className="od-icon-button">
+            <X className="size-5" />
+          </button>
         </div>
-        <span id={headingId} className="text-[10px] text-mcc-dim font-mono">room: {roomId}</span>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close multiplayer training room"
-          className="text-mcc-dim hover:text-mcc-text p-1 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
+          {/* W59: one banner, two sources. `lastError` is this seat's own click failing
+              (connect / create / join); `gatewayError` is the gateway refusing something
+              we already sent, or the link refusing to carry it at all. Pre-fix the second
+              had no surface, so every server-side refusal was invisible. `role="alert"`
+              because it arrives asynchronously and must be announced. */}
+          {(lastError ?? gatewayError) && (
+            <div
+              role="alert"
+              className="rounded-md p-3 bg-mcc-critical/10 border border-mcc-critical/50 text-mcc-critical flex items-start gap-2 break-words"
+            >
+              <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
+              <span className="min-w-0 text-[13px]">{lastError ?? gatewayError}</span>
+            </div>
+          )}
 
-      {/* W59: one banner, two sources. `lastError` is this seat's own click failing
-          (connect / create / join); `gatewayError` is the gateway refusing something
-          we already sent, or the link refusing to carry it at all. Pre-fix the second
-          had no surface, so every server-side refusal was invisible. `role="alert"`
-          because it arrives asynchronously and must be announced. */}
-      {(lastError ?? gatewayError) && (
-        <div
-          role="alert"
-          className="p-3 bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-critical flex items-start space-x-2"
-        >
-          <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
-          <span className="text-[11px]">{lastError ?? gatewayError}</span>
-        </div>
-      )}
+          {/* setup */}
+          {phase === 'setup' && (
+            <section className="space-y-5" aria-label="Set up a seat">
+              <div>
+                <h3 className="text-base font-semibold">1. Choose a seat</h3>
+                <p className="mt-1 mb-3 text-mcc-dim">Your seat determines which rehearsal controls you can use.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {ROLES.map((r) => (
+                    <button
+                      type="button"
+                      key={r}
+                      onClick={() => setRole(r)}
+                      aria-pressed={role === r}
+                      aria-label={r.toUpperCase()}
+                      className={`od-control min-w-0 flex-col items-stretch justify-start gap-1 text-left ${role === r ? 'border-mcc-info' : ''}`}
+                    >
+                      <span className="flex items-center justify-between gap-2 capitalize">
+                        {r}
+                        {role === r && <Check className="size-4 shrink-0 text-mcc-info" aria-hidden="true" />}
+                      </span>
+                      <span className="text-[13px] font-normal text-mcc-dim">
+                        {r === 'instructor' ? 'Manage the room and set faults' : r === 'trainee' ? 'Join and rehearse responses' : 'Observe without uplink'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-      {/* setup */}
-      {phase === 'setup' && (
-        <div className="space-y-3">
-          <div>
-            <label className="block text-[10px] font-bold text-mcc-dim mb-1">SEAT ROLE</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {ROLES.map((r) => (
+              <div className="border-t border-mcc-line pt-4 space-y-4">
+                <h3 className="text-base font-semibold">2. Connect to the gateway</h3>
+                {role !== 'trainee' && (
+                  <div>
+                    <label htmlFor="multiplayer-secret-input" className="block text-[13px] font-semibold text-mcc-text mb-1">
+                      Registration secret
+                    </label>
+                    <input
+                      id="multiplayer-secret-input"
+                      aria-describedby="multiplayer-secret-help"
+                      type="password"
+                      value={secret}
+                      onChange={(e) => setSecret(e.target.value)}
+                      className="w-full min-w-0 min-h-10 px-3 py-2 mcc-inset text-mcc-text text-sm font-mono focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                    />
+                    <p id="multiplayer-secret-help" className="mt-1 break-words text-[13px] text-mcc-dim">Privileged roles require the server’s <code>TOKEN_REGISTRATION_SECRET</code>.</p>
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="multiplayer-room-id-input" className="block text-[13px] font-semibold text-mcc-text mb-1">Room ID</label>
+                  <input
+                    id="multiplayer-room-id-input" aria-describedby="multiplayer-room-id-help"
+                    value={roomId}
+                    onChange={(e) => setRoomId(e.target.value.trim())}
+                    className="w-full min-w-0 min-h-10 px-3 py-2 mcc-inset text-mcc-text text-sm font-mono focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                  />
+                  <p id="multiplayer-room-id-help" className="text-[13px] text-mcc-dim mt-1">Letters, digits, dash, underscore — max 64 chars.</p>
+                </div>
+
                 <button
                   type="button"
-                  key={r}
-                  onClick={() => setRole(r)}
-                  aria-pressed={role === r}
-                  className={`px-3 py-2 border text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                    role === r
-                      ? 'bg-mcc-info text-mcc-void border-mcc-info'
-                      : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
-                  }`}
+                  onClick={handleConnect}
+                  disabled={busy || roomId.length === 0}
+                  aria-label={busy ? 'CONNECTING…' : `CONNECT AS ${role.toUpperCase()}`}
+                  className="od-control od-control-primary w-full sm:w-auto"
                 >
-                  {r.toUpperCase()}
+                  {busy ? 'Connecting…' : `Connect as ${role}`}
                 </button>
-              ))}
-            </div>
-          </div>
-
-          {role !== 'trainee' && (
-            <div>
-              <label htmlFor="multiplayer-secret-input" className="block text-[10px] font-bold text-mcc-dim mb-1">
-                REGISTRATION SECRET <span className="text-mcc-faint font-normal">(server TOKEN_REGISTRATION_SECRET — privileged roles are secret-gated)</span>
-              </label>
-              <input
-                id="multiplayer-secret-input"
-                type="password"
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-                placeholder="server's TOKEN_REGISTRATION_SECRET"
-                className="w-full px-3 py-2 mcc-inset text-mcc-text placeholder:text-mcc-faint text-[11px] font-mono focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
-              />
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="multiplayer-room-id-input" className="block text-[10px] font-bold text-mcc-dim mb-1">ROOM ID</label>
-            <input
-              id="multiplayer-room-id-input"
-              value={roomId}
-              onChange={(e) => setRoomId(e.target.value.trim())}
-              className="w-full px-3 py-2 mcc-inset text-mcc-text placeholder:text-mcc-faint text-[11px] font-mono focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
-            />
-            <p className="text-[10px] text-mcc-faint mt-1">Letters, digits, dash, underscore — max 64 chars.</p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleConnect}
-            disabled={busy || roomId.length === 0}
-            className="w-full px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            {busy ? 'CONNECTING…' : `CONNECT AS ${role.toUpperCase()}`}
-          </button>
-        </div>
-      )}
-
-      {/* connected: create/join */}
-      {phase === 'connected' && (
-        <div className="space-y-3">
-          <p className="text-[11px] text-mcc-dim">
-            Gateway linked. {role === 'instructor' ? 'Open a room, then join it.' : "Join the instructor's room."}
-          </p>
-          {role === 'instructor' && (
-            <button
-              type="button"
-              onClick={handleCreateRoom}
-              disabled={busy}
-              className="w-full px-4 py-2.5 bg-mcc-nominal hover:bg-mcc-nominal/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              {busy ? 'CREATING…' : 'CREATE + JOIN ROOM'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleJoin}
-            disabled={busy}
-            className="w-full px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            {busy ? 'JOINING…' : 'JOIN ROOM'}
-          </button>
-        </div>
-      )}
-
-      {/* joined: session + physics ownership.
-          K4-11: gated on PHASE ALONE. joinRoom() resolves on the gateway's
-          MEMBERSHIP ack, not on the session view, so a joined seat can hold no
-          `session` — and the old `&& session` conjunct hid LEAVE along with it. */}
-      {phase === 'joined' && (
-        <div className="space-y-4">
-          {session && (
-            <div className="p-3 bg-mcc-panel2 border border-mcc-line space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-mcc-text">
-                <span className="flex items-center space-x-1.5"><Users className="w-3.5 h-3.5" /> SESSION</span>
-                <span className="font-mono text-[10px] text-mcc-dim">{session.roomId}</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-mcc-dim font-mono">
-                <span>scenario: {session.scenarioId}</span>
-                <span>spacecraft: {session.spacecraftId}</span>
-                <span>trainees: {session.traineeCount}</span>
-                <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
-                {/* S1 m-1: the gateway derives hosting from the host seat's
-                    presence in the broadcast — surfaced here honestly. */}
-                <span className="sm:col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
-                <span className="sm:col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
-              </div>
-            </div>
+            </section>
           )}
 
-          {!session && (
-            <div
-              role="status"
-              className="p-3 bg-mcc-caution/15 border border-mcc-caution/50 text-[11px] text-mcc-caution space-y-1"
-            >
-              <p className="font-bold">Waiting for the room&rsquo;s session broadcast&hellip;</p>
-              <p>
-                This seat is in room {roomId}, but no session view has arrived yet. The
-                controls below act on THIS seat; LEAVE ROOM returns you to setup.
+          {/* connected: create/join */}
+          {phase === 'connected' && (
+            <section className="space-y-3" aria-label="Enter the room">
+              <h3 className="text-base font-semibold">3. Enter the room</h3>
+              <p className="text-mcc-dim">
+                Gateway linked. {role === 'instructor' ? 'Open a room, then join it.' : "Join the instructor's room."}
               </p>
-            </div>
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+                {role === 'instructor' && (
+                  <button
+                    type="button"
+                    onClick={handleCreateRoom}
+                    disabled={busy}
+                    className="od-control od-control-primary"
+                  >
+                    {busy ? 'Creating…' : 'Create + join room'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleJoin}
+                  disabled={busy}
+                  aria-label={busy ? 'JOINING…' : 'JOIN ROOM'}
+                  className={`od-control ${role === 'instructor' ? '' : 'od-control-primary'}`}
+                >
+                  {busy ? 'Joining…' : 'Join room'}
+                </button>
+              </div>
+            </section>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleToggleHost}
-              aria-pressed={hosting}
-              className={`px-3 py-2.5 border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                hosting
-                  ? 'bg-mcc-caution text-mcc-void border-mcc-caution'
-                  : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
-              }`}
-            >
-              <MonitorPlay className="w-4 h-4" />
-              <span>{hosting ? 'HOSTING PHYSICS (ON)' : 'HOST PHYSICS'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleToggleFollow}
-              aria-pressed={following}
-              className={`px-3 py-2.5 border text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                following
-                  ? 'bg-mcc-info text-mcc-void border-mcc-info'
-                  : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:text-mcc-text hover:border-mcc-line-strong'
-              }`}
-            >
-              <Eye className="w-4 h-4" />
-              <span>{following ? 'FOLLOWING HOST (ON)' : 'FOLLOW HOST'}</span>
-            </button>
-          </div>
-          <p className="text-[10px] text-mcc-faint">
-            Exactly one seat should HOST PHYSICS (it owns the twin — single-writer). Other seats FOLLOW.
-          </p>
+          {/* joined: session + physics ownership.
+              K4-11: gated on PHASE ALONE. joinRoom() resolves on the gateway's
+              MEMBERSHIP ack, not on the session view, so a joined seat can hold no
+              `session` — and the old `&& session` conjunct hid LEAVE along with it. */}
+          {phase === 'joined' && (
+            <div className="space-y-5">
+              {session && (
+                <div className="rounded-lg p-4 mcc-inset space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-mcc-text">
+                    <h3 className="flex items-center gap-2 text-base font-semibold"><Users className="size-4" aria-hidden="true" /> Session</h3>
+                    <span className="font-mono text-[12px] break-all text-mcc-dim">{session.roomId}</span>
+                  </div>
+                  <div className="grid min-w-0 grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 border-t border-mcc-line pt-3 text-[13px] text-mcc-dim break-words">
+                    <span>scenario: {session.scenarioId}</span>
+                    <span>spacecraft: {session.spacecraftId}</span>
+                    <span>trainees: {session.traineeCount}</span>
+                    <span>instructor: {session.instructorPresent ? 'present' : 'absent'}</span>
+                    {/* S1 m-1: the gateway derives hosting from the host seat's
+                        presence in the broadcast — surfaced here honestly. */}
+                    <span className="sm:col-span-2">host: {session.hostedBy ? `hosted by ${session.hostedBy}` : 'unclaimed'}</span>
+                    <span className="sm:col-span-2">active faults: {session.activeFaults.length ? session.activeFaults.join(', ') : 'none'}</span>
+                  </div>
+                </div>
+              )}
 
-          <div className="p-3 bg-mcc-panel2 border border-mcc-line space-y-2">
-            <div className="text-[10px] font-bold text-mcc-dim">REMOTE FAULT INJECTION (to the host twin)</div>
-            <div className="flex flex-wrap sm:flex-nowrap gap-2">
-              <select
-                value={selectedFault}
-                onChange={(e) => setSelectedFault(e.target.value)}
-                aria-label="Remote fault type to inject"
-                disabled={!canInject}
-                className="flex-1 min-w-0 px-2 py-1.5 mcc-inset text-mcc-text text-[11px] font-mono disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              >
-                {canInject ? (
-                  selectableFaults.map((f) => (
-                    <option key={f} value={f}>{f}</option>
-                  ))
-                ) : (
-                  <option value="">(fault injection is instructor-only)</option>
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={() => { if (canInject) injectRemote(selectedFault); }}
-                disabled={!canInject}
-                className="px-3 py-1.5 bg-mcc-critical hover:bg-mcc-critical/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              >
-                INJECT
-              </button>
-            </div>
-            <div className="flex flex-wrap sm:flex-nowrap gap-2">
-              <select
-                value={selectedCommand}
-                onChange={(e) => setSelectedCommand(e.target.value)}
-                aria-label="Remote flight command to uplink"
-                disabled={!canUplink}
-                className="flex-1 min-w-0 px-2 py-1.5 mcc-inset text-mcc-text text-[11px] font-mono disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              >
-                {canUplink ? (
-                  uplinkableCommands.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))
-                ) : (
-                  // W68: an observer is read-only — the server refuses every
-                  // uplink for it, so the picker names that instead of offering
-                  // a command that can never be sent.
-                  <option value="">(no uplink rights for this role)</option>
-                )}
-              </select>
-              <button
-                type="button"
-                onClick={() => uplinkableCommands.length > 0 && uplinkRemote(selectedCommand)}
-                disabled={!canUplink}
-                className="px-3 py-1.5 bg-mcc-info hover:bg-mcc-info/90 disabled:opacity-50 disabled:cursor-not-allowed text-mcc-void text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              >
-                UPLINK
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => { if (canInject) clearRemote(); }}
-              disabled={!canInject}
-              className="w-full px-3 py-1.5 bg-mcc-panel hover:bg-mcc-line disabled:opacity-50 disabled:cursor-not-allowed text-mcc-text border border-mcc-line-strong text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              CLEAR ALL FAULTS
-            </button>
-          </div>
+              {!session && (
+                <div
+                  role="status"
+                  className="rounded-md p-3 bg-mcc-caution/10 border border-mcc-caution/50 text-[13px] text-mcc-caution space-y-1 break-words"
+                >
+                  <p className="font-bold">Waiting for the room&rsquo;s session broadcast&hellip;</p>
+                  <p>
+                    This seat is in room {roomId}, but no session view has arrived yet. The
+                    controls below act on this seat. Leave room returns you to setup.
+                  </p>
+                </div>
+              )}
 
-          <button
-            type="button"
-            onClick={teardown}
-            className="w-full px-3 py-2 bg-mcc-panel2 hover:bg-mcc-line text-mcc-dim hover:text-mcc-text border border-mcc-line text-[11px] font-bold transition flex items-center justify-center space-x-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>LEAVE ROOM</span>
-          </button>
-        </div>
-      )}
+              <section className="space-y-3 border-t border-mcc-line pt-4" aria-label="Physics ownership">
+                <h3 className="text-base font-semibold">Physics ownership</h3>
+                <p className="text-mcc-dim">One seat should host physics. It owns the twin; the other seats follow.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleHost}
+                    aria-pressed={hosting}
+                    className={`od-control ${hosting ? 'border-mcc-info text-mcc-info' : ''}`}
+                  >
+                    <MonitorPlay className="w-4 h-4" />
+                    <span>{hosting ? 'Hosting physics (on)' : 'Host physics'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleFollow}
+                    aria-pressed={following}
+                    className={`od-control ${following ? 'border-mcc-info text-mcc-info' : ''}`}
+                  >
+                    <Eye className="w-4 h-4" />
+                    <span>{following ? 'Following host (on)' : 'Follow host'}</span>
+                  </button>
+                </div>
+              </section>
+
+              <section className="space-y-4 border-t border-mcc-line pt-4" aria-label="Remote simulation controls">
+                <h3 className="text-base font-semibold">Remote simulation controls</h3>
+                <p className="text-mcc-dim">Commands and fault injections act on the host twin.</p>
+                <div className="space-y-1.5">
+                  <label htmlFor="room-fault" className="text-[13px] font-semibold">Fault injection</label>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <select
+                      id="room-fault"
+                      value={selectedFault}
+                      onChange={(e) => setSelectedFault(e.target.value)}
+                      aria-label="Remote fault type to inject"
+                      disabled={!canInject}
+                      className="w-full min-w-0 truncate px-2 py-2 mcc-inset text-mcc-text text-[13px] font-mono disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                    >
+                      {canInject ? (
+                        selectableFaults.map((f) => (
+                          <option key={f} value={f}>{f}</option>
+                        ))
+                      ) : (
+                        <option value="">(fault injection is instructor-only)</option>
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => { if (canInject) injectRemote(selectedFault); }}
+                      disabled={!canInject}
+                      aria-label="INJECT"
+                      className="od-control justify-self-start text-mcc-critical"
+                    >
+                      Inject
+                    </button>
+                  </div>
+                  {canInject && selectedFault && <p className="break-all font-mono text-[12px] text-mcc-dim sm:hidden">{selectedFault}</p>}
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="room-command" className="text-[13px] font-semibold">Flight command</label>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <select
+                      id="room-command"
+                      value={selectedCommand}
+                      onChange={(e) => setSelectedCommand(e.target.value)}
+                      aria-label="Remote flight command to uplink"
+                      disabled={!canUplink}
+                      className="w-full min-w-0 truncate px-2 py-2 mcc-inset text-mcc-text text-[13px] font-mono disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                    >
+                      {canUplink ? (
+                        uplinkableCommands.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))
+                      ) : (
+                        // W68: an observer is read-only — the server refuses every
+                        // uplink for it, so the picker names that instead of offering
+                        // a command that can never be sent.
+                        <option value="">(no uplink rights for this role)</option>
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => uplinkableCommands.length > 0 && uplinkRemote(selectedCommand)}
+                      disabled={!canUplink}
+                      aria-label="UPLINK"
+                      className="od-control justify-self-start"
+                    >
+                      Uplink
+                    </button>
+                  </div>
+                  {canUplink && selectedCommand && <p className="break-all font-mono text-[12px] text-mcc-dim sm:hidden">{selectedCommand}</p>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { if (canInject) clearRemote(); }}
+                  aria-label="CLEAR ALL FAULTS"
+                  disabled={!canInject}
+                  className="od-control"
+                >
+                  Clear all faults
+                </button>
+              </section>
+
+              <div className="border-t border-mcc-line pt-4">
+                <button
+                  type="button"
+                  onClick={teardown}
+                  className="od-control"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Leave room</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

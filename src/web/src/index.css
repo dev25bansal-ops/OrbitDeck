@@ -1,21 +1,14 @@
 @import "tailwindcss";
+@import "./styles/flight-brief.css";
 
-/* Self-hosted variable typefaces (SIL OFL-1.1, public/fonts/*.woff2) — zero
-   external font requests, CSP 'self' compliant, identical metrics across OSes. */
 @font-face {
-  font-family: "Space Grotesk";
+  font-family: "Instrument Sans";
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
-  src: url("/fonts/space-grotesk-latin.woff2") format("woff2");
+  src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
 }
-@font-face {
-  font-family: "Plus Jakarta Sans";
-  font-style: normal;
-  font-weight: 400 700;
-  font-display: swap;
-  src: url("/fonts/plus-jakarta-sans-latin.woff2") format("woff2");
-}
+
 @font-face {
   font-family: "JetBrains Mono";
   font-style: normal;
@@ -24,194 +17,202 @@
   src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
 }
 
-/* M01 — MCC (mission-control-center) dark theme token layer.
-   Tailwind v4 @theme: each --color-mcc-* token generates the matching
-   utility classes (bg-mcc-void, text-mcc-text, border-mcc-line, …).
-   W49 retint: the old near-black family (#030711-class) read as a flat void on
-   screen (pixel-sampled: top colors #010102/#000000 across every view), so the
-   surface ramp moved up to a visible dark navy with clearly distinct elevation
-   tones. Flight-rule semantics (nominal/caution/critical/info) are unchanged. */
+/* Flight Test: cool paper for public content, a matte slate instrument shell for operation. */
 @theme {
-  /* ── surfaces: four elevations that read as distinct planes ──
-     Redesign: the previous ramp had three values within 17 luminance points,
-     so panels, tiles and insets all read as the same plane and nothing on
-     screen could signal "this is the thing you act on". The ramp below is
-     spaced so the shell, the work surface and the recessed instrument face
-     are visibly different at a glance. */
-  --color-mcc-void: #070c15;      /* app shell / behind everything */
-  --color-mcc-panel: #0f1a2b;     /* work surface: tiles, cards */
-  --color-mcc-panel2: #16253c;    /* raised: selected tab, headers, hover */
-  --color-mcc-line: #24344c;      /* hairlines: 1px structure, never decoration */
-  --color-mcc-line-strong: #35496a;
-  /* ── text: three levels, used consistently ── */
-  --color-mcc-text: #e8eef7;
-  --color-mcc-dim: #93a5bd;       /* secondary labels and units */
-  /* Tertiary/disabled. Measured, not eyeballed: the previous #5d6f88 scored
-     3.82:1 on --void and 3.00:1 on --panel2 — below WCAG AA (4.5:1) on the
-     surface where the "not telemetered" labels actually sit. #8296ae clears
-     AA on every surface (5.08:1 worst case on panel2) and still reads as a
-     distinct third tier below --color-mcc-dim (#93a5bd, 6.13:1). */
-  --color-mcc-faint: #8296ae;     /* tertiary / disabled / placeholders */
-  /* ── semantics: the ONLY saturated colour in the console ── */
-  --color-mcc-nominal: #35d97b;
-  --color-mcc-caution: #f2b53d;
-  --color-mcc-critical: #ff5a5a;
-  --color-mcc-info: #4aa8f0;
-  --color-mcc-accent: #4aa8f0;
-  --color-mcc-crew: #37d3e8;
-  /* ── type scale (used as text-[Npx] throughout; named here for intent) ──
-     9  micro-label / unit
-     10 secondary label
-     12 body / control
-     16 panel title
-     28+ primary instrument readout                                              */
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --color-brief-paper: #f3f6f9;
+  --color-brief-sheet: #ffffff;
+  --color-brief-tint: #e9eef5;
+  --color-brief-ink: #14243a;
+  --color-brief-muted: #4f6176;
+  --color-brief-line: #cbd6e1;
+  --color-brief-mark: #234e9a;
+
+  --color-mcc-void: #0c1621;
+  --color-mcc-panel: #142230;
+  --color-mcc-panel2: #1c2c3c;
+  --color-mcc-line: #314559;
+  --color-mcc-line-strong: #456079;
+  --color-mcc-text: #eef3f9;
+  --color-mcc-dim: #b6c4d2;
+  --color-mcc-faint: #9aafc2;
+  --color-mcc-nominal: #80d2a9;
+  --color-mcc-caution: #f0bd75;
+  --color-mcc-critical: #ffa398;
+  --color-mcc-info: #8abaff;
+  --color-mcc-accent: #8abaff;
+  --color-mcc-crew: #85ced7;
 }
 
 @layer base {
   body {
-    @apply bg-mcc-void text-mcc-text antialiased overflow-hidden;
-    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    font-feature-settings: "tnum" 1;
+    @apply bg-mcc-void text-mcc-text antialiased overflow-hidden font-sans;
+    color-scheme: dark;
   }
-  .font-display {
-    font-family: "Space Grotesk", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  /* sr-only tables must honour the 1px clip instead of sizing to their contents. */
+  .sr-only { display: block; }
+}
+
+/* The shared instrument primitives. Local layout still owns size and overflow. */
+@layer components {
+  .mcc-panel {
+    background-color: var(--color-mcc-panel);
+    border: 1px solid var(--color-mcc-line);
+    border-radius: 8px;
   }
-  /* Instrument-grade console type: mono + tabular everywhere digits read. */
-  .mcc-readout,
-  .mcc-label,
-  .font-mono {
-    font-family: "JetBrains Mono", "Consolas", "SF Mono", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", monospace;
+  .mcc-surface { background-color: var(--color-mcc-void); }
+  .mcc-inset {
+    background-color: var(--color-mcc-void);
+    border: 1px solid var(--color-mcc-line);
+    border-radius: 6px;
   }
-  /* A `.sr-only` TABLE keeps display:table, and table box sizing ignores the
-     1px sr-only width — the table lays out at its CONTENT width (measured:
-     611px inside a 316px card), escapes the card, and widens the document to
-     650px inside a 375px viewport, so the whole console gained a horizontal
-     scrollbar on phones. sr-only already clips at 1px; display:block makes
-     the table honour that width instead of sizing to its rows. Accessibility
-     is unchanged: the table is still in the a11y tree, clipped to 1px. */
-  .sr-only {
-    display: block;
+  .mcc-tile-head {
+    background-color: var(--color-mcc-panel2);
+    border-bottom: 1px solid var(--color-mcc-line);
   }
+  .mcc-label {
+    font-size: .8125rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-mcc-dim);
+  }
+  .mcc-readout {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-mcc-text);
+  }
+  .mcc-tab {
+    position: relative;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--color-mcc-dim);
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+  .mcc-tab:hover { color: var(--color-mcc-text); }
+  .mcc-tab[aria-selected='true'] {
+    color: var(--color-mcc-text);
+    border-bottom-color: var(--color-mcc-accent);
+  }
+  .mcc-tab::after {
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
+  }
+  .mcc-tool-trigger {
+    background: transparent;
+    border: 1px solid var(--color-mcc-line);
+    color: var(--color-mcc-dim);
+    border-radius: 6px;
+    transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  }
+  .mcc-tool-trigger:hover,
+  .mcc-tool-trigger[aria-expanded='true'] {
+    color: var(--color-mcc-text);
+    border-color: var(--color-mcc-line-strong);
+    background: var(--color-mcc-panel2);
+  }
+
+  .od-control,
+  .od-public-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 2.5rem;
+    padding: .5rem .875rem;
+    font-family: var(--font-sans);
+    border: 1px solid var(--color-mcc-line-strong);
+    border-radius: 6px;
+    color: var(--color-mcc-text);
+    background: var(--color-mcc-panel2);
+    font-size: .875rem;
+    line-height: 1.25;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  .od-control:hover:not(:disabled) { background: var(--color-mcc-line); }
+  .od-control-primary {
+    border-color: var(--color-mcc-info);
+    color: var(--color-mcc-void);
+    background: var(--color-mcc-info);
+  }
+  .od-control-primary:hover:not(:disabled) {
+    border-color: var(--color-mcc-text);
+    background: var(--color-mcc-text);
+  }
+  .od-public-button {
+    min-height: 2.75rem;
+    padding-inline: 1.1rem;
+    color: var(--color-brief-ink);
+    border-color: var(--color-brief-line);
+    border-radius: 999px;
+    background: var(--color-brief-sheet);
+  }
+  .od-public-button:hover:not(:disabled) { background: var(--color-brief-tint); }
+  .od-public-primary {
+    background: var(--color-brief-mark);
+    border-color: var(--color-brief-mark);
+    color: var(--color-brief-sheet);
+  }
+  .od-public-primary:hover:not(:disabled) {
+    background: var(--color-brief-ink);
+    border-color: var(--color-brief-ink);
+  }
+  .od-control:disabled,
+  .od-public-button:disabled { cursor: not-allowed; opacity: .55; }
+
+  .od-dialog-backdrop { background: rgb(6 14 23 / .78); }
+  .od-dialog-surface {
+    min-width: 0;
+    color: var(--color-mcc-text);
+    background: var(--color-mcc-panel);
+    border: 1px solid var(--color-mcc-line-strong);
+    border-radius: 10px;
+    box-shadow: 0 12px 48px rgb(3 10 17 / .38);
+    font-family: var(--font-sans);
+    color-scheme: dark;
+  }
+  .od-dialog-header { border-bottom: 1px solid var(--color-mcc-line); }
+  .od-icon-button {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 2.25rem;
+    height: 2.25rem;
+    cursor: pointer;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--color-mcc-dim);
+    transition: color 120ms ease, background-color 120ms ease;
+  }
+  .od-icon-button:hover { background: var(--color-mcc-panel2); color: var(--color-mcc-text); }
 }
 
-/* Custom scrollbars for the dark MCC console */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: var(--color-mcc-void);
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-mcc-line-strong);
-  border-radius: 0;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-mcc-dim);
-}
+/* Preserve the hidden scrollbar on the explicitly scrollable operational rail. */
+.mcc-hscroll { scrollbar-width: none; -ms-overflow-style: none; }
+.mcc-hscroll::-webkit-scrollbar { display: none; }
 
-/* MCC console primitives.
-   Redesign: square corners everywhere. Rounded panels at every elevation read
-   as the generic SaaS card kit; a console is machined, not packaged. One
-   radius (0) plus hairlines carries the whole hierarchy, so elevation —
-   not border-radius — separates planes. */
-.mcc-panel {
-  background-color: var(--color-mcc-panel);
-  border: 1px solid var(--color-mcc-line);
-  border-radius: 0;
+:where(:focus-visible) {
+  outline: 2px solid var(--color-mcc-info);
+  outline-offset: 2px;
 }
-/* The work surface a console sits on: slightly recessed, no shadow. */
-.mcc-surface {
-  background-color: var(--color-mcc-void);
-  border-radius: 0;
-}
-/* Recessed instrument face: a readout sits IN the panel, not on it. */
-.mcc-inset {
-  background-color: color-mix(in srgb, var(--color-mcc-void) 78%, black);
-  border: 1px solid var(--color-mcc-line);
-  border-radius: 0;
-}
-/* A panel's own header bar — one style for every tile, so tiles are
-   distinguishable by content, not by twelve different header treatments. */
-.mcc-tile-head {
-  background-color: var(--color-mcc-panel2);
-  border-bottom: 1px solid var(--color-mcc-line);
-}
-.mcc-label {
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 9px;
-  line-height: 1.4;
-  color: var(--color-mcc-dim);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-}
-.mcc-readout {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-mcc-text);
-}
+:where(.od-public, .od-landing) :where(:focus-visible),
+:where(.od-public-button):focus-visible { outline-color: var(--color-brief-mark); }
 
-/* W50: header tool rail — thin scroll affordance, never a visible bar. The
-   overflow container must still be reachable (focus-within + shift-wheel). */
-.mcc-hscroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-.mcc-hscroll::-webkit-scrollbar {
-  display: none;
-}
-
-/* ── Redesign: console tab rail ───────────────────────────────────────────
-   Tabs are a rail with an underline, not a row of pills. Pills at the same
-   weight as the tool buttons made the seat selector and the modal launchers
-   indistinguishable; an underline reads as navigation position. */
-.mcc-tab {
-  position: relative;
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--color-mcc-dim);
-  transition: color 120ms ease, border-color 120ms ease;
-}
-.mcc-tab:hover { color: var(--color-mcc-text); }
-.mcc-tab[aria-selected='true'] {
-  color: var(--color-mcc-text);
-  border-bottom-color: var(--color-mcc-accent);
-}
-/* Full-height hit target without extra padding in the rail. */
-.mcc-tab::after {
-  content: '';
-  position: absolute;
-  inset: -6px -2px;
-}
-
-/* The single tool-menu trigger: quiet until opened. */
-.mcc-tool-trigger {
-  background: transparent;
-  border: 1px solid var(--color-mcc-line);
-  color: var(--color-mcc-dim);
-  border-radius: 0;
-  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
-}
-.mcc-tool-trigger:hover,
-.mcc-tool-trigger[aria-expanded='true'] {
-  color: var(--color-mcc-text);
-  border-color: var(--color-mcc-line-strong);
-  background: var(--color-mcc-panel);
-}
-
+/* Reduced-motion applies to every route and tool, including lazy dialog content. */
 @keyframes pulse-glow {
   0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.6; transform: scale(1.05); }
+  50% { opacity: .6; transform: scale(1.05); }
 }
-
-/* G02 (2026-09-19): vestibular safety & WCAG 2.2.2/2.3.3. The MCC is full of
-   animate-pulse lamps, TX LEDs and HELD chips; users who opt out of motion get
-   steady indicators (colour alone still carries severity). */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
@@ -219,25 +220,10 @@
   }
 }
 
-/* G03 (2026-09-19): visible keyboard focus on the dark console. Buttons lean on
-   hover:, which keyboard users never trigger; :where() keeps specificity at 0 so
-   Tailwind's focus:outline-none (inputs) still wins where a border already
-   signals focus, while every other focusable control gets a clear cyan ring. */
-:where(:focus-visible) {
-  outline: 2px solid var(--color-mcc-info);
-  outline-offset: 2px;
-}
-
 @media print {
-  body * {
-    visibility: hidden !important;
-  }
-
+  body * { visibility: hidden !important; }
   .certificate-print-root,
-  .certificate-print-root * {
-    visibility: visible !important;
-  }
-
+  .certificate-print-root * { visibility: visible !important; }
   .certificate-print-root {
     position: absolute !important;
     inset: 0 !important;
@@ -246,13 +232,6 @@
     border: 0 !important;
     box-shadow: none !important;
   }
-
-  .certificate-print-body {
-    margin: 0 !important;
-    box-shadow: none !important;
-  }
-
-  .print-hidden {
-    display: none !important;
-  }
+  .certificate-print-body { margin: 0 !important; box-shadow: none !important; }
+  .print-hidden { display: none !important; }
 }

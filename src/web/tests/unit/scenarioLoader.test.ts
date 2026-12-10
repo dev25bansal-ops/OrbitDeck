@@ -5,6 +5,7 @@ import {
   compileScenario,
   loaderDiagnostics,
   validateScenarioAgainstSchema,
+  type ScenarioDiagnostic,
 } from '../../src/scenarios/loader';
 import { LIBRARY_SCENARIO_FAULTS, SUPPORTED_FAULT_TYPES } from '../../src/scenarios/faultRouting';
 
@@ -38,13 +39,30 @@ const SHIPPED_LIBRARY_DIAGNOSTICS = loaderDiagnostics.map((d) => ({ ...d, errors
 const diagnosticsSince = (baseline: number): typeof loaderDiagnostics =>
   loaderDiagnostics.slice(baseline);
 
+/**
+ * A4 loader-warning wave narrowing (see HARDENING-LOOP-LOG.md "A4 loader
+ * wiring"): shipped packs that declare inert keys by design now record a
+ * `fault/inert-parameter` WARNING diagnostic (errors: []) while still loading.
+ * The shipped-library claim is therefore "no shipped pack has validation
+ * ERRORS", not "no diagnostics at all" — warning visibility is the intended
+ * gain and is pinned in src/scenarios/loader.test.ts (A4 describe block),
+ * mirroring the error-filter narrowing already applied there (W59).
+ */
+const shippedErrorDiagnostics = (diagnostics: readonly ScenarioDiagnostic[]): ScenarioDiagnostic[] =>
+  diagnostics.filter((d) => d.errors.length > 0);
+
 describe('W39 scenario DSL runtime', () => {
-  it('compiles the 10 canonical scenarios from YAML with no diagnostics', () => {
+  it('compiles the 10 canonical scenarios from YAML with no validation errors', () => {
     // The module-load snapshot, not the live array: the ten SHIPPED packs compiled
-    // cleanly, regardless of what any sibling test deliberately broke.
-    expect(SHIPPED_LIBRARY_DIAGNOSTICS).toEqual([]);
+    // without validation ERRORS, regardless of what any sibling test deliberately
+    // broke. A4: warning-bearing records (errors: []) are expected here — shipped
+    // packs declare inert keys by design and the loader records a
+    // `fault/inert-parameter` WARNING for them while still loading the pack;
+    // that warning visibility is pinned in src/scenarios/loader.test.ts (A4 block).
+    const shippedErrors = shippedErrorDiagnostics(SHIPPED_LIBRARY_DIAGNOSTICS);
+    expect(shippedErrors).toEqual([]);
     // RED-ON-REVERT PROBE: with a shipped pack broken this reads a non-empty array.
-    expect(SHIPPED_LIBRARY_DIAGNOSTICS.length).toBe(0);
+    expect(shippedErrors.length).toBe(0);
     expect(SCENARIO_LIBRARY.map((s) => s.id)).toEqual([
       'SCN-ADCS-01',
       'SCN-EPS-02',
@@ -57,6 +75,20 @@ describe('W39 scenario DSL runtime', () => {
       'SCN-EPS-09',
       'SCN-ADCS-10',
     ]);
+  });
+
+  it('the shipped-library error filter still catches a synthetic error-bearing record (non-vacuous)', () => {
+    // Sanity proof for the A4 narrowing above: a record with validation errors
+    // must survive the error filter and fail the filtered [] / length-0
+    // assertions, so a genuinely broken shipped pack cannot pass vacuously.
+    const synthetic: ScenarioDiagnostic = {
+      source: 'synthetic://broken-shipped-pack.yaml',
+      errors: ['synthetic validation error'],
+    };
+    const filtered = shippedErrorDiagnostics([...SHIPPED_LIBRARY_DIAGNOSTICS, synthetic]);
+    expect(() => expect(filtered).toEqual([])).toThrow();
+    expect(() => expect(filtered.length).toBe(0)).toThrow();
+    expect(filtered).toEqual([synthetic]);
   });
 
   it('preserves the public shape the UI depends on (steps, criteria, lookups)', () => {

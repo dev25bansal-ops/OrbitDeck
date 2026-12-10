@@ -58,10 +58,12 @@ export interface AarHistoryEntry {
  * fabricated scope. When the envelope carries no finite `total` (a contract
  * deviation; the shipped server always sends it), it is `null` — "the store
  * did not say how many exist" — never coerced to `entries.length`, which
- * would silently fabricate a complete history.
+ * would silently fabricate a complete history. `skipped` counts unreadable
+ * entries in the response, so a filtered page is not mistaken for an empty
+ * store or an intact newest-first slice.
  */
 export type FetchAarHistoryResult =
-  | { ok: true; entries: AarHistoryEntry[]; total: number | null }
+  | { ok: true; entries: AarHistoryEntry[]; total: number | null; skipped: number }
   | { ok: false; reason: 'no-token' | 'http' | 'network'; status?: number };
 
 /** The server caps `limit` at 100 (`server.ts` GET /api/aar); mirror the clamp. */
@@ -135,7 +137,7 @@ export async function fetchAarHistory(
         ? candidate.storedAt
         : null;
     const record =
-      typeof candidate.record === 'object' && candidate.record !== null
+      typeof candidate.record === 'object' && candidate.record !== null && !Array.isArray(candidate.record)
         ? (candidate.record as StoredAarRecord)
         : null;
     if (id === null || storedAt === null || record === null) {
@@ -148,5 +150,5 @@ export async function fetchAarHistory(
     console.warn(`[aarHistory] Skipped ${skipped} stored AAR entr${skipped === 1 ? 'y' : 'ies'} that were not renderable.`);
   }
 
-  return { ok: true, entries, total };
+  return { ok: true, entries, total, skipped };
 }

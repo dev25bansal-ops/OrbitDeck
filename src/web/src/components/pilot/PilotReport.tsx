@@ -4,7 +4,7 @@
  *
  * WHY THIS EXISTS. `docs/startup-strategy.md` §6 says the first pilot must
  * produce a per-run trend and time-to-first-passing-rehearsal, and that the
- * data already exists: every finished rehearsal now files a durable
+ * data already exists: a finished rehearsal attempts to file a durable
  * `AARRecord` (`persistAar` → `POST /api/aar`), carrying `score`,
  * `durationSeconds`, `reactionTimeSeconds`, `hesitationCount`, `mistakes[]`
  * and the `seniorBaselineComparison`. Nothing rendered it back. This
@@ -14,9 +14,8 @@
  * SELF-CONTAINED, AND THAT IS DELIBERATE. The panel fetches its own history
  * (`fetchAarHistory` → `GET /api/aar`, owner-scoped) instead of reading a
  * store: a pilot report is a retrospective of stored records, not of
- * whatever happens to be in a live session's memory, and importing
- * `twinStore` would couple a report you open weeks later to the console's
- * live state machine.
+ * whatever happens to be in a live session's memory. It does not import
+ * the live state machine or establish a persistent browser identity.
  *
  * WHAT IT REFUSES TO DO. The honesty rules that govern the debrief panel
  * (`AfterActionReviewModal`) apply here with more force, because this panel
@@ -27,9 +26,9 @@
  *     a figure whose field no record carries is OMITTED with a line saying
  *     so — never rendered as 0, "—" or an estimate.
  *   - No empty-history claim when the store could not be read. "No stored
- *     runs yet" is only shown for a successful read that returned zero
- *     records; a missing token, an HTTP error or an unreachable store each
- *     render their own message. Turning "cannot read" into "no runs" would
+ *     runs yet" is only shown when the store confirms a total of zero and
+ *     the response had no entries. A missing token, an HTTP error and an
+ *     unreachable store each render their own message. Turning "cannot read" into "no runs" would
  *     fabricate a customer's history in the direction that looks worst for
  *     us, and the reverse mistake (turning it into "0 runs") is the same
  *     lie.
@@ -52,6 +51,7 @@
  *     debrief uses), because the expert figures are self-reported planning
  *     estimates, not measurements (W59/ISS-14).
  */
+import '../aar/evidence-report.css';
 import React, { useEffect, useState } from 'react';
 import { fetchAarHistory, type AarHistoryEntry, type StoredAarRecord } from '../../services/aarHistory';
 import { baselineQualifier } from '../aar/aarEvaluatorObservations';
@@ -63,7 +63,7 @@ export interface PilotReportProps {
 
 type View =
   | { kind: 'loading' }
-  | { kind: 'ready'; entries: AarHistoryEntry[]; total: number | null }
+  | { kind: 'ready'; entries: AarHistoryEntry[]; total: number | null; skipped: number }
   | { kind: 'failed'; reason: 'no-token' | 'http' | 'network'; status?: number };
 
 const FAILURE_TEXT: Record<'no-token' | 'http' | 'network', string> = {
@@ -112,17 +112,15 @@ function finiteDuration(record: StoredAarRecord): number | null {
     : null;
 }
 
-/** The duration-vs-expert cell, with the basis qualifier always attached. */
+/** The expert reference, separate from the recorded run duration. */
 function baselineCell(record: StoredAarRecord): string {
-  const duration = finiteDuration(record);
   const comparison = record.seniorBaselineComparison;
   const expert =
     comparison && typeof comparison.expertTimeSeconds === 'number' && Number.isFinite(comparison.expertTimeSeconds)
       ? comparison.expertTimeSeconds
       : null;
-  if (duration === null || expert === null) return 'not recorded';
-  const qualifier = baselineQualifier(comparison?.basis);
-  return `${formatSeconds(duration)} s vs expert ${formatSeconds(expert)} s ${qualifier}`;
+  if (expert === null) return 'not recorded';
+  return `${formatSeconds(expert)} s ${baselineQualifier(comparison?.basis)}`;
 }
 
 interface Headline {
@@ -177,7 +175,7 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
       if (cancelled) return;
       setView(
         result.ok
-          ? { kind: 'ready', entries: result.entries, total: result.total }
+          ? { kind: 'ready', entries: result.entries, total: result.total, skipped: result.skipped }
           : { kind: 'failed', reason: result.reason, status: result.status },
       );
     });
@@ -190,18 +188,18 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
     <section
       data-testid="pilot-report"
       aria-label="Pilot report — stored run trajectory"
-      className="border border-mcc-line bg-mcc-panel p-4 font-mono text-xs text-mcc-text"
+      className="min-w-0 space-y-5 text-sm text-mcc-text"
     >
-      <h2 className="text-sm font-bold tracking-widest text-mcc-text mb-1">
-        PILOT REPORT — RUN TRAJECTORY
-      </h2>
-      <p className="text-[10px] text-mcc-dim mb-3">
-        Every figure below is computed from records returned by the deployment&apos;s AAR store
-        (GET /api/aar). Nothing on this panel is an estimate.
-      </p>
+      <header className="space-y-1">
+        <h3 className="evidence-section-title">Source and scope</h3>
+        <p className="max-w-[70ch] text-mcc-dim">
+          Run figures come from the deployment&apos;s AAR store (<code className="font-mono text-[13px]">GET /api/aar</code>).
+          Expert references are shown separately with their basis.
+        </p>
+      </header>
 
       {view.kind === 'loading' && (
-        <div data-testid="pilot-loading" className="py-6 text-center text-mcc-dim tracking-widest">
+        <div data-testid="pilot-loading" className="evidence-note text-mcc-dim">
           Reading stored runs…
         </div>
       )}
@@ -220,14 +218,14 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
           data-testid="pilot-failure"
           data-reason={view.reason}
           role={view.reason === 'http' ? 'alert' : undefined}
-          className={`py-6 text-center tracking-wide space-y-1.5 ${
+          className={`evidence-note space-y-2 ${
             view.reason === 'http' ? 'text-mcc-critical' : 'text-mcc-dim'
           }`}
         >
           <p>{failureMessage(view.reason, view.status)}</p>
           {view.reason === 'no-token' && (
-            <p className="text-[11px] text-mcc-faint">
-              Run a local rehearsal in the console to inspect a debrief right away, or join a server room to persist runs across sessions.
+            <p className="text-[13px] text-mcc-dim">
+              You can still inspect a local debrief. To compare stored runs here, use the same console tab with a reachable gateway.
             </p>
           )}
           {/* N9: every failure is retryable — a server restart or a dropped
@@ -236,7 +234,7 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
           <button
             type="button"
             onClick={() => setAttempt((n) => n + 1)}
-            className="mt-1 px-2.5 py-1 text-[11px] font-mono border border-mcc-line text-mcc-text bg-mcc-panel2 hover:bg-mcc-line transition-colors cursor-pointer"
+            className="od-control mt-1"
           >
             Retry
           </button>
@@ -244,105 +242,124 @@ export const PilotReport: React.FC<PilotReportProps> = ({ limit = 50 }) => {
       )}
 
       {view.kind === 'ready' && view.entries.length === 0 && (
-        <div data-testid="pilot-empty" className="py-6 text-center text-mcc-dim tracking-wide">
-          No stored runs yet. Nothing has been filed to the AAR store from this session, so there
-          is no trajectory to show. Finish a rehearsal through its debrief to file the first record.
-        </div>
+        view.total === 0 && view.skipped === 0 ? (
+          <div data-testid="pilot-empty" className="evidence-note text-mcc-dim">
+            No stored runs yet for this gateway identity. Finish a rehearsal and check its debrief
+            for a stored run ID.
+          </div>
+        ) : (
+          <div data-testid="pilot-unreadable" className="evidence-note text-mcc-caution">
+            No readable stored runs were returned. This response does not confirm an empty history.
+          </div>
+        )
       )}
 
       {view.kind === 'ready' && view.entries.length > 0 && (
-        <PilotTrajectory entries={view.entries} total={view.total} />
+        <PilotTrajectory entries={view.entries} total={view.total} skipped={view.skipped} />
       )}
     </section>
   );
 };
 
-const PilotTrajectory: React.FC<{ entries: AarHistoryEntry[]; total: number | null }> = ({
+const PilotTrajectory: React.FC<{ entries: AarHistoryEntry[]; total: number | null; skipped: number }> = ({
   entries,
   total,
+  skipped,
 }) => {
   const headline = computeHeadline(entries);
-  // N9: the tiles are computed over `entries`, which is ONE page of the store.
-  // When the server said it holds more records than the page returned (or did
-  // not say how many it holds at all), say so — one page presented as the
-  // whole trajectory is a fabricated scope.
-  const pageIsPartial = total !== null && total > entries.length;
-  const totalUnknown = total === null;
+  // Figures cover only the readable rows in one response. If any were skipped,
+  // the surviving rows are not necessarily the newest runs.
+  let scope: string | null = null;
+  if (total === null) {
+    scope = `${entries.length} stored runs from this page; the store did not report how many exist in total.`;
+  } else if (total > entries.length) {
+    scope = `${skipped === 0 ? 'the newest ' : ''}${entries.length} of ${total} stored runs — one page, not the whole trajectory.`;
+  } else if (skipped > 0) {
+    scope = `${entries.length} readable stored runs from this page.`;
+  }
   return (
     <>
-      {(pageIsPartial || totalUnknown) && (
-        <p data-testid="pilot-scope" className="text-[10px] text-mcc-caution mb-2">
-          {pageIsPartial
-            ? `Scope: the figures and table below cover the newest ${entries.length} of ${total} stored runs — one page, not the whole trajectory.`
-            : `Scope: the figures and table below cover the ${entries.length} stored runs this page returned; the store did not report how many exist in total.`}
+      {scope !== null && (
+        <p data-testid="pilot-scope" className="evidence-note text-[13px] text-mcc-caution">
+          Scope: the figures and table below cover {scope}
+          {skipped > 0 && (skipped === 1 ? ' 1 unreadable entry was omitted.' : ` ${skipped} unreadable entries were omitted.`)}
         </p>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
+      <dl className="evidence-metrics">
         {headline.firstStoredRun !== null && (
-          <div className="border border-mcc-line bg-mcc-panel2 p-2">
-            <div className="text-[9px] uppercase tracking-widest text-mcc-dim">First stored run</div>
-            <div data-testid="pilot-first-run" className="text-lg font-bold text-mcc-text">
+          <div>
+            <dt>First stored run</dt>
+            <dd data-testid="pilot-first-run" className="evidence-value text-lg text-mcc-text">
               {headline.firstStoredRun}
-            </div>
+            </dd>
           </div>
         )}
         {headline.bestScore !== null && (
-          <div className="border border-mcc-line bg-mcc-panel2 p-2">
-            <div className="text-[9px] uppercase tracking-widest text-mcc-dim">Best score</div>
-            <div data-testid="pilot-best-score" className="text-lg font-bold text-mcc-nominal">
+          <div>
+            <dt>Best score</dt>
+            <dd data-testid="pilot-best-score" className="evidence-value text-lg text-mcc-text">
               {formatScore(headline.bestScore)}
-            </div>
+            </dd>
           </div>
         )}
         {headline.meanDurationSeconds !== null && (
-          <div className="border border-mcc-line bg-mcc-panel2 p-2">
-            <div className="text-[9px] uppercase tracking-widest text-mcc-dim">Mean duration</div>
-            <div data-testid="pilot-mean-duration" className="text-lg font-bold text-mcc-text">
+          <div>
+            <dt>Mean duration</dt>
+            <dd data-testid="pilot-mean-duration" className="evidence-value text-lg text-mcc-text">
               {formatSeconds(headline.meanDurationSeconds)} s
-            </div>
+            </dd>
           </div>
         )}
-      </div>
+      </dl>
 
       {headline.missing.length > 0 && (
-        <p data-testid="pilot-missing" className="text-[10px] text-mcc-dim mb-3">
+        <p data-testid="pilot-missing" className="evidence-note text-[13px] text-mcc-dim">
           Not computable from the stored runs: {headline.missing.join('; ')}.
         </p>
       )}
 
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Stored run table">
-        <table data-testid="pilot-table" className="w-full text-left text-[10px] border-collapse">
-          <thead>
-            <tr className="text-mcc-dim uppercase tracking-widest border-b border-mcc-line">
-              <th scope="col" className="py-1 pr-3 font-bold">Stored</th>
-              <th scope="col" className="py-1 pr-3 font-bold">Scenario</th>
-              <th scope="col" className="py-1 pr-3 font-bold">Status</th>
-              <th scope="col" className="py-1 pr-3 font-bold">Score</th>
-              <th scope="col" className="py-1 pr-3 font-bold">Duration vs expert</th>
-              <th scope="col" className="py-1 font-bold">Stored id</th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((entry) => {
-              const score = finiteScore(entry.record);
-              return (
-                <tr
-                  key={entry.id}
-                  data-testid={`pilot-row-${entry.id}`}
-                  className="border-b border-mcc-line/50 align-top"
-                >
-                  <td className="py-1 pr-3 whitespace-nowrap">{formatStoredAt(entry.storedAt)}</td>
-                  <td className="py-1 pr-3">{entry.record.scenarioTitle ?? 'untitled scenario'}</td>
-                  <td className="py-1 pr-3">{entry.record.status ?? 'status not recorded'}</td>
-                  <td className="py-1 pr-3">{score === null ? 'not recorded' : formatScore(score)}</td>
-                  <td className="py-1 pr-3">{baselineCell(entry.record)}</td>
-                  <td className="py-1 break-all">{entry.id}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <section className="evidence-section space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h4 className="evidence-section-title">Run records</h4>
+          <p className="text-[13px] text-mcc-dim md:hidden">Scroll across for references and IDs.</p>
+        </div>
+        <div className="max-w-full overflow-x-auto rounded-lg border border-mcc-line" tabIndex={0} role="region" aria-label="Stored run table">
+          <table data-testid="pilot-table" className="w-full min-w-[42rem] border-collapse text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-mcc-line bg-mcc-panel2 text-mcc-dim">
+                <th scope="col" className="px-3 py-2.5 font-semibold">Stored</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Scenario</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Score</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Duration</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Expert reference</th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">Stored id</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry) => {
+                const score = finiteScore(entry.record);
+                const duration = finiteDuration(entry.record);
+                return (
+                  <tr
+                    key={entry.id}
+                    data-testid={`pilot-row-${entry.id}`}
+                    className="border-b border-mcc-line align-top last:border-b-0"
+                  >
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{formatStoredAt(entry.storedAt)}</td>
+                    <td className="px-3 py-2.5">{entry.record.scenarioTitle ?? 'untitled scenario'}</td>
+                    <td className="px-3 py-2.5">{entry.record.status ?? 'status not recorded'}</td>
+                    <td className="px-3 py-2.5">{score === null ? 'not recorded' : formatScore(score)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{duration === null ? 'not recorded' : `${formatSeconds(duration)} s`}</td>
+                    <td className="px-3 py-2.5">{baselineCell(entry.record)}</td>
+                    <td className="max-w-[9rem] break-all px-3 py-2.5 font-mono text-xs text-mcc-dim">{entry.id}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </>
   );
 };

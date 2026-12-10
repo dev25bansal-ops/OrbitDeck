@@ -93,7 +93,7 @@ describe('K3-68 the MOVE popover follows its chip when the strip scrolls', () =>
 
     fireEvent.click(toggle);
     const pop = q<HTMLElement>('[data-testid="wm-move-menu"]');
-    expect(pop.style.left).toBe('100px');
+    expect(pop.style.getPropertyValue('--wm-menu-left')).toBe('100px');
 
     // The strip scrolls left by 40 px: the anchor now sits at 60.
     stubRect(toggle, 60);
@@ -103,7 +103,7 @@ describe('K3-68 the MOVE popover follows its chip when the strip scrolls', () =>
 
     // Pre-fix this stayed at the open-time 100px and the popover pointed at
     // the wrong pixel.
-    expect(pop.style.left).toBe('60px');
+    expect(pop.style.getPropertyValue('--wm-menu-left')).toBe('60px');
   });
 
   it('the popover follows ITS OWN anchor when a different chip moves', () => {
@@ -121,13 +121,13 @@ describe('K3-68 the MOVE popover follows its chip when the strip scrolls', () =>
     fireEvent.click(toggles[1]);
     const pop = q<HTMLElement>('[data-testid="wm-move-menu"]');
     expect(pop.getAttribute('aria-label')).toBe('Move ALPHA to a desk');
-    expect(pop.style.left).toBe('130px');
+    expect(pop.style.getPropertyValue('--wm-menu-left')).toBe('130px');
 
     act(() => {
       fireEvent.scroll(toggles[0]);
     });
     // The OTHER chip moved; this popover's own anchor did not.
-    expect(pop.style.left).toBe('130px');
+    expect(pop.style.getPropertyValue('--wm-menu-left')).toBe('130px');
   });
 });
 

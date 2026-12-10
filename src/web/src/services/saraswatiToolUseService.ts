@@ -1,4 +1,4 @@
-import { SatelliteState, SubsystemType } from '../types/satellite';
+import { SatelliteState, SubsystemType, isStationInPassByGeometry } from '../types/satellite';
 import { OrbitPropagator } from '../sim/orbitPropagator';
 import { THRESHOLDS } from '../sim/physicsEngine';
 
@@ -269,8 +269,11 @@ export async function executeTool(
           .map(gs => ({
             name: gs.name,
             nextPassInSeconds: gs.nextPassInSeconds,
-            in_pass_now: gs.isInPass === true,
-            inside_prediction_window: gs.isInPass === true || gs.nextPassInSeconds <= horizonSeconds,
+            // Geometry-gated (A2 Ticket-2): in_pass_now must not claim a live
+            // pass on the rehearsal countdown alone. inside_prediction_window
+            // keeps the countdown leg so the rehearsal window is still flagged.
+            in_pass_now: isStationInPassByGeometry(gs),
+            inside_prediction_window: isStationInPassByGeometry(gs) || gs.nextPassInSeconds <= horizonSeconds,
           }))
           .sort((a, b) => (a.in_pass_now === b.in_pass_now
             ? a.nextPassInSeconds - b.nextPassInSeconds

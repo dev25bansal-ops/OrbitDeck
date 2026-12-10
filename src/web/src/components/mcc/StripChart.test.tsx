@@ -194,16 +194,11 @@ describe('StripChart — digital readout contract', () => {
   });
 });
 
-describe('StripChart — readout flash classes', () => {
-  // Read the COLOUR TOKEN out of whichever class list carries one. Matching the
-  // first `class="…"` in the string would latch onto the card div instead and
-  // silently report "no warning class" for every input.
+describe('StripChart — readout states', () => {
+  // Inspect the value itself; a status caption elsewhere does not count.
   const clsOf = (m: string): string => {
-    for (const [, classes] of m.matchAll(/class="([^"]*)"/g)) {
-      const hit = /text-mcc-(critical|caution|info)\b/.exec(classes as string);
-      if (hit !== null) return `text-mcc-${hit[1]}`;
-    }
-    return '';
+    const classes = /class="([^"]*)" aria-live="off"/.exec(m)?.[1] ?? '';
+    return /text-mcc-(?:critical|caution|text)\b/.exec(classes)?.[0] ?? '';
   };
 
   it('redline breach paints the critical class', () => {
@@ -211,6 +206,8 @@ describe('StripChart — readout flash classes', () => {
       <StripChart title="T" unit="km" samples={flat(690)} range={RANGE} limits={LIMITS} windowS={60} />,
     );
     expect(clsOf(m)).toBe('text-mcc-critical');
+    expect(m).toContain('>Redline</span>');
+    expect(m).not.toContain('animate-pulse');
   });
 
   it('a caution-band reading paints the caution class, not critical', () => {
@@ -218,13 +215,14 @@ describe('StripChart — readout flash classes', () => {
       <StripChart title="T" unit="km" samples={flat(660)} range={RANGE} limits={LIMITS} windowS={60} />,
     );
     expect(clsOf(m)).toBe('text-mcc-caution');
+    expect(m).toContain('>Caution</span>');
   });
 
   it('an in-range reading paints neither warning class', () => {
     const m = markup(
       <StripChart title="T" unit="km" samples={flat(550)} range={RANGE} limits={LIMITS} windowS={60} />,
     );
-    expect(clsOf(m)).toBe('text-mcc-info');
+    expect(clsOf(m)).toBe('text-mcc-text');
   });
 
   // A value past a LOW limit is an excursion the operator must see; if the low
@@ -280,9 +278,10 @@ describe('StripChart — the canvas draw loop', () => {
 
   it('clips the trace to the plot box rather than the whole canvas', () => {
     const ops = drawOnce({ title: 'T', unit: 'km', samples: ramp(), range: RANGE, windowS: 60 });
-    const rect = ops.find((c) => c.op === 'rect');
-    // StripChart's own geometry: PAD_L 34 gutter, 2 px right inset.
-    expect(rect?.args).toEqual([34, 2, 640 - 34 - 2, 96 - 2 - 4]);
+    const clipIndex = ops.findIndex((c) => c.op === 'clip');
+    expect(clipIndex).toBeGreaterThan(0);
+    // The outline draws its own rect first; the trace's clipping path must still match the plot.
+    expect(ops[clipIndex - 1]).toMatchObject({ op: 'rect', args: [34, 2, 640 - 34 - 2, 96 - 2 - 4] });
   });
 
   it('erases a gap ahead of the write head and draws the head itself', () => {

@@ -37,7 +37,7 @@ export interface TelemetryRecording {
   timesSec: number[];
   /** samples[channelId][sampleIndex] — undefined where the cell was empty. */
   samples: Map<string, (number | undefined)[]>;
-  /** How many rows had at least one unparseable numeric cell. */
+  /** Number of blank channel cells. */
   emptyCells: number;
 }
 
@@ -53,8 +53,15 @@ export type RecordingParseResult =
 
 /** A channel id we are willing to accept: no whitespace, no commas. */
 const CHANNEL_ID = /^[A-Za-z0-9_.:-]+$/;
-/** A finite decimal, optionally signed and in exponent form. */
+/** Decimal syntax, optionally signed and in exponent form. */
 const NUMBER = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+function parseFiniteDecimal(token: string): number | undefined {
+  if (!NUMBER.test(token)) return undefined;
+  // A syntactically valid decimal can still overflow to Infinity (1e999).
+  const value = Number(token);
+  return Number.isFinite(value) ? value : undefined;
+}
 
 /**
  * Parse a recording CSV.
@@ -122,11 +129,11 @@ export function parseTelemetryCsv(text: string): RecordingParseResult {
       continue;
     }
     const t = cells[0].trim();
-    if (!NUMBER.test(t)) {
-      errors.push({ line: lineNo, message: `time "${t}" is not a number` });
+    const tSec = parseFiniteDecimal(t);
+    if (tSec === undefined) {
+      errors.push({ line: lineNo, message: `time "${t}" is not a number in the supported finite decimal format` });
       continue;
     }
-    const tSec = Number(t);
     // Monotonic time is a contract, not a suggestion: a replay that jumps
     // backwards would make the strip charts draw a line to the past.
     if (timesSec.length > 0 && tSec < timesSec[timesSec.length - 1]) {
@@ -141,12 +148,13 @@ export function parseTelemetryCsv(text: string): RecordingParseResult {
         // An empty cell is ABSENCE, recorded as such — never coerced to 0.
         emptyCells += 1;
         samples.get(ch)!.push(undefined);
-      } else if (!NUMBER.test(cell)) {
-        errors.push({ line: lineNo, message: `${ch}: "${cell}" is not a number` });
-        samples.get(ch)!.push(undefined);
-      } else {
-        samples.get(ch)!.push(Number(cell));
+        continue;
       }
+      const value = parseFiniteDecimal(cell);
+      if (value === undefined) {
+        errors.push({ line: lineNo, message: `${ch}: "${cell}" is not a number in the supported finite decimal format` });
+      }
+      samples.get(ch)!.push(value);
     }
   }
 

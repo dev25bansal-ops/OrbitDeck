@@ -374,6 +374,71 @@ function enqueueTrailTask<T>(task: () => Promise<T>): Promise<T> {
  * rather than corrupting the whole trail.
  */
 export function createBillingEventSink(): BillingEventSink {
+  // Per-instance index of APPLIED provider event ids, so hasApplied is a Set
+  // lookup after one warm-up read instead of a full-trail scan per webhook.
+  // The index is only sound under the single-writer assumption the trail
+  // already relies on: writes serialize through the module-level
+  // trailWriteQueue, and production wires exactly one sink (server.ts).
+  let appliedIds = new Set<string>();
+  let indexWarm = false;
+  let indexLoad: Promise<void> | null = null;
+  // Applied ids recorded while the index is not warm yet. They are merged in
+  // when the lazy load lands, so a record racing the load is never lost; if
+  // the load has not even started, its file read sees the appended line too.
+  const pendingApplied = new Set<string>();
+
+  async function loadAppliedIdsFromTrail(): Promise<Set<string>> {
+    let raw: string;
+    try {
+      raw = await fs.promises.readFile(getBillingTrailPath(), 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Set<string>();
+      throw err;
+    }
+    const ids = new Set<string>();
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      let entry: BillingTrailEntry;
+      try {
+        entry = JSON.parse(line) as BillingTrailEntry;
+      } catch {
+        // A truncated last line (a crash mid-append) is skipped, not fatal.
+        continue;
+      }
+      if (entry && entry.outcome === 'applied' && typeof entry.providerEventId === 'string') {
+        ids.add(entry.providerEventId);
+      }
+    }
+    return ids;
+  }
+
+  async function ensureAppliedIndexWarm(): Promise<void> {
+    if (indexWarm) return;
+    if (!indexLoad) {
+      const load = (async () => {
+        const loaded = await loadAppliedIdsFromTrail();
+        // Synchronous drain-and-swap: no record callback can interleave, so
+        // an applied id lands either in `loaded` (via the file read or this
+        // merge) or, if its record completes afterwards, direct in the set.
+        for (const id of pendingApplied) loaded.add(id);
+        pendingApplied.clear();
+        appliedIds = loaded;
+        indexWarm = true;
+      })();
+      indexLoad = load;
+    }
+    const currentLoad = indexLoad;
+    try {
+      await currentLoad;
+    } catch (err) {
+      // Do not cache the failure: a later call retries the load. Clear only
+      // if this load is still the current one — a stale unwind must not wipe
+      // a newer load started by an immediate retry.
+      if (indexLoad === currentLoad) indexLoad = null;
+      throw err;
+    }
+  }
+
   return {
     async record(entry): Promise<void> {
       await enqueueTrailTask(async () => {
@@ -381,6 +446,13 @@ export function createBillingEventSink(): BillingEventSink {
         const target = getBillingTrailPath();
         await fs.promises.mkdir(path.dirname(target), { recursive: true });
         await fs.promises.appendFile(target, `${JSON.stringify(line)}\n`, 'utf8');
+        // Index only after the append succeeded, inside the serialized task.
+        // Before the index is warm the id waits in pendingApplied for the
+        // lazy load's merge; the file line is there for it either way.
+        if (entry.outcome === 'applied') {
+          if (indexWarm) appliedIds.add(entry.providerEventId);
+          else pendingApplied.add(entry.providerEventId);
+        }
       });
     },
 
@@ -406,10 +478,8 @@ export function createBillingEventSink(): BillingEventSink {
     },
 
     async hasApplied(providerEventId: string): Promise<boolean> {
-      const entries = await this.list(Number.MAX_SAFE_INTEGER);
-      return entries.some(
-        (entry) => entry.providerEventId === providerEventId && entry.outcome === 'applied',
-      );
+      await ensureAppliedIndexWarm();
+      return appliedIds.has(providerEventId);
     },
   };
 }

@@ -151,7 +151,7 @@ describe('F1 — a falsy altitude is a NON-measurement, and must not become 550 
   it('GroundTrackWall substitutes its nominal orbit for a NaN altitude, and says so in the header', async () => {
     // The wall's OWN guard (GroundTrackWall.tsx:124) is
     // `Number.isFinite(altitudeKm) && altitudeKm > 0`, so a NaN becomes
-    // WALL_DEFAULT_ALTITUDE_KM and the header prints "ALT 550 KM".
+    // WALL_DEFAULT_ALTITUDE_KM and the header prints "Reference altitude 550 km".
     //
     // This is the SHIPPED face and is asserted as such: the wall is a
     // fallback-bearing instrument, not a liar, PROVIDED its caller hands it the
@@ -163,7 +163,7 @@ describe('F1 — a falsy altitude is a NON-measurement, and must not become 550 
     expect(
       header,
       'GroundTrackWall must resolve a NaN altitude to its declared nominal orbit (line 124-126) rather than rendering "NaN KM" or a NaN footprint radius.',
-    ).toContain('ALT 550 KM');
+    ).toContain('Reference altitude 550 km');
   });
 
   it('GroundTrackWall renders the MEASURED altitude, not the default, when one is supplied', async () => {
@@ -173,9 +173,9 @@ describe('F1 — a falsy altitude is a NON-measurement, and must not become 550 
     const { GroundTrackWall } = await import('./GroundTrackWall');
     render(<GroundTrackWall trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} className="h-72" />);
     const header = screen.getByTestId('ground-track-wall').textContent ?? '';
-    expect(header, 'a measured altitude must reach the header unchanged').toContain('ALT 412 KM');
+    expect(header, 'a measured altitude must reach the header unchanged').toContain('Altitude 412 km');
     expect(header, 'the nominal orbit must not appear when a real altitude was measured').not.toContain(
-      'ALT 550 KM',
+      'Reference altitude 550 km',
     );
   });
 

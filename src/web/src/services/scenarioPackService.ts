@@ -91,23 +91,25 @@ export async function fetchScenarioPacks(): Promise<ScenarioPack[]> {
     // releases the connection. Converting this one is listed in the services
     // audit's NEEDS OUTSIDE CHANGES with the exact one-line diff; the operator-
     // visible guarantee ("the boot cannot hang forever") holds either way.
-    const res = await withDeadline(fetch('/api/scenarios/packs'), PACK_FETCH_TIMEOUT_MS);
+    // Fetch resolves when headers arrive. Keep the same deadline running through
+    // body decoding so a stalled response cannot leave the library refresh pending.
+    const { res, data } = await withDeadline(
+      fetch('/api/scenarios/packs').then(async (res) => ({
+        res,
+        data: res.ok ? await res.json().catch(() => null) : null,
+      })),
+      PACK_FETCH_TIMEOUT_MS,
+    );
     if (!res.ok) {
       console.warn(
         `[scenarioPackService] Scenario pack fetch failed (HTTP ${res.status}); using bundled scenario library.`,
       );
       return [];
     }
-    // W59: `.json()` rejects on a truncated body, an HTML error page or an empty
-    // 200 — and a gateway proxying a captive portal returns 200 with text/html.
-    // Unguarded, that threw out of this try block into the catch below, which is
-    // the same degrade, so the array-check below was never reached for such a
-    // response and `data.packs` was never actually verified against the cast.
-    const data = (await res.json().catch(() => null)) as { packs?: ScenarioPack[] } | null;
-    // K1-12: this cast describes the payload, it does not verify it. Only `data.packs` is
-    // array-checked here; every element is validated by `loadScenarioPacks`, the sole
-    // consumer, which is why that function must never let a bad element throw.
-    return data && Array.isArray(data.packs) ? data.packs : [];
+    // Invalid JSON (e.g. an HTML gateway page) is treated like an empty catalog.
+    // Array-check here; validate the individual pack records in loadScenarioPacks.
+    const payload = data as { packs?: ScenarioPack[] } | null;
+    return payload && Array.isArray(payload.packs) ? payload.packs : [];
   } catch {
     // W59: the warn arity here is pinned by tests/unit/scenarioPackService.test.ts
     // and the message is the documented degrade ("use the bundled library"), so

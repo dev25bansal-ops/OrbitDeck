@@ -124,7 +124,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.U))
+            if (Input.GetKeyDown(KeyCode.U) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.U))
             {
                 ToggleGuidanceVectors();
             }

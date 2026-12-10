@@ -76,12 +76,9 @@ function unlockBodyScroll(): void {
  *
  * Every dialog renders its own `fixed inset-0 z-50` overlay, so at equal z-index
  * the browser paints the LATER sibling on top — DOM order, not mount order,
- * decides what is visible. The two diverge for the cert+aar pair: aar's chunk
- * loads at scenario completion so aar's <Modal> mounts FIRST, while cert's chunk
- * loads only when the operator clicks "View Certificate" so cert mounts SECOND —
- * yet aar (registry index 1) is always painted OVER cert (index 0). Computing
- * "topmost" as "last mounted" (a plain push + array tail) therefore crowns the
- * BURIED certificate and routes an escaped Tab into the hidden dialog.
+ * decides what is visible. The registry mounts its higher-priority dialog last
+ * in DOM order. Lazy chunks can still resolve in a different order, so a
+ * late background dialog must not receive the keyboard trap.
  *
  * `compareDocumentPosition` (verified in jsdom) returns PRECEDING when its
  * argument precedes `this`, so `c.compareDocumentPosition(top) & PRECEDING` is
@@ -175,14 +172,9 @@ export const Modal: React.FC<ModalProps> = ({ title, children, visibilityFilter 
     // APPEND (push), in mount order — the array is just the SET of live dialogs.
     //
     // Which dialog is "topmost" is decided by {@link topmostDialog} from DOM
-    // order, not by where this element sits in the array. (An earlier build used
-    // unshift, and one before that crowned `dialogStack[last]` on the belief that
-    // "visually topmost == last mounted". Both assumptions are false once chunk
-    // load order diverges from registry order: aar mounts first but is painted
-    // over cert, so mount order — in either direction — crowns the buried dialog.
-    // DOM order is the only signal that matches paint order. Pinned by the
-    // "later-in-DOM … mounted FIRST" case in Modal.test.tsx and the
-    // "sibling-slot dialog stack ordering" suite in modalLayerRegistry.)
+    // order, not by where this element sits in the array. The modal trap must
+    // follow the frontmost overlay even when its chunk resolved before a
+    // lower-priority dialog. The Modal and registry tests pin both contracts.
     if (container) dialogStack.push(container);
 
     return () => {

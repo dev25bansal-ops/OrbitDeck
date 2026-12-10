@@ -718,10 +718,11 @@ int main(int argc, char** argv) {
     std::printf("       this engine snaps mu and the current in a single step.\n");
     std::printf("    2. noise  -- TS adds a seeded +/-0.04 A band to RW-2 current;\n");
     std::printf("       this engine maps friction to current deterministically.\n");
-    std::printf("  HASH STATUS: the C++ hash quoted in the README and the\n");
-    std::printf("  golden's header (8834ee2acbb4375e) was RE-MEASURED 2026-10-14\n");
-    std::printf("  with CMake 4.2.0 + GCC 16.2.0 (MinGW-w64), after nodal precession\n");
-    std::printf("  landed; G1-G5 still pass, G6 fails by value mismatch as designed.\n");
+    std::printf("  HASH STATUS: the current C++ hash (00fff8b8c443fbd3, MSVC\n");
+    std::printf("  14.44, re-measured 2026-11-25 post-TWIN-01; supersedes the\n");
+    std::printf("  2026-10-14 GCC/clang value 8834ee2acbb4375e) is recorded in\n");
+    std::printf("  the README measurement log and parity_golden.txt's header;\n");
+    std::printf("  G1-G5 still pass, G6 fails by value mismatch as designed.\n");
     std::printf("  OWNER DECISION REQUIRED: G6 is RED by value MISMATCH on purpose\n");
     std::printf("  and verify_twin exits non-zero in every run that enforces it\n");
     std::printf("  (the golden path is passed; ctest does this by default). The\n");

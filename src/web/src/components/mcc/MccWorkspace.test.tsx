@@ -176,9 +176,9 @@ describe('MccWorkspace — console tab bar', () => {
   it('every tab points aria-controls at its docked panel id', () => {
     mount();
     for (const id of CONSOLE_POSITION_IDS) {
-      expect(screen.getByTestId(`console-tab-${id}`).getAttribute('aria-controls')).toBe(
-        `mcc-console-${id}`,
-      );
+      const controlled = screen.getByTestId(`console-tab-${id}`).getAttribute('aria-controls');
+      expect(controlled).toBe(`mcc-tabpanel-${id}`);
+      expect(document.getElementById(controlled!)?.getAttribute('role')).toBe('tabpanel');
     }
   });
 });
@@ -329,7 +329,7 @@ describe('MccWorkspace — docked MissionTimeline track feed', () => {
 describe('MccWorkspace — docked / floating mode toggle', () => {
   it('defaults to DOCKED and renders the console grid, not the window shell', () => {
     mount();
-    expect(screen.getByTestId('wm-mode-toggle').textContent).toContain('DOCKED');
+    expect(screen.getByTestId('wm-mode-toggle').textContent).toContain('Docked layout');
     expect(screen.getByTestId('console-layout-stub')).toBeTruthy();
     expect(screen.queryByTestId('mcc-window-mode')).toBeNull();
     expect(screen.getByTestId('wm-mode-toggle').getAttribute('aria-pressed')).toBe('false');
@@ -354,7 +354,7 @@ describe('MccWorkspace — docked / floating mode toggle', () => {
     cleanup();
     // Remount: the toggle must come back already floating.
     mount();
-    expect(screen.getByTestId('wm-mode-toggle').textContent).toContain('WINDOWS');
+    expect(screen.getByTestId('wm-mode-toggle').textContent).toContain('Floating windows');
     expect(screen.getByTestId('mcc-window-mode')).toBeTruthy();
     expect(await screen.findByTestId('wm-shell-stub')).toBeTruthy();
   });
@@ -362,7 +362,10 @@ describe('MccWorkspace — docked / floating mode toggle', () => {
   it('withholds aria-controls in windows mode — the docked panel is not mounted', () => {
     mount();
     fireEvent.click(screen.getByTestId('wm-mode-toggle'));
-    expect(screen.getByTestId('console-tab-FLIGHT').getAttribute('aria-controls')).toBeNull();
+    for (const id of CONSOLE_POSITION_IDS) {
+      expect(screen.getByTestId(`console-tab-${id}`).getAttribute('aria-controls')).toBeNull();
+      expect(document.getElementById(`mcc-tabpanel-${id}`)).toBeNull();
+    }
   });
 });
 
@@ -395,9 +398,11 @@ describe('MccWorkspace — seat occupancy overlay', () => {
     expect(screen.getByTestId('console-tab-GNC').getAttribute('title')).toContain('SEAT FREE');
   });
 
-  it('names the active console in the status label', () => {
+  it('names the active console in the page heading and callsign label', () => {
     mount('SCIENCE');
     const main = screen.getByTestId('mcc-workspace');
-    expect(main.textContent).toContain('CONSOLE SCI');
+    const science = CONSOLE_POSITIONS.find((position) => position.id === 'SCIENCE')!;
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(science.title);
+    expect(main.textContent).toContain(`Mission control / ${science.callsign}`);
   });
 });

@@ -42,10 +42,9 @@
  * containing block's PADDING box. They are now derived from the same props as
  * the geometry, so this file has one coordinate system and the leftover host
  * obligation is a single pure translation rather than an ambiguous mixture.
- * That translation is real and unfixed: StripChart's card is
- * `px-2 pt-1.5 pb-2 border` (9 px left of the canvas, not `relative`), so any
- * mount must supply a positioned wrapper with ZERO padding and ZERO border
- * around the canvas itself. `plotTopPx` can carry a vertical inset; there is no
+ * StripChart supplies a positioned wrapper with zero padding and zero border
+ * around the canvas itself; its outer padded wrapper is not positioned.
+ * `plotTopPx` can carry a vertical inset; there is no
  * horizontal counterpart, so a padded wrapper misplaces every marker and every
  * hit rect by that pad-left for a reason no test here can see (jsdom does no
  * layout). Fixing it properly is a StripChart change, not a change to this file.
@@ -221,9 +220,16 @@ export const StripAnnotationLayer: React.FC<StripAnnotationLayerProps> = ({
                 // then renders against a moved leader line. Key on the identity
                 // of the annotation instead.
                 <g key={ann.id ?? `${spec.id}:${ann.tMs}:${ann.label}`}>
-                  <circle cx={PAD_L} cy={y} r={3} fill={spec.color} stroke="#0b1220" strokeWidth={1} />
-                  <line x1={PAD_L + 3} y1={y} x2={widthPx - PAD_R} y2={y} stroke={spec.color} strokeWidth={1} strokeDasharray="2 2" />
-                  <text x={PAD_L + 7} y={y - 4} fill={spec.color} fontSize={9} fontFamily="ui-monospace, monospace">
+                  <line x1={PAD_L} y1={y} x2={widthPx - PAD_R} y2={y} stroke={spec.color} strokeWidth={1} strokeDasharray="4 3" />
+                  <circle cx={PAD_L} cy={y} r={4} fill="var(--color-mcc-void)" stroke={spec.color} strokeWidth={2} />
+                  <text
+                    x={PAD_L + 10}
+                    y={Math.max(y - 6, plotTopPx + lane * laneHeight + 13)}
+                    className="fill-mcc-text stroke-mcc-void font-sans text-xs font-semibold"
+                    strokeWidth={4}
+                    strokeLinejoin="round"
+                    paintOrder="stroke"
+                  >
                     {ann.label}
                   </text>
                 </g>

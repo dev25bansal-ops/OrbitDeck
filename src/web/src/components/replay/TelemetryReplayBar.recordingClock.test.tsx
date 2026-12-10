@@ -160,7 +160,18 @@ describe('MCC R-TR-1: the replay playhead drives the recording clock', () => {
     expect(getRecordingClock()).toBe(10);
   });
 
-  it('mounting mid-playback syncs the clock immediately (a recording loaded while parked)', () => {
+  it('loading a recording while already parked syncs without moving the playhead', () => {
+    const h = mount({ isLive: false, playbackIndex: 10 });
+    act(loadFixture);
+
+    expect(h.onSeek).not.toHaveBeenCalled();
+    expect(getRecordingClock()).toBe(10);
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(ingestOne(1_700_000_000_000));
+    expect(rec.getSeries('eps-bus-v')[0]!.value).toBe(24.5);
+  });
+
+  it('mounting mid-playback with a recording already loaded syncs the clock immediately', () => {
     loadFixture();
     mount({ isLive: false, playbackIndex: 10 });
 

@@ -45,6 +45,8 @@ function requireCampaign(): Campaign {
 /** ENH-03: the runner only injects faults + reads the last alarm count; the
  *  transport-backed proxy (twinStore.twin) satisfies both in worker mode. */
 interface CampaignRunnerProps {
+  /** ModalLayer owns the role and focus when this tool is hosted there. */
+  hostedByModal?: boolean;
   twinRef: React.MutableRefObject<{
     injectFault: (f: string, i: number, params?: InjectParams) => void;
     clearAllFaults: () => void;
@@ -59,7 +61,7 @@ interface CampaignRunnerProps {
  * Chains scenarios/adcs/*.yaml via CampaignOrchestrator, auto-injects faults, produces AAR
  * with seniorBaselineComparison (expert 95s vs avg 165s) and GroundPassPlanner SGP4 passes.
  */
-export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, onClose }) => {
+export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, onClose, hostedByModal = false }) => {
   const headingId = useId();
   const orchestratorRef = useRef<CampaignOrchestrator | null>(null);
   const mountedRef = useRef(true);
@@ -193,49 +195,63 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel border border-mcc-line-strong max-w-5xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
+    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
+      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface bg-mcc-panel max-w-5xl w-full h-[min(86dvh,52rem)] min-w-0 flex flex-col overflow-hidden text-sm">
+        <div className="od-dialog-header px-4 sm:px-6 py-4 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info shrink-0">
+            <div className="mcc-inset p-2.5 text-mcc-info shrink-0 hidden sm:block">
               <Satellite className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 id={headingId} className="text-sm font-bold text-mcc-text">{campaign.title}</h2>
-              <p className="text-[11px] text-mcc-dim">{campaign.campaign_id} • {campaign.scenarios.length} scenarios • {campaign.spacecraft} • AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s{campaign.aar_baseline.basis ? ' (planning estimate)' : ''}</p>
+              <h2 id={headingId} className="text-xl font-semibold leading-tight text-mcc-text">{campaign.title}</h2>
+              <p className="mt-1 text-[13px] text-mcc-dim">{campaign.spacecraft} · {campaign.scenarios.length} scenarios · <span className="font-mono break-all">{campaign.campaign_id}</span></p>
+              <p className="mt-1 text-[13px] text-mcc-dim">AAR expert {campaign.aar_baseline.expert_time_seconds}s vs avg {campaign.aar_baseline.average_operator_time_seconds}s{campaign.aar_baseline.basis ? ' (planning estimate)' : ''}</p>
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close campaign runner" className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent">
+          <button onClick={onClose} aria-label="Close campaign runner" className="od-icon-button shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-          <div className="w-full md:w-7/12 border-b md:border-b-0 md:border-r border-mcc-line p-4 md:overflow-y-auto space-y-2 bg-mcc-void/60">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
+        <div className="flex-1 min-h-0 grid md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] overflow-y-auto overscroll-contain">
+          <div className="min-w-0 border-b md:border-b-0 md:border-r border-mcc-line p-4 sm:p-6 space-y-5">
+            <div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-base font-semibold">Rehearsal sequence</h3>
+                <span className="flex items-center gap-1.5 text-[13px] text-mcc-dim">
+                  <Clock className="size-4" aria-hidden="true" />
+                  {progress?.completed.length ?? 0}/{campaign.scenarios.length} completed
+                </span>
+              </div>
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-mcc-line" aria-hidden="true">
+                <div className="h-full bg-mcc-info" style={{ width: `${100 * (progress?.completed.length ?? 0) / Math.max(1, campaign.scenarios.length)}%` }} />
+              </div>
+            </div>
+            <div role="group" aria-label="Campaign playback" className="flex flex-wrap items-center gap-2">
               <button
                 onClick={handleStart}
                 disabled={isStartDisabled}
-                className={`px-3 py-1.5 text-[11px] font-bold border flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${isStartDisabled ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-info hover:bg-mcc-info/90 text-mcc-void border-mcc-info'}`}
+                className={`od-control ${!isStartDisabled ? 'od-control-primary' : ''}`}
               >
                 <Play className="w-3.5 h-3.5" />
                 <span>Start Campaign</span>
               </button>
-              <button onClick={handlePause} disabled={!isRunning} className={`px-3 py-1.5 text-[11px] font-bold border flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${!isRunning ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-caution hover:bg-mcc-caution/90 text-mcc-void border-mcc-caution'}`}>
+              <button onClick={handlePause} disabled={!isRunning} className="od-control">
                 <Pause className="w-3.5 h-3.5" />
                 <span>Pause</span>
               </button>
-              <button onClick={handleResume} disabled={isResumeDisabled} className={`px-3 py-1.5 border text-[11px] font-bold flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${isResumeDisabled ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border-mcc-line-strong'}`}>
+              <button onClick={handleResume} disabled={isResumeDisabled} className={`od-control ${!isResumeDisabled ? 'od-control-primary' : ''}`}>
                 <Play className="w-3.5 h-3.5" />
                 <span>Resume</span>
               </button>
-              <button onClick={handleCompleteCurrent} disabled={!canCompleteCurrent} className={`px-3 py-1.5 text-[11px] font-bold border flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${!canCompleteCurrent ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-nominal hover:bg-mcc-nominal/90 text-mcc-void border-mcc-nominal'}`}>
+              <button onClick={handleCompleteCurrent} disabled={!canCompleteCurrent} className={`od-control ${isRunning && canCompleteCurrent ? 'od-control-primary' : ''}`}>
                 <Award className="w-3.5 h-3.5" />
                 <span>Complete Current (AAR)</span>
               </button>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 rounded-lg border border-mcc-line bg-mcc-void/50 p-1.5">
               {/* W59: `idx` is Array.map's positional contract; rows are keyed/ordered by
                   sc.at + sc.scenario_id, not by index. This is a JSX comment container —
                   a bare `//` line in children position is NOT a comment, it compiles to a
@@ -245,21 +261,24 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
                 const isCurrent = !isCompleted && !isCampaignComplete && current?.at === sc.at;
                 const aar = progress?.completed.find((c) => c.scenario.at === sc.at)?.aar;
                 return (
-                  <div key={sc.at + sc.scenario_id} className={`p-2.5 border text-[11px] flex flex-wrap items-center justify-between gap-2 ${isCompleted ? 'bg-mcc-nominal/10 border-mcc-nominal/40 text-mcc-text' : isCurrent ? 'bg-mcc-info/15 border-mcc-info/50 ring-1 ring-mcc-info/40 text-mcc-text' : 'bg-mcc-panel border-mcc-line text-mcc-dim'}`}>
-                    <div>
-                      <span className="font-bold text-mcc-info">{sc.at}</span> — {sc.title}
-                      <div className="text-[10px] text-mcc-dim">
+                  <div key={sc.at + sc.scenario_id} className={`rounded-md p-3 border-l-2 text-[13px] grid gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start ${isCompleted ? 'bg-mcc-nominal/10 border-mcc-nominal/40 text-mcc-text' : isCurrent ? 'bg-mcc-panel2 border-mcc-info text-mcc-text' : 'bg-mcc-panel border-mcc-line text-mcc-dim'}`}>
+                    <div className="min-w-0 break-words">
+                      <div className="flex flex-wrap items-baseline gap-x-2 font-semibold">
+                        <span className="font-mono text-[12px] text-mcc-info">{sc.at}</span>
+                        <span>{sc.title}</span>
+                      </div>
+                      <div className="mt-1 text-[13px] text-mcc-dim">
                         {sc.scenario_id ? `${sc.scenario_id} • ` : ''}{sc.inject.fault} • {sc.fdir_phase} • {sc.time_limit_s}s{sc.pass ? ` • GS ${sc.pass.station} ${sc.pass.aos}→${sc.pass.los} maxEl ${sc.pass.max_elevation_deg}°` : ''}{sc.aar_briefing ? ' • AAR Briefing' : ''}
                       </div>
                     </div>
-                    <div className="text-right">
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${isCompleted ? (aar?.status === 'Recovered' ? 'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/40' : 'bg-mcc-critical/15 text-mcc-critical border border-mcc-critical/40') : isCurrent ? 'bg-mcc-info/15 text-mcc-info border border-mcc-info/40' : 'bg-mcc-panel2 text-mcc-dim border border-mcc-line'}`}>{isCompleted ? (aar?.status ?? 'Completed') : isCurrent ? 'RUNNING' : 'PENDING'}</span>
+                    <div className="lg:text-right max-w-44">
+                      <span className={`text-[13px] px-2 py-0.5 rounded font-semibold ${isCompleted ? (aar?.status === 'Recovered' ? 'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/40' : 'bg-mcc-critical/15 text-mcc-critical border border-mcc-critical/40') : isCurrent ? 'bg-mcc-info/15 text-mcc-info border border-mcc-info/40' : 'bg-mcc-panel2 text-mcc-dim border border-mcc-line'}`}>{isCompleted ? (aar?.status ?? 'Completed') : isCurrent ? 'Running' : 'Pending'}</span>
                       {/* W59 (ISS-14): both campaign baseline surfaces carry the
                           record's own basis qualifier. This row and the AAR log line
                           below print the SAME planning-estimate figure the debrief
                           panel benchmarks against, so they must not be quieter about
                           what it is than the panel is. */}
-                      {aar && <div className="text-[10px] text-mcc-dim">Score {aar.score?.toFixed(0) ?? '—'} • {aar.durationSeconds?.toFixed(1) ?? '—'}s vs expert {aar.seniorBaselineComparison?.expertTimeSeconds ?? '—'}s {baselineQualifier(aar.seniorBaselineComparison?.basis)}</div>}
+                      {aar && <div className="mt-1 text-[13px] text-mcc-dim">Score {aar.score?.toFixed(0) ?? '—'} • {aar.durationSeconds?.toFixed(1) ?? '—'}s vs expert {aar.seniorBaselineComparison?.expertTimeSeconds ?? '—'}s {baselineQualifier(aar.seniorBaselineComparison?.basis)}</div>}
                     </div>
                   </div>
                 );
@@ -267,15 +286,18 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
             </div>
           </div>
 
-          <div className="w-full md:w-5/12 p-4 bg-mcc-panel md:overflow-y-auto space-y-3">
-            <div className="p-3 mcc-inset font-mono text-[11px] text-mcc-nominal h-48 overflow-y-auto">
-              {log.length === 0 ? <span className="text-mcc-faint">Campaign log — scenario injects and AARs will appear here</span> : log.map((l, i) => <div key={i}>{l}</div>)}
+          <div className="min-w-0 p-4 sm:p-6 space-y-5 bg-mcc-panel">
+            <div>
+              <h3 className="mb-3 text-base font-semibold">Run log</h3>
+              <div role="region" aria-label="Campaign log" tabIndex={0} className="mcc-inset h-48 overflow-y-auto break-words p-3 font-mono text-[13px] text-mcc-text focus-visible:outline-mcc-accent">
+                {log.length === 0 ? <span className="text-mcc-faint">Campaign log — scenario injects and AARs will appear here</span> : log.map((l, i) => <div key={i}>{l}</div>)}
+              </div>
             </div>
-            <div className="p-3 bg-mcc-caution/10 border border-mcc-caution/40 text-[11px] text-mcc-text">
-              <span className="font-bold text-mcc-caution block mb-1">GroundPassPlanner — SGP4 predicted passes (advanced §5)</span>
+            <div className="border-t border-mcc-line pt-4 text-[13px] text-mcc-dim break-words">
+              <span className="font-semibold text-mcc-text block mb-1">GroundPassPlanner — SGP4 predicted passes (advanced §5)</span>
               <span>Next passes computed via <code className="mcc-inset px-1 text-mcc-text">predictPasses(tle, station, window)</code> — see `utils/groundPassPlanner.ts`. Campaign YAML pass fields are pre-computed examples; live planner recomputes for actual TLE epoch.</span>
             </div>
-            <div className="p-3 bg-mcc-panel2 border border-mcc-line text-[11px] text-mcc-dim">
+            <div className="border-t border-mcc-line pt-4 text-[13px] text-mcc-dim break-words">
               <span className="font-bold text-mcc-text block mb-1">AAR Senior Baseline</span>
               {/* W59 (ISS-14): three fixes to one stale line.
 
@@ -303,15 +325,11 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
           </div>
         </div>
 
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[10px] text-mcc-dim">
+        <div className="px-4 sm:px-6 py-3 border-t border-mcc-line text-[12px] text-mcc-dim break-words">
           {/* A11 MINOR-3: honest provenance — this runner never reads the YAML at runtime;
               it executes the bundled JSON whose parity with the YAML is pinned by
               tests/unit/campaignYamlParity.test.ts. */}
           <span>Campaign source of truth: <code className="mcc-inset px-1.5 py-0.5 text-mcc-text">campaigns/pslv-c59.yaml</code> • this runner executes the bundled JSON, compiled from campaigns/pslv-c59.yaml (parity pinned in CI) • Compressed 12h→120s</span>
-          <span className="flex items-center space-x-1">
-            <Clock className="w-3 h-3" />
-            <span>{progress?.completed.length ?? 0}/{campaign.scenarios.length} completed</span>
-          </span>
         </div>
       </div>
     </div>

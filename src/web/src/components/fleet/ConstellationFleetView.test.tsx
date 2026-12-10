@@ -162,8 +162,8 @@ describe('ConstellationFleetView — telemetry status mapping and fallback state
     }
 
     const activeFilter = screen.getByRole('button', { name: 'ALL' });
-    expect(activeFilter.className).toContain('bg-mcc-info');
-    expect(activeFilter.className).toContain('text-mcc-void');
+    expect(activeFilter.getAttribute('aria-pressed')).toBe('true');
+    expect(activeFilter.classList.contains('od-control-primary')).toBe(true);
     expect(activeFilter.className).toContain('focus-visible:ring-mcc-accent');
 
     expect(container.querySelector('.grid-cols-1.sm\\:grid-cols-2.lg\\:grid-cols-4')).not.toBeNull();

@@ -4,17 +4,16 @@
  * A compact console readout of upcoming ground-station passes fed from
  * utils/passLut computePasses() output. Columns: STATION | AOS (T+ MET and
  * UTC clock) | DUR | MAX EL. Rows are sorted AOS-ascending; passes already in
- * progress are highlighted with a live NOW marker, the next three upcoming
- * rows carry a nominal-green left rail, and past passes dim out.
+ * progress carry a steady Now marker, upcoming rows can be highlighted,
+ * and past passes use supporting text contrast.
  *
  * Presentational + snapshot-only: "now" is Date.now() at render time (no
  * internal timer — the parent re-renders on its own cadence).
  *
  * A11y: the strip exposes real table semantics — role="table" with an
  * accessible name, a header row of columnheaders, and a rowgroup of
- * role="row"/role="cell" entries. Status stays non-colour-only: the NOW row
- * carries a labelled role="img" dot, other rows carry PAST/UPCOMING as
- * sr-only text.
+ * role="row"/role="cell" entries. Status is always visible as text, and the
+ * Now row's marker keeps its explicit accessible name.
  *
  * INTERACTIVITY (decided, GT-09): focusable, activating rows were removed.
  * Each row previously dispatched 'orbitdeck:pass-lut-row-activate' on
@@ -68,6 +67,16 @@ export interface PassLutTableProps {
   className?: string;
 }
 
+// Rem-based tracks keep sans headings aligned with mono values. The duration
+// track fits HH:MM:SS; even extended station codes can wrap without clipping.
+const passTracks = (showMet: boolean): string =>
+  showMet
+    ? 'minmax(3rem,1fr) 5rem 4.25rem 3.75rem 3.25rem 3.5rem'
+    : 'minmax(3rem,1fr) 4.25rem 3.75rem 3.25rem 3.5rem';
+const passWidth = (showMet: boolean): string => showMet ? 'min-w-[27rem]' : 'min-w-[21.5rem]';
+const passGrid = (showMet: boolean): string =>
+  `grid items-center gap-x-2 border-l-2 px-3 ${passWidth(showMet)}`;
+
 const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) => {
   const isNow = row.status === 'now';
   const isPast = row.status === 'past';
@@ -78,28 +87,18 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
       data-testid={`lut-row-${row.stationId}-${row.aosMs}`}
       data-status={row.status}
       role="row"
-      className={`grid min-w-[35ch] items-center gap-2 px-2 py-1 font-mono text-[10px] tabular-nums border-l-2 ${
+      className={`${passGrid(showMet)} py-2 font-mono text-xs tabular-nums ${
         isNow
-          ? 'bg-mcc-panel2 border-l-mcc-nominal text-mcc-text'
+          ? 'border-l-mcc-nominal bg-mcc-panel2 text-mcc-text'
           : isPast
-            ? 'border-l-transparent text-mcc-dim opacity-45'
+            ? 'border-l-transparent text-mcc-dim'
             : nextHighlight
               ? 'border-l-mcc-nominal text-mcc-text'
-              : 'border-l-transparent text-mcc-text/80'
+              : 'border-l-transparent text-mcc-text'
       }`}
-      style={{
-        // minmax(0,1fr) for the station column: a fixed 5.5ch could not
-        // shrink, so on a narrow wall tile the row overflowed its cell and
-        // the station code was clipped. The time columns stay fixed because
-        // they are fixed-width by nature. GT-04: Dur is 8ch, not 5ch —
-        // formatDurationHms emits MM:SS below an hour but HH:MM:SS (8 chars)
-        // for a pass >= 1 h, which a 5ch track clipped.
-        gridTemplateColumns: showMet
-          ? 'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch'
-          : 'minmax(0,1fr) 9ch 8ch 5ch 3ch',
-      }}
+      style={{ gridTemplateColumns: passTracks(showMet) }}
     >
-      <span role="cell" className="font-bold tracking-wide">
+      <span role="cell" className="min-w-0 wrap-anywhere font-semibold">
         {row.stationLabel}
       </span>
       {showMet && (
@@ -114,19 +113,19 @@ const LutLine: React.FC<{ row: LutRow; showMet: boolean }> = ({ row, showMet }) 
       <span role="cell" className="text-right">
         {row.elevationLabel}°
       </span>
-      <span role="cell" className="text-right">
-        {/* A11y: status must not be colour-only, and an aria-label on a
-            role-less span is dropped by AT — so the NOW dot carries a real
-            role and the other rows carry the status word as text. */}
+      <span role="cell" className="text-right font-sans text-xs">
         {isNow ? (
           <span
             data-testid="lut-now-marker"
             role="img"
-            className="inline-block w-2 h-2 rounded-full bg-mcc-nominal animate-pulse motion-reduce:animate-none"
+            className="inline-flex items-center gap-1.5 font-semibold text-mcc-nominal"
             aria-label="pass in progress"
-          />
+          >
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
+            Now
+          </span>
         ) : (
-          <span className="sr-only">{isPast ? 'PAST' : 'UPCOMING'}</span>
+          <span className="text-mcc-dim">{isPast ? 'Past' : 'Upcoming'}</span>
         )}
       </span>
     </div>
@@ -164,52 +163,46 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
       data-testid="pass-lut-table"
       role="table"
       aria-label="Ground station pass look-up table"
-      className={`mcc-panel overflow-x-auto ${className}`}
+      className={`mcc-panel min-w-0 max-w-full max-h-64 overflow-x-auto overflow-y-auto ${className}`}
     >
       <div
         role="row"
-        className="grid min-w-[35ch] items-center gap-2 px-2 py-1 border-b border-mcc-line mcc-label"
-        style={{
-          // minmax(0,1fr) for the station column: a fixed 5.5ch could not
-        // shrink, so on a narrow wall tile the row overflowed its cell and
-        // the station code was clipped. The time columns stay fixed because
-        // they are fixed-width by nature. GT-04: Dur is 8ch (HH:MM:SS).
-        gridTemplateColumns: showMet
-          ? 'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch'
-          : 'minmax(0,1fr) 9ch 8ch 5ch 3ch',
-        }}
+        className={`${passGrid(showMet)} sticky top-0 z-10 border-l-transparent border-b border-mcc-line bg-mcc-panel2 py-2 text-xs font-semibold text-mcc-dim`}
+        style={{ gridTemplateColumns: passTracks(showMet) }}
       >
         <span role="columnheader">Station</span>
         {showMet && <span role="columnheader">AOS T+</span>}
         <span role="columnheader">AOS UTC</span>
         <span role="columnheader" className="text-right">
-          Dur
+          Duration
         </span>
         <span role="columnheader" className="text-right">
-          Max El
+          Peak elev.
         </span>
-        <span role="columnheader" />
+        <span role="columnheader" className="text-right">Status</span>
       </div>
 
       {rows.length === 0 ? (
-        /* Not a data row — no cells — so it stays a plain labelled block
-           inside the table rather than a role="row" AT would try to map.
-           GT-07: the two empty facts read differently. A caller that had a
-           usable track computed an EMPTY SKY over it; a caller with no
-           usable track (cold/degenerate frame — the GT-05 empty-track face)
-           has nothing to compute over at all. The third wording is for a
-           caller that did not say which (the pre-GT-07 neutral text). */
-        <div className="px-2 py-3 font-mono text-[10px] text-mcc-dim" data-testid="lut-empty">
-          {trackAvailable === undefined
-            ? 'NO PASSES COMPUTED'
-            : trackAvailable
-              ? 'NO PASSES IN WINDOW'
-              : 'NO TRACK DATA'}
+        <div className="px-3 py-3">
+          <p className="text-[13px] font-semibold text-mcc-text" data-testid="lut-empty">
+            {trackAvailable === undefined
+              ? 'No passes computed'
+              : trackAvailable
+                ? 'No passes in window'
+                : 'No track data'}
+          </p>
+          <p className="mt-0.5 text-xs text-mcc-dim">
+            {trackAvailable === undefined
+              ? 'No prediction is available.'
+              : trackAvailable
+                ? 'No station has a predicted contact in this window.'
+                : 'Pass predictions need a ground track.'}
+          </p>
         </div>
       ) : (
         <div
           role="rowgroup"
-          className="min-w-[35ch] max-h-56 overflow-y-auto divide-y divide-mcc-line/40"
+          className={`${passWidth(showMet)} divide-y divide-mcc-line`}
         >
           {rows.map((row) => (
             <LutLine key={`${row.stationId}-${row.aosMs}`} row={row} showMet={showMet} />

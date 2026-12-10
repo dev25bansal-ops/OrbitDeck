@@ -60,19 +60,22 @@ export function channelStatusSummary(
 /**
  * CORRECTNESS (F6): what the header's lap figure may claim.
  *
- * The header printed the shared `{windowS}` while every chart below is rendered
+ * Report the chart's sweep duration, not the default when channels override it.
+ * A mixed bank has no single sweep duration.
+ *
+ * The header prints the shared `{windowS}` while every chart below is rendered
  * with `ch.windowS ?? windowS` — so a single channel overriding its sweep made
  * the panel ADVERTISE a lap no chart in it was drawing. The operator reads that
  * figure to size the time span in front of them, so a wrong one is a fabricated
  * reading on the one number the panel states about itself.
  *
  * A mixed bank (some channels on `windowS`, some overriding) has no single true
- * figure, so it says `MIXED` rather than picking one and hoping. One lap across
- * the bank reports that lap.
+ * figure, so it says 'Mixed sweep durations' rather than picking one and
+ * hoping. One lap across the bank reports that lap.
  */
 export function lapCaption(channels: readonly StripChannel[], windowS: number): string {
-  if (channels.length === 0) return `${windowS}s LAP`;
+  if (channels.length === 0) return `${windowS} s sweep`;
   const laps = new Set(channels.map((ch) => ch.windowS ?? windowS));
-  if (laps.size > 1) return 'MIXED LAP';
-  return `${[...laps][0]}s LAP`;
+  if (laps.size > 1) return 'Mixed sweep durations';
+  return `${[...laps][0]} s sweep`;
 }

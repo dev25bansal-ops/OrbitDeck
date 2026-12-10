@@ -7,10 +7,8 @@
  * ?view=adopt, and ?view=adopt&section=<slug> opens a section directly — the
  * same deep-link contract ENH-02 established for groundtrack/mcc/wall).
  *
- * Layout mirrors MccWorkspace's shape (left rail, scrolling body, right rail)
- * so the adoption surface feels like the same product rather than a bolted-on
- * brochure. All copy comes from build-time markdown in ./content, so a
- * correction is a content edit, never a JSX edit.
+ * The guide keeps its navigation, reading column and evidence in one scrolling
+ * document. Section bodies come from build-time markdown.
  */
 import React, { Suspense, useMemo, useState } from 'react';
 import { RouteErrorBoundary } from '../ErrorBoundary/RouteErrorBoundary';
@@ -70,6 +68,7 @@ export const AdoptionWorkspace: React.FC = () => {
   const [audience, setAudience] = useState<AdoptionAudience>('universities');
   const [activeSlug, setActiveSlug] = useState<string>(initialSlug);
   const [showLimits, setShowLimits] = useState(false);
+  const articleRef = React.useRef<HTMLElement>(null);
 
   const path = useMemo(() => adoptionPathFor(audience === 'both' ? 'universities' : audience), [audience]);
   const active: AdoptionSection | undefined = useMemo(
@@ -103,11 +102,17 @@ export const AdoptionWorkspace: React.FC = () => {
     return () => window.removeEventListener('popstate', sync);
   }, []);
 
+  const revealArticle = () => {
+    articleRef.current?.focus({ preventScroll: true });
+    articleRef.current?.scrollIntoView?.({ block: 'start' });
+  };
+
   // Keep the deep link in step with the live selection (ENH-02's contract):
   // replaceState, never a navigation, so the back button is untouched.
   const selectSlug = (slug: string) => {
     setActiveSlug(slug);
     setShowLimits(false);
+    revealArticle();
     try {
       const params = new URLSearchParams(window.location.search);
       params.set('view', 'adopt');
@@ -120,6 +125,7 @@ export const AdoptionWorkspace: React.FC = () => {
 
   const openLimits = () => {
     setShowLimits(true);
+    revealArticle();
     try {
       const params = new URLSearchParams(window.location.search);
       params.set('view', 'adopt');
@@ -131,210 +137,182 @@ export const AdoptionWorkspace: React.FC = () => {
   };
 
   return (
-    <main className="flex-1 min-h-0 flex flex-col bg-mcc-void" id="main-content">
-      {/* ── audience switch ────────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-mcc-line bg-mcc-panel">
-        <div className="flex items-center space-x-2">
-          <span className="text-[12px] leading-tight uppercase tracking-wider text-mcc-dim font-bold">Adopt OrbitDeck</span>
-          <div className="flex bg-mcc-void rounded-lg p-0.5 border border-mcc-line">
-            {ADOPTION_AUDIENCES.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => setAudience(a.id)}
-                aria-pressed={audience === a.id}
-                className={`px-2.5 py-0.5 rounded-md text-[12px] leading-tight font-mono flex items-center space-x-1 transition ${
-                  audience === a.id
-                    ? 'bg-mcc-accent text-mcc-void font-bold shadow-sm'
-                    : 'text-mcc-dim hover:text-mcc-text'
-                }`}
-              >
-                <AudienceIcon audience={a.id} className="w-3 h-3" />
-                <span>{a.id === 'universities' ? 'University' : 'Mission team'}</span>
-              </button>
-            ))}
+    <main className="od-public min-h-0 min-w-0 flex-1 overflow-y-auto bg-brief-paper text-brief-ink [color-scheme:light]" id="main-content">
+      <div className="border-b border-brief-line bg-brief-sheet">
+        <div className="mx-auto flex max-w-[92rem] flex-wrap items-end justify-between gap-5 px-4 py-6 sm:px-8 lg:py-8">
+          <div className="max-w-xl">
+            <p className="font-display text-3xl font-semibold tracking-tight">Adopt OrbitDeck</p>
+            <p className="mt-1.5 text-base leading-relaxed text-brief-muted">
+              A practical guide to evaluating, deploying and rehearsing with OrbitDeck.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button type="button" onClick={openLimits} aria-current={showLimits ? 'true' : undefined} className="od-public-button">
+              <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+              Limits register
+            </button>
+            <button type="button" onClick={() => openModalId('fmeca')} className="od-public-button od-public-primary">
+              <ClipboardCheck className="size-4 shrink-0" aria-hidden="true" />
+              Map your FMECA
+            </button>
           </div>
         </div>
-        {/* The FMECA intake needs a permanent home. It is reached from the
-            cold-entry banner, but that banner persists dismissal — so without
-            this button a visitor who dismissed the banner (or who came straight
-            to ?view=adopt from a shared link) could never reach the product's
-            strongest first-contact asset again. It sits beside the limits
-            register because both are honesty surfaces: one lists what the
-            product does not do, the other maps YOUR failure modes onto what it
-            does. Deliberately not in the header nav strip — this is an
-            evaluation surface, not a tool an operator needs mid-flight. */}
-        <button
-          onClick={() => openModalId('fmeca')}
-          className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[12px] leading-tight font-bold bg-mcc-accent/15 border border-mcc-accent/50 text-mcc-info hover:bg-mcc-accent/25 transition"
-        >
-          <ClipboardCheck className="w-3.5 h-3.5" />
-          <span>Map your FMECA</span>
-        </button>
-        <button
-          onClick={openLimits}
-          className="flex items-center space-x-1 px-2.5 py-1 rounded-lg text-[12px] leading-tight font-bold bg-mcc-caution/15 border border-mcc-caution/50 text-amber-300 hover:bg-mcc-caution/25 transition"
-        >
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>Limits register</span>
-        </button>
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-        {/* ── left rail: the path ─────────────────────────────────────── */}
+      <div className="mx-auto grid max-w-[92rem] gap-6 px-4 py-6 sm:px-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:items-start lg:gap-8 xl:grid-cols-[16rem_minmax(0,1fr)_14rem]">
         <nav
           aria-label="Adoption guide sections"
-          className="w-full md:w-72 shrink-0 border-b md:border-b-0 md:border-r border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-40 md:max-h-none"
+          className="min-w-0 rounded-lg border border-brief-line bg-brief-sheet lg:sticky lg:top-4"
         >
-          {ADOPTION_GROUPS.map((group) => {
-            const items = path.filter((s) => s.group === group.id);
-            if (items.length === 0) return null;
-            return (
-              <div key={group.id} className="space-y-1">
-                <div className="px-2 text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim">
-                  {group.title}
+          <div className="border-b border-brief-line p-4">
+            <h2 className="mb-3 text-base font-semibold">Guide sections</h2>
+            <div role="group" aria-label="Reading audience" className="flex flex-wrap gap-1 rounded-md bg-brief-tint p-1">
+              {ADOPTION_AUDIENCES.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setAudience(a.id)}
+                  aria-pressed={audience === a.id}
+                  className={`flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-sm leading-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark ${
+                    audience === a.id
+                      ? 'border-brief-line bg-brief-sheet font-semibold text-brief-mark'
+                      : 'border-transparent text-brief-muted hover:bg-brief-sheet hover:text-brief-ink'
+                  }`}
+                >
+                  <AudienceIcon audience={a.id} className="size-4 shrink-0" />
+                  <span>{a.id === 'universities' ? 'University' : 'Mission team'}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="max-h-48 overflow-y-auto divide-y divide-brief-line px-4 lg:max-h-[clamp(12rem,calc(100dvh-16rem),46rem)]">
+            {ADOPTION_GROUPS.map((group) => {
+              const items = path.filter((s) => s.group === group.id);
+              if (items.length === 0) return null;
+              return (
+                <div key={group.id} className="py-4">
+                  <h3 className="text-sm font-semibold">{group.title}</h3>
+                  <p className="mb-2 mt-1 text-sm leading-snug text-brief-muted">{group.blurb}</p>
+                  <ul className="space-y-0.5">
+                    {items.map((s) => {
+                      const isActive = !showLimits && s.slug === activeSlug;
+                      return (
+                        <li key={s.slug}>
+                          <button
+                            type="button"
+                            onClick={() => selectSlug(s.slug)}
+                            aria-current={isActive ? 'true' : undefined}
+                            className={`flex min-h-10 w-full items-start gap-2 rounded-md border-l-2 px-2 py-2 text-left text-sm leading-snug focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brief-mark ${
+                              isActive
+                                ? 'border-brief-mark bg-brief-tint font-semibold text-brief-mark'
+                                : 'border-transparent text-brief-ink hover:bg-brief-paper'
+                            }`}
+                          >
+                            <ChevronRight className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                            {s.title}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-                <p className="px-2 text-[12px] leading-tight text-mcc-dim leading-snug">{group.blurb}</p>
-                {items.map((s) => {
-                  const isActive = !showLimits && s.slug === activeSlug;
-                  return (
-                    <button
-                      key={s.slug}
-                      onClick={() => selectSlug(s.slug)}
-                      aria-current={isActive ? 'true' : undefined}
-                      className={`w-full text-left px-2 py-1.5 rounded-md flex items-start space-x-1.5 transition ${
-                        isActive
-                          ? 'bg-mcc-accent/20 border border-mcc-accent text-mcc-text font-bold'
-                          : 'text-mcc-dim hover:bg-mcc-panel2 border border-transparent'
-                      }`}
-                    >
-                      <ChevronRight className={`w-3 h-3 mt-0.5 shrink-0 ${isActive ? 'text-mcc-accent' : 'text-mcc-dim'}`} />
-                      <span className="text-[12px] leading-tight leading-snug">{s.title}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </nav>
 
-        {/* ── body ────────────────────────────────────────────────────── */}
-        <section className="flex-1 min-w-0 flex flex-col min-h-0">
-          <div className="flex-1 overflow-y-auto p-6 min-w-0">
-            <div className="max-w-prose mx-auto">
-              {!showLimits && active && (
-                <>
-                  <header className="mb-4 pb-3 border-b border-mcc-line">
-                    <div className="flex items-center space-x-2 text-[12px] leading-tight uppercase tracking-wider text-mcc-dim font-bold">
-                      <AudienceIcon audience={active.audience} className="w-3.5 h-3.5 text-mcc-accent" />
-                      <span>{ADOPTION_GROUPS.find((g) => g.id === active.group)?.title ?? active.group}</span>
-                    </div>
-                    <h1 className="font-display text-xl font-bold text-mcc-text mt-1">{active.title}</h1>
-                    <p className="text-xs text-mcc-dim mt-1">{active.summary}</p>
-                  </header>
-    <footer className="sr-only">Adoption guide</footer>
-                  <RouteErrorBoundary routeName={`/adopt/${active.slug}`}>
-                    <Suspense fallback={<div className="text-xs text-mcc-info animate-pulse">Loading section…</div>}>
-                      <AdoptionBody slug={active.slug} onNavigateSection={selectSlug} />
-                    </Suspense>
-                  </RouteErrorBoundary>
-                </>
-              )}
-
-              {!showLimits && !active && (
-                <div className="text-xs text-mcc-dim">
-                  <p className="mb-2 font-bold text-mcc-text">No adoption sections are installed in this build.</p>
-                  <p>
-                    The registry at <code className="text-mcc-info">src/web/src/data/adoption/adoptionRegistry.ts</code> is
-                    empty. Run <code className="text-mcc-info">npm run adoption:build</code> in{' '}
-                    <code className="text-mcc-info">src/web</code> to compile the section content, then rebuild.
-                  </p>
-                </div>
-              )}
-
-              {showLimits && (
-                <RouteErrorBoundary routeName="/adopt/limits">
-                  <Suspense fallback={<div className="text-xs text-mcc-info animate-pulse">Loading limits register…</div>}>
-                    <LimitsBody onNavigateSection={selectSlug} />
+        <article
+          ref={articleRef}
+          tabIndex={-1}
+          aria-label="Guide section"
+          className="min-w-0 scroll-mt-4 rounded-lg border border-brief-line bg-brief-sheet px-4 py-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brief-mark sm:p-8"
+        >
+          <div className="mx-auto min-w-0 max-w-[71ch] [overflow-wrap:anywhere]">
+            {!showLimits && active && (
+              <>
+                <header className="mb-6 border-b border-brief-line pb-6">
+                  <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-brief-mark">
+                    <AudienceIcon audience={active.audience} className="size-4 shrink-0" />
+                    <span>{ADOPTION_GROUPS.find((g) => g.id === active.group)?.title ?? active.group}</span>
+                  </div>
+                  <h1 className="font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{active.title}</h1>
+                  <p className="mt-3 text-lg leading-relaxed text-brief-muted">{active.summary}</p>
+                </header>
+                <footer className="sr-only">Adoption guide</footer>
+                <RouteErrorBoundary routeName={`/adopt/${active.slug}`}>
+                  <Suspense fallback={<p role="status" className="text-base text-brief-muted">Loading section…</p>}>
+                    <AdoptionBody slug={active.slug} onNavigateSection={selectSlug} />
                   </Suspense>
                 </RouteErrorBoundary>
-              )}
-            </div>
-          </div>
-        </section>
+              </>
+            )}
 
-        {/* ── right rail: what you get, and the evidence ──────────────── */}
-        <aside
-          aria-label="Section evidence"
-          className="w-full md:w-64 shrink-0 border-t md:border-t-0 md:border-l border-mcc-line bg-mcc-panel/50 overflow-y-auto p-3 space-y-4 max-h-40 md:max-h-none"
-        >
-          <div>
-            <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">
-              Who this site is for            </div>
-            <p className="text-[10.5px] text-mcc-dim leading-snug">
-              {ADOPTION_AUDIENCES.find((a) => a.id === audience)?.blurb}
-            </p>
-          </div>
-
-          {!showLimits && active && (
-            <div>
-              <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">
-                Grounded in
+            {!showLimits && !active && (
+              <div className="text-base leading-relaxed text-brief-muted">
+                <p className="mb-2 font-semibold text-brief-ink">No adoption sections are installed in this build.</p>
+                <p>
+                  The registry at <code className="text-brief-mark">src/web/src/data/adoption/adoptionRegistry.ts</code> is
+                  empty. Run <code className="text-brief-mark">npm run adoption:build</code> in{' '}
+                  <code className="text-brief-mark">src/web</code> to compile the section content, then rebuild.
+                </p>
               </div>
-              <ul className="space-y-1">
-                {active.evidence.map((e) => (
-                  <li key={e} className="text-[12px] leading-tight font-mono text-mcc-info break-all leading-snug">
-                    {e}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-[12px] leading-tight text-mcc-dim mt-2 leading-snug">
-                If a claim on this page is not backed by one of these files, it is a bug — please report it.
-              </p>
-            </div>
-          )}
+            )}
 
-          <div className="pt-2 border-t border-mcc-line">
-            <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">Repository</div>
-            <p className="text-[10.5px] text-mcc-dim leading-snug">
-              OrbitDeck is MIT-licensed. The licence grants the software rights; an account tier is about durable
-              identity, an organisation roster and retained records, not about permission to run it.
-            </p>
-            <a
-              href="https://github.com/dev25bansal-ops/OrbitDeck"
-              target="_blank"
-              rel="noreferrer noopener"
-              className="mt-1 inline-flex items-center space-x-1 text-[10.5px] text-mcc-info hover:text-mcc-text"
-            >
-              <ExternalLink className="w-3 h-3" />
-              <span>View source</span>
-            </a>
+            {showLimits && (
+              <RouteErrorBoundary routeName="/adopt/limits">
+                <Suspense fallback={<p role="status" className="text-base text-brief-muted">Loading limits register…</p>}>
+                  <LimitsBody onNavigateSection={selectSlug} />
+                </Suspense>
+              </RouteErrorBoundary>
+            )}
           </div>
+        </article>
 
-          {/* India-specific credibility, grounded in shipped data rather than a
-              marketing claim. `startup-strategy.md` §7 leans go-to-market on
-              IN-SPACe/ISTRAC adjacency; the console backs that up by shipping
-              real Indian operators as spacecraft models and the real ISTRAC
-              network as ground stations. A visitor cannot see that from the
-              guide, so it is stated here with the files that prove it — and
-              nothing beyond what those files contain. */}
-          <div className="pt-2 border-t border-mcc-line">
-            <div className="text-[12px] leading-tight uppercase tracking-wider font-bold text-mcc-dim mb-1">
-              Built around Indian operations
+        <aside aria-label="Section evidence" className="min-w-0 rounded-lg border border-brief-line bg-brief-tint px-4 text-sm leading-relaxed text-brief-muted lg:col-start-2 xl:col-start-auto">
+          <div className="divide-y divide-brief-line">
+            <div className="py-4">
+              <h2 className="mb-1.5 text-base font-semibold text-brief-ink">Who this site is for</h2>
+              <p>{ADOPTION_AUDIENCES.find((a) => a.id === audience)?.blurb}</p>
             </div>
-            <p className="text-[10.5px] text-mcc-dim leading-snug">
-              The console ships Indian spacecraft as selectable models (Pixxel
-              Firefly-01/02, GalaxEye Drishti-01, Dhruva P-30, ISRO IMS-1) and the
-              real ISTRAC ground network as its station list, so a team rehearses
-              against the operators and passes it actually flies.
-            </p>
-            <ul className="mt-1 space-y-1">
-              <li className="text-[10.5px] font-mono text-mcc-info break-all leading-snug">
-                src/web/src/sim/spacecraftModels.ts
-              </li>
-              <li className="text-[10.5px] font-mono text-mcc-info break-all leading-snug">
-                src/web/src/data/groundStations.ts
-              </li>
-            </ul>
+
+            {!showLimits && active && (
+              <div className="py-4">
+                <h2 className="mb-1.5 text-base font-semibold text-brief-ink">Grounded in</h2>
+                <ul className="space-y-1.5 font-mono text-[13px] text-brief-mark [overflow-wrap:anywhere]">
+                  {active.evidence.map((e) => <li key={e}>{e}</li>)}
+                </ul>
+                <p className="mt-2">If a claim on this page is not backed by one of these files, it is a bug — please report it.</p>
+              </div>
+            )}
+
+            <div className="py-4">
+              <h2 className="mb-1.5 text-base font-semibold text-brief-ink">Repository</h2>
+              <p>
+                OrbitDeck is MIT-licensed. The licence grants the software rights; an account tier is about durable
+                identity, an organisation roster and retained records, not about permission to run it.
+              </p>
+              <a
+                href="https://github.com/dev25bansal-ops/OrbitDeck"
+                target="_blank"
+                rel="noreferrer noopener"
+                className="mt-2 inline-flex min-h-8 items-center gap-1.5 font-semibold text-brief-mark underline underline-offset-4"
+              >
+                View source <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
+            </div>
+
+            <div className="py-4">
+              <h2 className="mb-1.5 text-base font-semibold text-brief-ink">Built around Indian operations</h2>
+              <p>
+                The console ships Indian spacecraft as selectable models (Pixxel Firefly-01/02, GalaxEye Drishti-01,
+                Dhruva P-30, ISRO IMS-1) and the real ISTRAC ground network as its station list, so a team rehearses
+                against the operators and passes it actually flies.
+              </p>
+              <ul className="mt-2 space-y-1.5 font-mono text-[13px] text-brief-mark [overflow-wrap:anywhere]">
+                <li>src/web/src/sim/spacecraftModels.ts</li>
+                <li>src/web/src/data/groundStations.ts</li>
+              </ul>
+            </div>
           </div>
         </aside>
       </div>

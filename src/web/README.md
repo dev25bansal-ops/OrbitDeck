@@ -20,10 +20,18 @@ npm run e2e            # Playwright chromium (specs/tests: health.json e2e field
 npm run lint           # oxlint
 ```
 
+To validate the exported satellite LOD models without rebuilding them, run
+`node scripts/export-satellite-lod1-glb.mjs` from this directory. This checks
+that the default scenes contain triangles and that LOD1 keeps all required
+nodes with no more than half of LOD0's triangles. Run the validator's own
+regressions with `node --test scripts/export-satellite-lod1-glb.test.mjs`.
+
 The server package lives at `../server` and must be running on
 `http://localhost:4000` for live sessions; see the repository root
 [`README.md`](../../README.md) and [`docs/installation.md`](../../docs/installation.md)
 for setup, environment variables and token minting.
+
+Design: [Flight Test design system](docs/design-system.md) · [surface coverage and browser checks](docs/design-coverage.md).
 
 Further documentation: [`docs/technical-stack.md`](../../docs/technical-stack.md),
 [`docs/salient-features.md`](../../docs/salient-features.md),

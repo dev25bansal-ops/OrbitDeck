@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import { XR, createXRStore, type XRStore } from '@react-three/xr';
 import { SatelliteState } from '../../types/satellite';
 import {
-  Eye, Zap, AlertTriangle, Layers, RotateCcw, Crosshair, Sun,
-  Thermometer, Navigation, Compass, Activity, Orbit, Glasses, Play
+  Eye, AlertTriangle, Layers, Sun, Thermometer, Navigation, Activity,
+  Orbit, Glasses, Play, Square
 } from 'lucide-react';
 import { webxrManager } from '../../utils/webxrManager';
 import { VoiceCommandExecutor } from '../../components/mcc/voiceUplink';
@@ -32,6 +32,12 @@ import {
   ORBIT_TIME_COMPRESSION_DEFAULT,
   ORBIT_TIME_COMPRESSION_OPTIONS,
   ORBIT_TIME_COMPRESSION_LABELS,
+  COLOR_SUN_VEC_AMBER,
+  COLOR_NADIR_VEC_SKY,
+  COLOR_VEL_VEC_GREEN,
+  COLOR_X_AXIS_RED,
+  COLOR_Y_AXIS_GREEN,
+  COLOR_Z_AXIS_BLUE,
   FOLLOW_MIN_DISTANCE,
   FOLLOW_TARGET_LERP_K,
   EARTH_GROUP_POSITION,
@@ -48,6 +54,7 @@ import {
   CINEMATIC_FLARE_SCALE,
   CINEMATIC_FLARE_MAX_OPACITY,
 } from './tuning';
+import './viewer.css';
 
 /**
  * W101 ECI follow-cam: lerps OrbitControls' target onto the satellite's world
@@ -94,6 +101,22 @@ interface Props {
 }
 
 type CameraPreset = 'default' | 'nadir' | 'solar' | 'adcs';
+
+const CAMERA_CONTROLS: { id: CameraPreset; label: string; description: string }[] = [
+  { id: 'default', label: 'Free', description: 'Camera: Free Orbit Preset' },
+  { id: 'nadir', label: 'Nadir', description: 'Camera: Nadir Earth-Facing Payload' },
+  { id: 'solar', label: 'Solar', description: 'Camera: Solar Array Wings' },
+  { id: 'adcs', label: 'ADCS', description: 'Camera: ADCS Reaction Wheel Bay' },
+];
+
+const qualityLabels = { safe: 'Safe', reduced: 'Reduced', full: 'Full' } as const;
+const shadingLabels = { standard: 'Standard', thermal: 'Thermal infrared', wireframe: 'CAD wireframe' } as const;
+const VECTOR_LEGEND = [
+  ['Sun', COLOR_SUN_VEC_AMBER], ['Nadir', COLOR_NADIR_VEC_SKY], ['Velocity', COLOR_VEL_VEC_GREEN],
+  ['Body X', COLOR_X_AXIS_RED], ['Body Y', COLOR_Y_AXIS_GREEN], ['Body Z', COLOR_Z_AXIS_BLUE],
+] as const;
+const xrCapabilityText = (supported: boolean | null, active: boolean) =>
+  active ? 'Session active' : supported === null ? 'Checking support…' : supported ? 'Support detected' : 'Unavailable in this browser';
 
 /** Audit 2.1a: pending ECI->LVLH zoom re-clamp request. When the user
  *  returns to LVLH while zoomed past LVLH_MAX_DISTANCE, the clamp is
@@ -318,122 +341,97 @@ const AttitudeCompass: React.FC = React.memo(function AttitudeCompass() {
   const deg = (v: number | undefined): string =>
     v === undefined || !Number.isFinite(v) ? '·' : v.toFixed(2);
   return (
-    <div className="flex items-center space-x-2 bg-mcc-void/88 backdrop-blur-md px-3 py-1.5  border border-mcc-line text-[11px] font-mono text-mcc-text shadow-md pointer-events-auto flex-shrink-0">
-      <div className="flex items-center space-x-1">
-        <span className="text-mcc-dim">R:</span>
-        <strong className="text-mcc-info">{deg(a.rollDeg)}°</strong>
+    <div className="min-w-0" role="group" aria-label="Spacecraft attitude">
+      <div className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[13px] text-mcc-dim">
+        <span className="font-semibold">Attitude</span>
+        <span className="text-xs text-mcc-faint">{a.mode}</span>
       </div>
-      <span className="text-slate-600">•</span>
-      <div className="flex items-center space-x-1">
-        <span className="text-mcc-dim">P:</span>
-        <strong className="text-mcc-info">{deg(a.pitchDeg)}°</strong>
-      </div>
-      <span className="text-slate-600">•</span>
-      <div className="flex items-center space-x-1">
-        <span className="text-mcc-dim">Y:</span>
-        <strong className="text-mcc-info">{deg(a.yawDeg)}°</strong>
-      </div>
-      <span className="text-slate-600 hidden md:inline">•</span>
-      <div className="hidden md:flex items-center space-x-1 text-mcc-nominal">
-        <Crosshair className="w-3 h-3" />
-        <span>{a.mode}</span>
-      </div>
+      <dl className="grid grid-cols-3 divide-x divide-mcc-line text-[13px]">
+        {([
+          ['Roll', a.rollDeg],
+          ['Pitch', a.pitchDeg],
+          ['Yaw', a.yawDeg],
+        ] as const).map(([label, value]) => (
+          <div key={label} className="min-w-0 px-2 first:pl-0 last:pr-0">
+            <dt className="text-xs text-mcc-faint">{label}</dt>
+            <dd className="break-words font-mono tabular-nums text-mcc-text">{deg(value)}°</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 });
 
-/** Interactive 3D telemetry hotspot pins (RW-2/RW-1/BAT).
- *  AUDIT FIXES:
- *   - BAT colour used to be a LOCAL `> 45 °C` rule that contradicted the
- *     engine's flight rules (warning >35, critical >55) and had no amber
- *     tier — a 46 °C cell blinked red here while the annunciator said
- *     CAUTION. All three pins now derive colour from the engine's own
- *     `status` field (single source of truth, shared severityChipClass).
- *   - RW-1 was hardwired nominal-green even during a critical — same fix.
- *   - Missing telemetry renders an honest NO DATA chip instead of a
- *     fabricated seed value (see useTwinViewerPins). */
+const pinStatusText = (status: string | null) =>
+  status === 'critical' || status === 'emergency' ? 'Critical'
+    : status === 'warning' ? 'Caution'
+    : status === null ? 'No status'
+    : 'Nominal';
+
+const pinStatusColor = (status: string | null) =>
+  status === 'critical' || status === 'emergency' ? 'text-mcc-critical'
+    : status === 'warning' ? 'text-mcc-caution'
+    : status === null ? 'text-mcc-faint'
+    : 'text-mcc-nominal';
+
+/** Telemetry annotation values and severity still come from the store slices. */
 const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React.memo(function HotspotPins({ onSelectComponent }) {
   const rw2 = useTwinRw2Telemetry();
   const pins = useTwinViewerPins();
-  const statusClass = (status: string | null): string =>
-    status === 'critical' || status === 'emergency'
-      ? 'bg-mcc-critical text-white border-mcc-critical animate-pulse'
-      : status === 'warning'
-      ? 'bg-mcc-caution text-black border-mcc-caution'
-      : 'bg-slate-900/80 text-mcc-info border-mcc-line hover:bg-mcc-panel2';
-  const dotClass = (status: string | null): string =>
-    status === 'critical' || status === 'emergency' ? 'bg-mcc-critical'
-      : status === 'warning' ? 'bg-mcc-caution'
-      : 'bg-mcc-nominal';
-  const statusText = (status: string | null): string =>
-    status === 'critical' || status === 'emergency' ? 'CRITICAL'
-      : status === 'warning' ? 'CAUTION'
-      : 'NOMINAL';
-  const statusLabel = (status: string | null): string => statusText(status);
+  const rw2Amps = rw2.currentDrawAmps?.toFixed(2);
+  const rw2Temp = rw2.temperatureC?.toFixed(1);
+  const hasRw2 = rw2Amps !== undefined && rw2Temp !== undefined;
+  const entries = [
+    {
+      id: 'RW-2', label: 'RW-2', status: rw2.status,
+      value: hasRw2 ? `${rw2Amps} A · ${rw2Temp} °C` : 'No data',
+      spoken: hasRw2 ? `${rw2Amps} amps ${rw2Temp} degrees` : 'no data',
+    },
+    {
+      id: 'RW-1', label: 'RW-1', status: pins.rw1Status,
+      value: pins.rw1Rpm === null ? 'No data' : `${pins.rw1Rpm.toFixed(0)} rpm`,
+      spoken: pins.rw1Rpm === null ? 'no data' : `${pins.rw1Rpm.toFixed(0)} rpm`,
+    },
+    {
+      id: 'BatteryModule', label: 'Battery', status: pins.batStatus,
+      value: `${pins.batTempC === null ? 'No data' : `${pins.batTempC.toFixed(1)} °C`} · ${pins.socPct.toFixed(0)}%`,
+      spoken: `${pins.batTempC === null ? 'no data' : `${pins.batTempC.toFixed(1)} degrees`} ${pins.socPct.toFixed(0)} percent`,
+    },
+  ];
   return (
-    <div className="absolute top-[8.5rem] left-3 z-10 space-y-1.5 pointer-events-auto" role="group" aria-label="Telemetry hotspot pins">
-      <button
-        onClick={() => onSelectComponent('RW-2')}
-        aria-label={`RW-2 hotspot, ${statusText(rw2.status)}: ${rw2.currentDrawAmps === null || rw2.temperatureC === null ? 'no data' : `${rw2.currentDrawAmps.toFixed(2)} amps ${rw2.temperatureC.toFixed(1)} degrees`}`}
-        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(rw2.status)}`}
-      >
-        <Zap className="w-3 h-3" />
-        <span>
-          {rw2.currentDrawAmps === null || rw2.temperatureC === null
-            ? 'RW-2: NO DATA'
-            : `RW-2: ${rw2.currentDrawAmps.toFixed(2)}A / ${rw2.temperatureC.toFixed(1)}°C`}
-        </span>
-        <span aria-hidden="true" className="text-[8px] font-extrabold">{statusLabel(rw2.status)}</span>
-      </button>
-      <button
-        onClick={() => onSelectComponent('RW-1')}
-        aria-label={`RW-1 hotspot, ${statusText(pins.rw1Status)}: ${pins.rw1Rpm === null ? 'no data' : `${pins.rw1Rpm.toFixed(0)} rpm`}`}
-        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.rw1Status)}`}
-      >
-        <Zap className="w-3 h-3" />
-        <span>{pins.rw1Rpm === null ? 'RW-1: NO DATA' : `RW-1: ${pins.rw1Rpm.toFixed(0)} RPM`}</span>
-        <span aria-hidden="true" className="text-[8px] font-extrabold">{statusLabel(pins.rw1Status)}</span>
-      </button>
-      <button
-        onClick={() => onSelectComponent('BatteryModule')}
-        aria-label={`Battery hotspot, ${statusText(pins.batStatus)}: ${pins.batTempC === null ? 'no data' : `${pins.batTempC.toFixed(1)} degrees`} ${pins.socPct.toFixed(0)} percent`}
-        className={`px-2.5 py-1  text-[10px] font-mono font-bold border backdrop-blur-md shadow flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${statusClass(pins.batStatus)}`}
-      >
-        <span className={`w-2 h-2  ${dotClass(pins.batStatus)}`} />
-        <span>
-          {pins.batTempC === null
-            ? `BAT: NO DATA (${pins.socPct.toFixed(0)}%)`
-            : `BAT: ${pins.batTempC.toFixed(1)}°C (${pins.socPct.toFixed(0)}%)`}
-        </span>
-        <span aria-hidden="true" className="text-[8px] font-extrabold">{statusLabel(pins.batStatus)}</span>
-      </button>
+    <div className="mcc-panel od-imaging-pins text-[13px]" role="group" aria-label="Telemetry hotspot pins">
+      <p className="col-span-full px-2.5 py-1.5 font-semibold text-mcc-dim">Component readings</p>
+      {entries.map(({ id, label, status, value, spoken }) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => onSelectComponent(id)}
+          aria-label={`${label} hotspot, ${pinStatusText(status)}: ${spoken}`}
+          className="od-control od-imaging-pin"
+        >
+          <span className="font-semibold">{label}</span>
+          <span className={`text-xs ${pinStatusColor(status)}`}>{pinStatusText(status)}</span>
+          <span className="col-span-full font-mono text-xs tabular-nums text-mcc-dim">{value}</span>
+        </button>
+      ))}
     </div>
   );
 });
 
-/** Bottom-left reaction-wheel status pills. */
 const RwStatusBar: React.FC<{ onSelectComponent: (id: string) => void }> = React.memo(function RwStatusBar({ onSelectComponent }) {
   const reactionWheels = useTwinReactionWheels();
   return (
-    <div className="flex items-center space-x-2 pointer-events-auto">
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Reaction wheels">
+      <span className="mr-0.5 text-[13px] text-mcc-dim">Reaction wheels</span>
       {reactionWheels.map(rw => (
-        <button
-          key={rw.id}
-          onClick={() => onSelectComponent(`RW-${rw.id}`)}
-          className={`px-2.5 py-1.5  text-[11px] font-mono font-bold border backdrop-blur-md shadow transition flex items-center space-x-1.5 ${
-            rw.status === 'critical'
-              ? 'bg-mcc-critical/15 border-mcc-critical text-mcc-critical animate-pulse'
-              : rw.status === 'warning'
-              ? 'bg-mcc-caution/15 border-mcc-caution text-mcc-caution'
-              : rw.isActive
-              ? 'bg-mcc-panel/92 border-mcc-line text-mcc-text hover:border-sky-500'
-              : // AUDIT FIX (WCAG 1.4.3): standby text-mcc-dim on
-                // bg-slate-100/80 measured ~2.8:1 — fails AA for 11px text.
-                'bg-mcc-panel2 border-mcc-line text-mcc-dim'
-          }`}
-        >
-          <Zap className="w-3 h-3" />
-          <span>RW-{rw.id}: {rw.isActive ? `${Math.round(rw.speedRpm)} RPM` : 'STANDBY'}</span>
+        <button key={rw.id} type="button" onClick={() => onSelectComponent(`RW-${rw.id}`)} className="od-control od-imaging-control flex-wrap">
+          <span className="font-semibold">RW-{rw.id}</span>
+          <span className={rw.isActive ? 'font-mono text-xs tabular-nums text-mcc-dim' : 'text-xs text-mcc-dim'}>
+            {rw.isActive ? `${Math.round(rw.speedRpm)} rpm` : 'Standby'}
+          </span>
+          {(rw.status === 'critical' || rw.status === 'warning') && (
+            <span className={`text-xs ${pinStatusColor(rw.status)}`}>{pinStatusText(rw.status)}</span>
+          )}
         </button>
       ))}
     </div>
@@ -451,18 +449,17 @@ const BusIntegrityBadge: React.FC = React.memo(function BusIntegrityBadge() {
   const limits = getChannel('flt-health')?.limits;
   const warnLow = limits?.warnLow ?? 70;
   const redlineLow = limits?.redlineLow ?? 40;
+  const status = h.globalHealth > warnLow ? 'nominal' : h.globalHealth > redlineLow ? 'warning' : 'critical';
   return (
-    <div className="px-3 py-1.5 bg-mcc-panel/92 backdrop-blur-md  border border-mcc-line text-xs font-mono flex items-center space-x-2 shadow-md">
-      <span className="text-mcc-faint font-semibold">BUS INTEGRITY:</span>
-      <span className={`font-black ${
-        h.globalHealth > warnLow ? 'text-mcc-nominal' : h.globalHealth > redlineLow ? 'text-mcc-caution' : 'text-mcc-critical'
-      }`}>
-        {h.globalHealth.toFixed(1)}%
-      </span>
+    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+      {/* Keep the existing text selector for 3D readiness checks. */}
+      <span className="od-imaging-legacy-caption font-medium text-mcc-dim">BUS INTEGRITY:</span>
+      <span className="font-mono font-semibold tabular-nums text-mcc-text">{h.globalHealth.toFixed(1)}%</span>
+      <span className={pinStatusColor(status)}>{pinStatusText(status)}</span>
       {h.activeAlarmsCount > 0 && (
-        <span className="flex items-center space-x-1 text-mcc-critical font-bold ml-1 animate-pulse">
-          <AlertTriangle className="w-3.5 h-3.5" />
-          <span>{h.activeAlarmsCount} {h.activeAlarmsCount === 1 ? 'ALARM' : 'ALARMS'}</span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-mcc-critical">
+          <AlertTriangle className="size-3.5" aria-hidden="true" />
+          {h.activeAlarmsCount} {h.activeAlarmsCount === 1 ? 'alarm' : 'alarms'}
         </span>
       )}
     </div>
@@ -486,25 +483,23 @@ const ViewerUnavailable: React.FC<{ onRetry?: () => void; error?: string | null 
 }) => {
   const causeKnown = onRetry !== undefined;
   return (
-    <div role="alert" className="relative w-full h-full bg-slate-900 flex items-center justify-center text-mcc-text font-mono text-xs border border-mcc-line ">
-      <div className="text-center p-4">
-        <div className="text-mcc-caution font-bold mb-1">3D Digital Twin Unavailable</div>
-        <div className="text-mcc-dim">
+    <div role="alert" className="mcc-panel grid h-full min-h-40 w-full place-items-center overflow-auto px-4 py-6 text-mcc-text">
+      <div className="w-full min-w-0 max-w-md">
+        <AlertTriangle className="mb-2 size-5 text-mcc-caution" aria-hidden="true" />
+        <h2 className="text-lg font-semibold">3D Digital Twin Unavailable</h2>
+        <p className="mt-2 text-sm text-mcc-dim">
           {causeKnown
-            ? 'WebGL context lost or shader compile failed.'
-            : 'The 3D view stopped on an error — cause unknown.'}{' '}
-          Telemetry + 2D views are still active.
-        </div>
+            ? 'WebGL context lost.'
+            : 'The 3D view stopped on an error — cause unknown.'}
+        </p>
+        <p className="mt-1 text-sm text-mcc-dim">Telemetry and the 2D view are still available.</p>
         {error && (
-          <pre className="mt-2 max-w-md overflow-auto rounded border border-mcc-line bg-slate-950/70 p-2 text-left text-[11px] text-amber-200">
+          <pre className="mcc-inset mt-3 max-h-24 overflow-auto whitespace-pre-wrap break-words p-2 text-xs text-mcc-dim">
             {error}
           </pre>
         )}
         {onRetry && (
-          <button
-            onClick={onRetry}
-            className="mt-3 px-3 py-1.5  bg-sky-600 hover:bg-mcc-accent text-mcc-void font-bold transition cursor-pointer"
-          >
+          <button type="button" onClick={onRetry} className="od-control od-control-primary mt-4">
             Restore 3D View
           </button>
         )}
@@ -856,7 +851,11 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     webxrManager.isSupported().then((ok) => {
       if (!cancelled) setXrSupported(ok);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      // Switching to the 2D view must close AR even if permission is still pending.
+      webxrManager.exitAR();
+    };
   }, []);
 
   // ── A52 / audit 2.2: immersive-VR store for THIS R3F canvas ─────────────
@@ -1083,13 +1082,8 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const busModel = {
-    name: orbitStatic.modelName,
-    category: orbitStatic.modelCategory,
-  };
-
-  // Stable identities — CanvasStage is React.memo'd and the parent
-  // re-renders at 2 Hz (frame stats); fresh arrows would defeat the memo.
+  // Stable identities — CanvasStage is React.memo'd; fresh arrows on UI
+  // renders would defeat the memo.
   const handleOrbitStart = useCallback(() => setActivePreset(null), []);
   const handleContextLost = useCallback(() => {
     // Audit 2.2 trade-off: the recovery path must tolerate sessionend. An
@@ -1115,374 +1109,235 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
   return (
     <ErrorBoundary fallback={<ViewerUnavailable />}>
       <ViewerErrorBoundary>
-      <div className="relative w-full h-full bg-slate-950 overflow-hidden border border-mcc-line  shadow-lg flex flex-col select-none">
-        {/* Top Viewport Header Bar (Title on Left, Attitude Compass on Right) */}
-        <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none gap-2">
-          {/* Spacecraft Metadata Badge — below sm it wraps: the name (truncated
-              to 130 px) plus the full category ("16U CubeSat") did not fit in
-              the ~100 px left half of the viewport header at 375 px, so the
-              category was clipped mid-word. Wrapping puts the category on its
-              own line instead of cutting it. */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-mcc-panel/92 backdrop-blur-md px-3 py-1.5  border border-mcc-line shadow-md text-xs font-mono text-mcc-text pointer-events-auto min-w-0">
-            <div className="w-2.5 h-2.5  bg-emerald-500 animate-pulse flex-shrink-0" />
-            <span className="font-extrabold text-mcc-text truncate max-w-[130px] sm:max-w-[200px]">{busModel.name.toUpperCase()}</span>
-            <span className="text-mcc-text hidden sm:inline">|</span>
-            <span className="text-mcc-info font-bold flex-shrink-0">{busModel.category}</span>
+      <div className="mcc-panel od-imaging">
+        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-mcc-dim">Spacecraft imaging</p>
+            <h2 className="break-words text-lg font-semibold leading-snug text-mcc-text">{orbitStatic.modelName}</h2>
+            <p className="flex flex-wrap gap-x-2 text-[13px] text-mcc-dim">
+              <span>{orbitStatic.modelCategory}</span>
+              <span className="text-mcc-faint">
+                {contextLost ? 'Rendering paused' : effectiveQuality ? `Render quality: ${qualityLabels[effectiveQuality.label]}${xrVrActive ? ' (VR)' : ''}` : 'Checking render capability…'}
+              </span>
+            </p>
+          </div>
+          <AttitudeCompass />
+        </header>
+
+        <div className="od-imaging-toolbar" role="group" aria-label="Viewport controls">
+          <div className="od-imaging-toolbar-row">
+            <div className="od-imaging-toolbar-row" role="group" aria-label="Camera presets">
+              <span className="text-[13px] text-mcc-dim">Camera</span>
+              <div className="flex flex-wrap gap-1">
+                {CAMERA_CONTROLS.map(({ id, label, description }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => { setCameraPreset(id); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
+                    aria-pressed={activePreset === id && shadingMode !== 'wireframe'}
+                    aria-label={description}
+                    className="od-control od-imaging-control"
+                    title={description}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="od-imaging-toolbar-row" role="group" aria-label="Reference frame and speed controls">
+              <button
+                type="button"
+                onClick={() => { setCinematicActive(false); setFrameMode(frameMode === 'lvlh' ? 'eci' : 'lvlh'); }}
+                aria-pressed={frameMode === 'eci'}
+                aria-label={frameMode === 'lvlh' ? 'Frame LVLH active. Switch to ECI orbital view' : 'Frame ECI active. Switch back to LVLH attitude frame'}
+                className="od-control od-imaging-control"
+                title={frameMode === 'lvlh' ? 'LVLH: spacecraft-fixed view. Switch to ECI.' : 'ECI: Earth-centered inertial view. Switch to LVLH.'}
+              >
+                <Orbit className="size-3.5" aria-hidden="true" />
+                {frameMode === 'lvlh' ? 'LVLH' : 'ECI'}
+              </button>
+              <label className="flex items-center gap-1.5 text-[13px] text-mcc-dim">
+                Speed
+                <select
+                  value={timeCompression}
+                  onChange={(e) => setTimeCompression(Number(e.target.value))}
+                  className="od-control od-imaging-control"
+                  title="Orbit simulation speed (compression factor)"
+                  aria-label="Orbit simulation speed"
+                >
+                  {ORBIT_TIME_COMPRESSION_OPTIONS.map((opt, i) => (
+                    <option key={opt} value={opt}>{ORBIT_TIME_COMPRESSION_LABELS[i]}</option>
+                  ))}
+                </select>
+              </label>
+              {frameMode === 'eci' && (
+                <button
+                  type="button"
+                  onClick={() => setFollowSatellite(!followSatellite)}
+                  aria-pressed={followSatellite}
+                  className="od-control od-imaging-control"
+                  title="Follow the satellite with the camera target (ECI only)"
+                >
+                  Follow
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Attitude Vector Compass HUD (Top Right) — self-subscribing leaf */}
-          <AttitudeCompass />
+          <div className="od-imaging-toolbar-row">
+            <div className="od-imaging-toolbar-row" role="group" aria-label="Overlay and shading controls">
+              <span className="text-[13px] text-mcc-dim">Display</span>
+              <div className="flex flex-wrap gap-1">
+                <button type="button" onClick={() => setShowVectors(!showVectors)} aria-label="Toggle orbital guidance vectors" aria-pressed={showVectors} className="od-control od-imaging-control" title="Sun, nadir and velocity vectors">
+                  <Navigation className="size-3.5" aria-hidden="true" /> Vectors
+                </button>
+                <button type="button" onClick={() => setShowHotspots(!showHotspots)} aria-label="Toggle telemetry hotspot pins" aria-pressed={showHotspots} className="od-control od-imaging-control" title="Show or hide component readings">
+                  <Activity className="size-3.5" aria-hidden="true" /> Pins
+                </button>
+                <button type="button" onClick={() => setShadingMode(shadingMode === 'thermal' ? 'standard' : 'thermal')} aria-label="Toggle thermal infrared shading" aria-pressed={shadingMode === 'thermal'} className="od-control od-imaging-control" title="Thermal infrared shading">
+                  <Thermometer className="size-3.5" aria-hidden="true" /> Thermal
+                </button>
+                <button type="button" onClick={() => setShadingMode(shadingMode === 'wireframe' ? 'standard' : 'wireframe')} aria-label="Toggle CAD wireframe shading" aria-pressed={shadingMode === 'wireframe'} className="od-control od-imaging-control" title="Structural CAD wireframe shading">
+                  <Layers className="size-3.5" aria-hidden="true" /> Wireframe
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (cinematicActive ? setCinematicActive(false) : startCinematic())}
+              aria-label="Toggle orbital cinematography"
+              aria-pressed={cinematicActive}
+              className="od-control od-imaging-control"
+              title="20-second guided camera path"
+            >
+              {cinematicActive ? <Square className="size-3.5" aria-hidden="true" /> : <Play className="size-3.5" aria-hidden="true" />}
+              {cinematicActive ? 'Stop flyover' : 'Flyover'}
+            </button>
+            <details className="od-imaging-tools">
+              <summary className="od-control od-imaging-control od-imaging-summary cursor-pointer">Camera keys &amp; XR</summary>
+              <div className="mcc-panel od-imaging-popover p-3 text-[13px] text-mcc-text">
+                <p className="mb-2 font-semibold">Camera keys</p>
+                <ul className="space-y-1 text-mcc-dim">
+                  {VIEWER_SHORTCUTS.map((s) => (
+                    <li key={s.keys} className="flex items-baseline gap-2">
+                      <kbd className="min-w-6 rounded bg-mcc-panel2 px-1 py-0.5 text-center font-mono text-xs text-mcc-text">{s.keys}</kbd>
+                      <span>{s.label}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 grid gap-2 border-t border-mcc-line pt-3" role="group" aria-label="Immersive viewing">
+                  <p className="font-semibold">Immersive viewing</p>
+                  <div className="grid grid-cols-[auto_1fr] items-center gap-2">
+                    {/* AR is a thermal DOM overlay, not the immersive R3F canvas. */}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (webxrManager.isActive()) {
+                          webxrManager.exitAR();
+                          return;
+                        }
+                        await webxrManager.enterAR(
+                          stateRef.current.thermalNodes.map((n) => ({ id: n.id, name: n.name, temperatureC: n.temperatureC, status: n.status })),
+                          (cmd) => document.dispatchEvent(new CustomEvent('orbitdeck-voice-command', { detail: { command: cmd } })),
+                          setXrActive,
+                        );
+                      }}
+                      disabled={xrSupported !== true}
+                      className="od-control od-imaging-control"
+                      title={
+                        xrSupported === false
+                          ? 'Immersive AR is unavailable in this browser'
+                          : xrSupported === null
+                          ? 'Checking WebXR support…'
+                          : xrActive ? 'Exit the AR telemetry overlay' : 'Open the AR telemetry overlay'
+                      }
+                      aria-label={xrActive ? 'Exit WebXR' : 'Enter WebXR'}
+                    >
+                      <Eye className="size-3.5" aria-hidden="true" /> {xrActive ? 'Exit AR' : 'AR overlay'}
+                    </button>
+                    <span className="text-mcc-dim">{xrCapabilityText(xrSupported, xrActive)}</span>
+                    <button
+                      type="button"
+                      onClick={handleEnterVr}
+                      disabled={xrVrSupported !== true}
+                      className="od-control od-imaging-control"
+                      title={xrVrActive ? 'Exit the immersive 3D view' : 'View this 3D twin in immersive VR'}
+                      aria-label={xrVrActive ? 'Exit immersive VR' : 'Enter immersive VR'}
+                    >
+                      <Glasses className="size-3.5" aria-hidden="true" /> {xrVrActive ? 'Exit VR' : 'VR view'}
+                    </button>
+                    <span className="text-mcc-dim">{xrCapabilityText(xrVrSupported, xrVrActive)}</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
         </div>
 
-        {/* Viewport Navigation Bar (Row 2: Camera Presets on Left, Frame & Speed on Right) */}
-        <div className="absolute top-12 left-3 right-3 z-10 flex flex-wrap items-center justify-between pointer-events-none gap-2 gap-y-1">
-          {/* Camera Presets Segmented Group */}
-          <div className="flex items-center bg-mcc-panel/92 backdrop-blur-md  border border-mcc-line shadow text-xs pointer-events-auto" role="group" aria-label="Camera presets">
-            <button
-              onClick={() => { setCameraPreset('default'); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
-              aria-pressed={activePreset === 'default' && shadingMode !== 'wireframe'}
-              aria-label="Camera: Free Orbit Preset"
-              className={`px-2 py-1 rounded-l-lg flex items-center space-x-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                activePreset === 'default' && shadingMode !== 'wireframe'
-                  ? 'bg-mcc-info text-mcc-void font-bold'
-                  : 'text-mcc-text hover:text-mcc-info'
-              }`}
-              title="Camera: Free Orbit Preset"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Free</span>
-            </button>
-            <button
-              onClick={() => { setCameraPreset('nadir'); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
-              aria-pressed={activePreset === 'nadir' && shadingMode !== 'wireframe'}
-              aria-label="Camera: Nadir Earth-Facing Payload"
-              className={`px-2 py-1 flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                activePreset === 'nadir' && shadingMode !== 'wireframe'
-                  ? 'bg-mcc-info text-mcc-void font-bold'
-                  : 'text-mcc-text hover:text-mcc-info'
-              }`}
-              title="Camera: Nadir Earth-Facing Payload"
-            >
-              <Crosshair className="w-3.5 h-3.5" />
-              <span>Nadir</span>
-            </button>
-            <button
-              onClick={() => { setCameraPreset('solar'); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
-              aria-pressed={activePreset === 'solar' && shadingMode !== 'wireframe'}
-              aria-label="Camera: Solar Array Wings"
-              className={`px-2 py-1 flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                activePreset === 'solar' && shadingMode !== 'wireframe'
-                  ? 'bg-mcc-info text-mcc-void font-bold'
-                  : 'text-mcc-text hover:text-mcc-info'
-              }`}
-              title="Camera: Solar Array Wings"
-            >
-              <Sun className="w-3.5 h-3.5" />
-              <span>Solar</span>
-            </button>
-            <button
-              onClick={() => { setCameraPreset('adcs'); if (shadingMode === 'wireframe') setShadingMode('standard'); }}
-              aria-pressed={activePreset === 'adcs' && shadingMode !== 'wireframe'}
-              aria-label="Camera: ADCS Reaction Wheel Bay"
-              className={`px-2 py-1 rounded-r-lg flex items-center space-x-1 border-l border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                activePreset === 'adcs' && shadingMode !== 'wireframe'
-                  ? 'bg-mcc-info text-mcc-void font-bold'
-                  : 'text-mcc-text hover:text-mcc-info'
-              }`}
-              title="Camera: ADCS Reaction Wheel Bay"
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>ADCS</span>
-            </button>
-          </div>
-
-          {/* Reference-frame & Speed Controls */}
-          <div className="flex items-center space-x-1.5 pointer-events-auto" role="group" aria-label="Reference frame and speed controls">
-            <button
-              onClick={() => { setCinematicActive(false); setFrameMode(frameMode === 'lvlh' ? 'eci' : 'lvlh'); }}
-              aria-pressed={frameMode === 'eci'}
-              aria-label={frameMode === 'lvlh' ? 'Frame LVLH active. Switch to ECI orbital view' : 'Frame ECI active. Switch back to LVLH attitude frame'}
-              className={`px-2 py-1  border text-xs shadow transition font-bold flex items-center space-x-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                frameMode === 'eci'
-                  ? 'bg-amber-600 text-white border-amber-600'
-                  : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-              }`}
-              title={
-                frameMode === 'lvlh'
-                  ? 'Frame: LVLH (satellite fixed, Earth rotates) — correct for ADCS/FDIR. Click for ECI orbital view.'
-                  : 'Frame: ECI (satellite orbits a fixed Earth). Click to return to LVLH attitude frame.'
-              }
-            >
-              <Orbit className="w-3.5 h-3.5" />
-              <span>{frameMode === 'lvlh' ? 'LVLH' : 'ECI'}</span>
-            </button>
-
-            {/* W101: simulation speed */}
-            <select
-              value={timeCompression}
-              onChange={(e) => setTimeCompression(Number(e.target.value))}
-              className="px-1.5 py-1  border text-xs shadow bg-mcc-panel/92 text-mcc-text border-mcc-line font-medium"
-              title="Orbit simulation speed (compression factor)"
-              aria-label="Orbit simulation speed"
-            >
-              {ORBIT_TIME_COMPRESSION_OPTIONS.map((opt, i) => (
-                <option key={opt} value={opt}>
-                  {ORBIT_TIME_COMPRESSION_LABELS[i]}
-                </option>
-              ))}
-            </select>
-
-            {/* W101: ECI follow-cam — keeps OrbitControls' target on the satellite */}
-            {frameMode === 'eci' && (
-              <button
-                onClick={() => setFollowSatellite(!followSatellite)}
-                aria-pressed={followSatellite}
-                className={`px-2 py-1  border text-xs shadow transition font-bold flex items-center space-x-1 ${
-                  followSatellite
-                    ? 'bg-mcc-nominal text-mcc-void font-bold border-mcc-nominal'
-                    : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-                }`}
-                title="Follow the satellite with the camera target (ECI only)"
-              >
-                <span>Follow</span>
-              </button>
+        <div className="od-imaging-plate">
+          <div className="od-imaging-canvas">
+            {/* Context lost → unmount the dead canvas, show the honest fallback
+                with a one-click restore (fresh mount = fresh GL context). */}
+            {contextLost ? (
+              <ViewerUnavailable onRetry={handleContextRestore} />
+            ) : (
+              <CanvasStage
+                orbitStatic={orbitStatic}
+                frameMode={frameMode}
+                timeCompression={timeCompression}
+                followSatellite={followSatellite}
+                shadingMode={shadingMode}
+                showVectors={showVectors}
+                gpu={gpu}
+                quality={effectiveQuality}
+                onProbe={handleProbe}
+                stateRef={stateRef}
+                onSelectComponent={onSelectComponent}
+                controlsRef={controlsRef}
+                satelliteWorldPosRef={satelliteWorldPosRef}
+                earthSpinRef={earthSpinRef}
+                onOrbitStart={handleOrbitStart}
+                onContextLost={handleContextLost}
+                clampAnimating={clampAnimating}
+                clampRef={clampRef}
+                onClampDone={handleClampDone}
+                cinematicActive={cinematicActive}
+                onCinematicComplete={handleCinematicComplete}
+                xrStore={xrStore}
+              />
             )}
           </div>
+          {showHotspots && <HotspotPins onSelectComponent={onSelectComponent} />}
         </div>
 
-        {/* Viewport Display Mode Toggles (Vertical Dock on Right Edge) */}
-        <div className="absolute right-3 top-24 z-10 flex flex-col space-y-1.5 bg-mcc-panel/92 backdrop-blur-md p-1  border border-mcc-line shadow-md pointer-events-auto">
-          {/* AUDIT FIX (WCAG 4.1.2): icon-only toggles had no accessible
-              name and no pressed state — screen readers announced four
-              anonymous buttons. Each now carries aria-label + aria-pressed. */}
-          {/* Guidance Vectors Toggle */}
-          <button
-            onClick={() => setShowVectors(!showVectors)}
-            aria-label="Toggle orbital guidance vectors"
-            aria-pressed={showVectors}
-            className={`p-1.5  border text-xs shadow transition ${
-              showVectors ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-            }`}
-            title="Toggle Orbital Guidance Vectors (Sun / Nadir / Velocity)"
-          >
-            <Navigation className="w-3.5 h-3.5" />
-          </button>
-
-          {/* 3D Telemetry Hotspot Pins Toggle */}
-          <button
-            onClick={() => setShowHotspots(!showHotspots)}
-            aria-label="Toggle telemetry hotspot pins"
-            aria-pressed={showHotspots}
-            className={`p-1.5  border text-xs shadow transition ${
-              showHotspots ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-            }`}
-            title="Toggle 3D Live Component Telemetry Hotspot Pins"
-          >
-            <Activity className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Thermal FLIR Mode Toggle */}
-          <button
-            onClick={() => setShadingMode(shadingMode === 'thermal' ? 'standard' : 'thermal')}
-            aria-label="Toggle thermal infrared shading"
-            aria-pressed={shadingMode === 'thermal'}
-            className={`p-1.5  border text-xs shadow transition ${
-              shadingMode === 'thermal' ? 'bg-rose-600 text-white border-rose-600 font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-            }`}
-            title="Toggle Thermal Infrared (FLIR) Heatmap Shading Mode"
-          >
-            <Thermometer className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Wireframe / CAD Mode Toggle */}
-          <button
-            onClick={() => setShadingMode(shadingMode === 'wireframe' ? 'standard' : 'wireframe')}
-            aria-label="Toggle CAD wireframe shading"
-            aria-pressed={shadingMode === 'wireframe'}
-            className={`p-1.5  border text-xs shadow transition ${
-              shadingMode === 'wireframe' ? 'bg-mcc-info text-mcc-void border-mcc-info font-bold' : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2'
-            }`}
-            title="Toggle Structural CAD Wireframe Mode"
-          >
-            <Layers className="w-3.5 h-3.5" />
-          </button>
-
-          {/* WebXR AR Mode — A16-H3: gated behind the mount-time
-              isSupported() probe; disabled with a reason tooltip when the
-              device/browser cannot run immersive-ar. aria-label tracks the
-              LIVE session state via the manager callback, not a
-              render-time isActive() read. */}
-          <button
-            onClick={async () => {
-              if (webxrManager.isActive()) {
-                webxrManager.exitAR();
-                return;
-              }
-              await webxrManager.enterAR(
-                stateRef.current.thermalNodes.map((n) => ({ id: n.id, name: n.name, temperatureC: n.temperatureC, status: n.status })),
-                (cmd) => document.dispatchEvent(new CustomEvent('orbitdeck-voice-command', { detail: { command: cmd } })),
-                setXrActive,
-              );
-            }}
-            disabled={xrSupported !== true}
-            className={`p-1.5 text-white  text-xs font-mono font-bold flex items-center justify-center shadow transition ${
-              xrSupported !== true
-                ? 'bg-slate-600 opacity-40 cursor-not-allowed'
-                : 'bg-indigo-600 hover:bg-indigo-700 active:scale-95'
-            }`}
-            title={
-              xrSupported === false
-                ? 'WebXR immersive-AR not supported on this device/browser (needs Quest 3 / Vision Pro over HTTPS)'
-                : xrSupported === null
-                ? 'Checking WebXR support…'
-                : 'Launch Immersive WebXR / Meta Quest 3 Session'
-            }
-            aria-label={xrActive ? 'Exit WebXR' : 'Enter WebXR'}
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-
-          {/* WebXR immersive-VR — A52 / audit 2.2: renders THIS R3F twin in
-              the headset via @react-three/xr (the AR button above stays on
-              the legacy dom-overlay path). Gated behind the mount-time
-              navigator.xr.isSessionSupported('immersive-vr') probe. */}
-          <button
-            onClick={handleEnterVr}
-            disabled={xrVrSupported !== true}
-            className={`p-1.5 text-white  text-xs font-mono font-bold flex items-center justify-center shadow transition ${
-              xrVrSupported !== true
-                ? 'bg-slate-600 opacity-40 cursor-not-allowed'
-                : xrVrActive
-                ? 'bg-violet-700 hover:bg-violet-600 active:scale-95'
-                : 'bg-violet-600 hover:bg-violet-500 active:scale-95'
-            }`}
-            title={
-              xrVrSupported !== true
-                ? 'Immersive VR needs a WebXR headset (Quest 3) over HTTPS — this device/browser reports no immersive-vr session support'
-                : xrVrActive
-                ? 'Exit Immersive VR (this 3D twin in the headset)'
-                : 'Enter Immersive VR — the LVLH diorama rendered in your headset'
-            }
-            aria-label={xrVrActive ? 'Exit immersive VR' : 'Enter immersive VR'}
-          >
-            <Glasses className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Orbital cinematography — A52 / audit 3.2: a scripted ~20 s dolly
-              (solar-wing close-up → nadir Earth reveal → ECI pull-back) with
-              the sun lens-flare money shot. Pauses user control while active
-              (OrbitControls disabled); any camera control cancels it. */}
-          <button
-            onClick={() => (cinematicActive ? setCinematicActive(false) : startCinematic())}
-            aria-label="Toggle orbital cinematography"
-            aria-pressed={cinematicActive}
-            className={`p-1.5  border text-xs shadow transition ${
-              cinematicActive
-                ? 'bg-amber-600 text-white border-amber-600 font-bold animate-pulse'
-                : 'bg-mcc-panel/92 text-mcc-text border-mcc-line hover:bg-mcc-panel2 hover:text-amber-600'
-            }`}
-            title="20-second orbital cinematography dolly (wing close-up → nadir Earth reveal → ECI pull-back, with a sun lens flare)"
-          >
-            <Play className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {/* Keyboard camera list disclosure (audit): `VIEWER_SHORTCUTS` is the
-            single source for the keymap's human-readable grammar, but nothing
-            rendered it, so a keyboard-only operator had no discoverable way to
-            learn that 1-4 move the camera. A visible, always-available list
-            (not a hover tooltip) next to the preset group closes that gap; the
-            <details> keeps the visual footprint to one line until expanded.
-            Reading VIEWER_SHORTCUTS keeps this from drifting from the grammar
-            viewerKeymap.test.ts pins. */}
-        <div className="absolute top-24 left-3 z-10 pointer-events-auto bg-mcc-panel/92 backdrop-blur-md  border border-mcc-line shadow">
-          <details className="text-mcc-text">
-            <summary className="px-2 py-1 text-[11px] font-mono font-bold cursor-pointer select-none">
-              Camera keys
-            </summary>
-            <ul className="px-2 pb-1.5 text-[11px] font-mono space-y-0.5">
-              {VIEWER_SHORTCUTS.map((s) => (
-                <li key={s.keys} className="flex items-center gap-1.5">
-                  <kbd className="inline-block min-w-[14px] text-center px-0.5 rounded bg-mcc-panel2 font-bold">{s.keys}</kbd>
-                  <span>{s.label}</span>
+        <footer className="grid min-w-0 gap-2 border-t border-mcc-line px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[13px]" role="status">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-mcc-dim">
+              <span>Shading: <strong className="font-semibold text-mcc-text">{shadingLabels[shadingMode]}</strong></span>
+              {orbitStatic.inEclipse && (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-mcc-caution">
+                  <Sun className="size-3.5" aria-hidden="true" /> Eclipse (umbra)
+                </span>
+              )}
+            </div>
+            <BusIntegrityBadge />
+          </div>
+          {showVectors && (
+            <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-mcc-dim" aria-label="Guidance vector legend">
+              {VECTOR_LEGEND.map(([label, color]) => (
+                <li key={label} className="inline-flex items-center gap-1.5">
+                  <span className="h-0.5 w-3" style={{ backgroundColor: `#${color.toString(16).padStart(6, '0')}` }} aria-hidden="true" />
+                  {label}
                 </li>
               ))}
             </ul>
-          </details>
-        </div>
-
-        {/* 3D Telemetry Overlay Badges (Interactive 2D HUD Tags, Left Side) —
-            self-subscribing leaves; the parent no longer re-renders per tick */}
-        {showHotspots && <HotspotPins onSelectComponent={onSelectComponent} />}
-
-        {/* Three.js R3F WebGL Canvas — memoized stage; 10 Hz data flows via
-            stateRef into the useFrame loops, never through React props. */}
-        {/* ENH-02/D-34: frame-budget HUD chip — mounted only behind the
-            explicit `?perf=1` opt-in, and it self-subscribes to the probe's
-            external store, so the viewer never re-renders for stats. Sits
-            above the RW pills row so it never overlaps the status bar. */}
-        {isPerfOverlayEnabled() && (
-          <FrameBudgetChip qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />
-        )}
-
-        {/* Context lost → unmount the dead canvas, show the honest fallback
-            with a one-click restore (fresh mount = fresh GL context). */}
-        {contextLost ? (
-          <ViewerUnavailable onRetry={handleContextRestore} />
-        ) : (
-          <CanvasStage
-            orbitStatic={orbitStatic}
-            frameMode={frameMode}
-            timeCompression={timeCompression}
-            followSatellite={followSatellite}
-            shadingMode={shadingMode}
-            showVectors={showVectors}
-            gpu={gpu}
-            quality={effectiveQuality}
-            onProbe={handleProbe}
-            stateRef={stateRef}
-            onSelectComponent={onSelectComponent}
-            controlsRef={controlsRef}
-            satelliteWorldPosRef={satelliteWorldPosRef}
-            earthSpinRef={earthSpinRef}
-            onOrbitStart={handleOrbitStart}
-            onContextLost={handleContextLost}
-            clampAnimating={clampAnimating}
-            clampRef={clampRef}
-            onClampDone={handleClampDone}
-            cinematicActive={cinematicActive}
-            onCinematicComplete={handleCinematicComplete}
-            xrStore={xrStore}
-          />
-        )}
-
-        {/* Bottom Subsystem Status Action Toolbar */}
-        <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between pointer-events-none gap-2">
-          {/* Reaction Wheel Live Health Indicators — self-subscribing leaf */}
+          )}
           <RwStatusBar onSelectComponent={onSelectComponent} />
-
-          {/* Bus Health, Thermal Mode & Eclipse Badges. The status chips are
-              status (not controls), so they are not focusable and they are not
-              split into separate nodes: one text node per chip, visually the
-              same chip. The thermal chip names the shading mode and the eclipse
-              chip names the lighting state, so a screen-reader user hears what
-              the chip means, not just its colour. */}
-          <div className="flex items-center space-x-2 pointer-events-auto" role="status">
-            {shadingMode === 'thermal' && (
-              <span className="px-2.5 py-1 bg-rose-950/90 text-mcc-critical border border-rose-700  text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
-                <Thermometer className="w-3.5 h-3.5 text-mcc-critical" aria-hidden="true" />
-                <span>THERMAL IR FLIR</span>
-              </span>
-            )}
-            {orbitStatic.inEclipse && (
-              <span className="px-2.5 py-1 bg-mcc-void/92 text-mcc-caution border border-mcc-line  text-[11px] font-mono font-bold flex items-center space-x-1 shadow">
-                <Sun className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                <span>ECLIPSE UMBRA</span>
-              </span>
-            )}
-            <BusIntegrityBadge />
-          </div>
-        </div>
+          {isPerfOverlayEnabled() && (
+            <FrameBudgetChip qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />
+          )}
+        </footer>
 
         {/* W65: VoiceCommandExecutor listens for orbitdeck-voice-command events
             (detail={command}). Dispatched by webxrManager.onCommand with the

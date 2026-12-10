@@ -1,87 +1,78 @@
-# OrbitDeck — Builder One-Pager
+# OrbitDeck — Fault-response rehearsal for CubeSat and smallsat builders
 
-**Date**: 2026-11-29 · Derived from `docs/startup-strategy.md`. Every claim here
-cites a shipped file or is labelled a planning assumption. If the product
-changes, this page is wrong — that is the point of keeping it short.
+**Pre-launch project · India-first design-partner discovery**
 
----
+Rehearse one on-orbit fault-response procedure **before launch**. OrbitDeck
+runs a modeled fault in a browser mission-control console. An operator works
+through the procedure, and the team reviews the decisions against that
+scenario's criteria. Nothing is commanded on a real vehicle.
 
-## What it is
+This is for a university CubeSat lab or smallsat team preparing for design
+review, assembly, integration or test. Start with a procedure the team wants
+to practise or improve, not an attempt to reproduce the whole spacecraft.
 
-OrbitDeck is a **browser-based rehearsal layer for satellite fault response**.
-A team loads a scenario, the digital twin injects a declared fault at a
-declared time, an operator works the problem at a mission-control console in
-front of a 3D spacecraft, and the run is scored and debriefed against the
-scenario's own checklist. Nothing is flown. Nothing is commanded on a real
-vehicle.
+## Who this is for
 
-## Who it is for
+- **University CubeSat labs** — a lab with a near-term design review or
+  integration milestone, rehearsing a procedure before flight.
+- **Pre-launch smallsat startups** — a systems or mission-operations lead who
+  can name one procedure to rehearse and explain the current alternative.
+- **Mission integrators and institutions** — later discovery, not a current
+  pipeline; a procurement path would need confirming first.
 
-The team **building** the spacecraft — a university CubeSat lab, a smallsat
-startup, a mission integrator — during AIT and Phase B/C, before launch. Same
-product, sold one step earlier in the lifecycle than operator training
-(`startup-strategy.md` §1).
+## What you do in it
 
-## The claim we can defend
+1. **Pick a fault and a scenario.** Choose a modeled fault and a procedure
+   to practise.
+2. **Work the procedure.** Run the scenario at the mission-control console
+   and respond to the fault.
+3. **Review the debrief.** Check the scored after-action review against the
+   scenario's criteria and decide what to change.
 
-Not "satellite ops training" — that category has players. The defensible
-narrow claim (`docs/pricing.md` §6.1) is:
+**What makes it different:** one physics model sits behind the web console,
+the server, the C++ twin and the Unity viewer, so the same rehearsal runs
+everywhere. The C++ twin is a reference re-implementation, and full parity
+with the web engine is not claimed.
 
-> **subsystem fault rehearsal with procedure execution, instructor-led session
-> control, and a verifiable after-action record.**
+## What you can try
 
-The closest free competitor (CyberRTS "First Orbit") ships orbital mechanics,
-live telemetry dashboards and SDA tracking — and, per a depth check of its
-shipped product, **no fault injection, no FDIR procedure rehearsal, no
-instructor session control, and no after-action review**. The gap is a
-capability gap, not a category gap.
+| Try this | Know the boundary |
+|---|---|
+| **Map a few failure modes.** The [browser mapper](../src/web/src/data/fmecaMapping.ts) checks seven modeled faults: reaction-wheel bearing degradation, battery-cell thermal runaway, star-tracker lock loss, propulsion overpressure, comms link loss, power-rail failure and sensor-rail dropout. | Exact vocabulary and keyword suggestions are preliminary; test any match in a scenario. Unmapped lines are useful. This is not spacecraft-wide fault coverage. |
+| **Set up a console or replay a sample.** [Runtime YAML profiles](../src/web/src/data/profileLoader.ts) configure channels, limits and supported faults. [CSV import](../src/web/src/components/replay/RecordingImportButton.tsx) replays recorded panel values. | Profiles configure existing sources and models; they are static assets, not private per-team uploads. CSV playback is not live ingest, raw CCSDS decoding, or a way to drive the physics model. |
+| **Run and debrief.** Start with a bundled drill or an authored pack. A scored after-action review (AAR) captures the result, and a reachable authenticated gateway can store it. | A save can fail; check the debrief for the stored ID. Named seats retain their identity, not a guaranteed record archive. Multiplayer room scenario IDs are limited to the bundled library. |
 
-## What ships today (cite-able)
+OrbitDeck is **not** a mission control system, flatsat substitute, hardware or
+flight-software integration rig, or evidence of V&V sign-off. Use it to
+rehearse the decisions; keep using your existing tools to test the spacecraft.
 
-| Capability | Where | State |
-|---|---|---|
-| 3D twin, 10 Hz physics / 10 Hz telemetry | `src/web/src/sim/physicsEngine.ts`, 3D view | shipped |
-| 7 fault models (4 original + comms, power-rail, sensor-rail) | `src/shared/faultNames.ts` `SUPPORTED_FAULT_TYPES` | shipped |
-| 10 drill scenarios + a 10-scenario PSLV-C59 LEOP campaign | `src/web/src/scenarios/library/`, `src/campaigns/pslv-c59.yaml` | shipped |
-| Runtime spacecraft profile — your channels, limits, faults, no fork | `src/web/public/profiles/`, `docs/g1-spacecraft-profile-spec.md` | shipped |
-| Scored after-action review, durable server store, and a certificate a reviewer can verify without an account | `src/web/src/components/aar/`, `POST /api/aar`, `GET /api/aar/verify-signed` | shipped |
-| Named-seat accounts, entitlements, billing webhook | `src/server/src/routes/commercial.ts` | shipped |
-| On-prem two-service deployment, no data leaves your network | `docker-compose.yml` | shipped |
+## Start with one procedure
 
-## What it is not (read this before planning around it)
+Open the [Adopt guide](../src/web/src/data/adoption/content/) (`?view=adopt`)
+and map a few **synthetic or approved redacted** examples. Bring a short
+procedure goal and the preliminary mapping to a design-partner conversation.
+Do not share raw FMECA, flight recordings, credentials or restricted material.
+The mapper runs in the browser; exported notes include the input text. Do not
+publish sensitive training packs or put sensitive profile assets on a shared
+instance.
 
-- **Not a mission control system.** It never connects to your spacecraft and
-  commands nothing (`what-orbitdeck-is-not.md`).
-- **Not a flatsat substitute.** It rehearses *decisions*, not hardware.
-- **No telemetry ingest yet** (gap G3): CCSDS support is a synthetic frame
-  generator + inspector, not a parser of your downlink.
-- **In-memory journals, and an evictable AAR store** (gap G5). Session journals
-  and live room state are a restart away from gone. The after-action record is
-  different: a completed run against a reachable gateway writes to the server
-  store and the debrief panel shows the stored id or "Not stored (offline)"
-  (`src/web/src/state/twinStore.ts:1220`). That store is globally capped at
-  10,000 records / 32 MiB, oldest dropped first (`src/server/src/persistence.ts:161`),
-  so it is durable-but-evictable — export what a review board must keep. The
-  certificate chain proves integrity and issuance, not that the underlying
-  claims are true.
-- **Seven faults, not your FMECA.** Coverage is real but partial; a pilot's
-  first deliverable is the honest list of which of *your* lines are unmapped.
+A **proposed pilot of up to 90 days** would cover one team, one procedure and
+one agreed scenario: review coverage, run the exercise and see whether the
+debrief helps the team improve the procedure. Scope, hosting, data handling and
+any price would be agreed separately. This is not a sold pilot, a case study
+or a catalogue SKU.
 
-## The first conversation
+## Records and pricing
 
-Not a 3D demo. Send one FMECA extract and one recorded pass; we return a table
-of which failure lines are rehearsable today and which are not. **The honest
-gap list is the sales asset** — it is what a free competitor cannot produce and
-a procurement auditor will trust (`startup-strategy.md` §6).
-
-## Pricing (published, `src/shared/commercial.ts`)
-
-Community (free) · University ₹2,00,000/yr · Starter ₹6,00,000/yr ·
-Pro ₹18,00,000/yr · Enterprise (quote). Per organisation per year, named seats
-as the roster limit. No per-spacecraft price. No retention-duration promise.
-
-## Where to look next
-
-- Strategy spine and falsifiers: `docs/startup-strategy.md`
-- Competitive evidence: `docs/pricing.md` §6
-- Adopt in-product: `?view=adopt` (the adoption guide and its honest-limits register)
+- **Bring your own archive for required review evidence.** Records are owner-scoped
+  and evictable; live journals are not a durable archive. An RS256-configured
+  deployment can export a signed bundle for a stored record. A reviewer must
+  check the record against its canonical hash as well as check the signature;
+  that confirms integrity of the hashed fields and issuance under the key,
+  not whether the run's claims are true. [Conditions and readiness gaps](startup-strategy.md#2-what-already-exists-in-the-repository).
+- **[Catalogue](../src/shared/commercial.ts), not checkout:** Community is free;
+  University ₹2,00,000/year, Starter ₹6,00,000/year, and Pro ₹18,00,000/year are
+  organisation list prices with named-seat limits. Enterprise is quote-only,
+  not a claim of available enterprise delivery. There is no self-service paid
+  checkout, guaranteed retention duration, or promise of an organisation-wide
+  rehearsal archive. [What entitlements currently do](startup-strategy.md#5-packaging-and-pricing).

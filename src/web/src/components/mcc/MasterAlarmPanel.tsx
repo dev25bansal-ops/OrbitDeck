@@ -80,26 +80,15 @@ const Lamp: React.FC<LampProps> = ({ label, state, litClass, textClass, testId }
       data-testid={testId}
       data-lamp-state={state}
       role="img"
-      className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 border border-mcc-line bg-mcc-void select-none"
+      className="flex min-w-0 flex-col gap-1 px-2 py-3 sm:px-3 select-none"
       aria-label={`${label} lamp ${state.toLowerCase()}`}
     >
-      <span
-        className={`w-8 h-8 rounded-full border-2 transition-colors duration-150 ${
-          lit
-            ? `${litClass} border-white/30 ${
-                testId === 'lamp-nominal'
-                  ? 'opacity-75'
-                  : 'shadow-[0_0_14px_2px_rgba(255,255,255,0.15)]'
-              } ${state === 'FLASH' ? 'animate-pulse motion-reduce:animate-none' : ''}`
-            : 'bg-mcc-panel2 border-mcc-line opacity-40'
-        }`}
-      />
-      <span
-        className={`text-[9px] font-mono font-bold tracking-widest ${
-          lit ? textClass : 'text-mcc-dim'
-        } ${state === 'FLASH' ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-      >
-        {label}
+      <span aria-hidden="true" className={`h-1 w-6 rounded-sm ${lit ? litClass : 'bg-mcc-line'}`} />
+      <span className={`text-sm font-semibold ${lit ? textClass : 'text-mcc-dim'}`}>
+        {label[0]}{label.slice(1).toLowerCase()}
+      </span>
+      <span className="break-words text-xs text-mcc-dim">
+        {state === 'FLASH' ? 'Unacknowledged' : state === 'STEADY' ? 'Indicated' : 'Off'}
       </span>
     </div>
   );
@@ -115,9 +104,9 @@ const AlarmRow: React.FC<{
   epochMs: number | null;
   onAck: (id: string) => void;
 }> = ({ alarm, epochMs, onAck }) => (
-  <li className="flex items-center gap-2 px-2 py-1 rounded border border-mcc-line bg-mcc-panel2 text-[10px] font-mono">
+  <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-[13px]">
     <span
-      className="text-mcc-info tabular-nums shrink-0"
+      className="font-mono text-xs text-mcc-dim tabular-nums shrink-0"
       title={epochMs === null ? 'No mission epoch — elapsed time unknown' : undefined}
     >
       {/* Honesty (same rule as AlarmHistoryModal): with no epoch there is no
@@ -127,7 +116,7 @@ const AlarmRow: React.FC<{
     </span>
     <SeverityChip severity={alarm.severity} />
     <span className="text-mcc-dim uppercase shrink-0">[{alarm.subsystem}]</span>
-    <span className="text-mcc-text truncate flex-1" title={alarm.message}>
+    <span className="text-mcc-text font-semibold break-words min-w-28 flex-1" title={alarm.message}>
       {alarm.title}
     </span>
     {alarm.acknowledged ? (
@@ -136,7 +125,7 @@ const AlarmRow: React.FC<{
       <button
         type="button"
         onClick={() => onAck(alarm.id)}
-        className="shrink-0 px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel hover:bg-mcc-panel2 text-mcc-text font-bold"
+        className="od-control shrink-0"
         aria-label={`Acknowledge ${alarm.title}`}
       >
         ACK
@@ -407,7 +396,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
     <section
       data-testid="master-alarm-panel"
       aria-label="Master alarm and annunciator panel"
-      className={`flex flex-col gap-2 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`mcc-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4 ${className}`}
     >
       {/* G01: visually-hidden live region — raises spoken assertively (alert),
           the return-to-nominal spoken politely (status). */}
@@ -421,9 +410,14 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         </span>
       )}
 
-      {/* Annunciator strip: 3 lamps + controls */}
-      <div className="flex items-stretch gap-2">
-        <div className="grid grid-cols-3 gap-1.5 flex-1">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-semibold text-mcc-text">Master alarm</h3>
+        {hasUnacked && <span className="text-[13px] font-semibold text-mcc-critical">Acknowledgement required</span>}
+      </header>
+
+      {/* Annunciator strip: 3 lamps */}
+      <div className="mcc-inset">
+        <div className="grid grid-cols-3 divide-x divide-mcc-line">
           <Lamp
             label="CRITICAL"
             state={panel.criticalLampState}
@@ -449,20 +443,16 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
       </div>
 
       {/* Control row: MASTER ALARM (silence-all) / ACK (next) / bell mute */}
-      <div className="flex items-stretch gap-1.5">
+      <div className="flex flex-wrap items-stretch gap-2">
         <button
           type="button"
           data-testid="master-alarm-btn"
           onClick={ackAll}
           disabled={!hasUnacked}
           aria-label="Master alarm: acknowledge all and silence tones"
-          className={`flex-1 px-2 py-1.5 border text-[11px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-            hasUnacked
-              ? 'border-mcc-critical bg-mcc-critical/20 text-mcc-critical hover:bg-mcc-critical/30 animate-pulse motion-reduce:animate-none'
-              : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
-          }`}
+          className="od-control flex-1"
         >
-          MASTER ALARM
+          Acknowledge all
         </button>
         <button
           type="button"
@@ -470,13 +460,9 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           onClick={ackOne}
           disabled={!hasUnacked}
           aria-label="Acknowledge next alarm (highest severity, oldest first)"
-          className={`flex-1 px-2 py-1.5 border text-[11px] font-bold tracking-widest transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-            hasUnacked
-              ? 'border-mcc-info bg-mcc-info/10 text-mcc-info hover:bg-mcc-info/20'
-              : 'border-mcc-line bg-mcc-panel2 text-mcc-dim cursor-default'
-          }`}
+          className="od-control od-control-primary flex-1"
         >
-          ACK
+          Acknowledge next
         </button>
         <button
           type="button"
@@ -484,11 +470,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
           onClick={() => mccTones.toggleMute()}
           aria-label={muted ? 'Unmute aural annunciator' : 'Mute aural annunciator'}
           title={muted ? 'Bells OFF' : 'Bells ON'}
-          className={`px-2.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-            muted
-              ? 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
-              : 'border-mcc-info/50 bg-mcc-info/10 text-mcc-info'
-          }`}
+          className="od-icon-button shrink-0"
         >
           {muted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
         </button>
@@ -500,7 +482,7 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         <p
           data-testid="ack-status"
           role="status"
-          className="px-2 py-1 text-[10px] tracking-wider text-mcc-caution border border-mcc-caution/50 bg-mcc-caution/10 rounded"
+          className="px-3 py-2 text-sm text-mcc-caution border-s-2 border-mcc-caution bg-mcc-caution/10"
         >
           {ackRefusal}
         </p>
@@ -518,26 +500,26 @@ export const MasterAlarmPanel: React.FC<MasterAlarmPanelProps> = ({ className = 
         // alarm log can only be scrolled with a pointer, so a keyboard-only
         // operator cannot review the alarms they are being shown.
         tabIndex={0}
-        className="max-h-44 overflow-y-auto rounded border border-mcc-line bg-mcc-void p-1"
+        className="mcc-inset max-h-56 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
         aria-label="Active alarm list"
       >
         {!hasDownlink && (
           <div
             data-testid="alarm-feed-status"
             role="status"
-            className="px-2 py-2 text-[10px] text-mcc-caution tracking-widest"
+            className="px-3 py-3 text-sm text-mcc-caution"
           >
             NO DOWNLINK — ALARM FEED UNAVAILABLE
           </div>
         )}
         {visible.length === 0 ? (
           hasDownlink ? (
-            <div className="px-2 py-2 text-[10px] text-mcc-nominal tracking-widest">
+            <div className="px-3 py-4 text-sm text-mcc-nominal">
               ALL SYSTEMS NOMINAL
             </div>
           ) : null
         ) : (
-          <ul className="space-y-1">
+          <ul className="divide-y divide-mcc-line">
             {visible.map((a) => (
               <AlarmRow key={a.id} alarm={a} epochMs={epochMs} onAck={ackId} />
             ))}

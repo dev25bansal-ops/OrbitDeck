@@ -2,8 +2,12 @@ import React, { Suspense } from 'react';
 import {
   MODAL_DEFS, closeModalDef, modalDefVisible, type ModalCtx,
 } from './modalRegistry';
-import { ModalSlot } from './ModalChrome';
+import { ModalSlot, ToolLoading } from './ModalChrome';
 import { closeModalId, useModalStore } from '../../state/modalStore';
+
+// Equal-z overlays paint in sibling order. Use the same priority for paint,
+// keyboard focus and Escape: the highest-priority visible dialog paints last.
+const MODAL_PAINT_ORDER = [...MODAL_DEFS].sort((a, b) => b.escapeOrder - a.escapeOrder);
 
 /**
  * ModalLayer — thin registry renderer (architecture pass).
@@ -66,9 +70,7 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
       // its close undone AND the topmost modal closed by the same keypress.
       if (event.defaultPrevented) return;
       const live = ctxRef.current;
-      const target = MODAL_DEFS
-        .filter((d) => modalDefVisible(d, useModalStore.getState().open, live))
-        .sort((a, b) => a.escapeOrder - b.escapeOrder)[0];
+      const target = MODAL_PAINT_ORDER.findLast((d) => modalDefVisible(d, useModalStore.getState().open, live));
       if (target) {
         // I12 contract, second half (R-ESC-1): a consumer that ACTED on this
         // Escape marks it consumed, so later listeners (the cold-entry banner,
@@ -83,11 +85,8 @@ export const ModalLayer: React.FC<{ ctx: ModalCtx }> = ({ ctx }) => {
   }, []);
 
   return (
-    // N11: the fallback overlay uses the mcc token (bg-mcc-void/80, the same
-    // overlay AlarmHistoryModal ships), not the raw bg-slate-900/30 that
-    // escaped the mcc-only palette scan.
-    <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-mcc-void/80 text-mcc-text font-mono text-xs">Loading module…</div>}>
-      {MODAL_DEFS.map((def) =>
+    <Suspense fallback={<ToolLoading />}>
+      {MODAL_PAINT_ORDER.map((def) =>
         modalDefVisible(def, open, ctx) ? <ModalSlot key={def.id} def={def} ctx={ctx} /> : null,
       )}
     </Suspense>

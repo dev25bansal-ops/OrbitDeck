@@ -106,7 +106,8 @@ describe('PilotReportModal — the report is actually mounted and reads the stor
     await waitFor(() => {
       expect(screen.getByTestId('pilot-modal')).not.toBeNull();
     });
-    expect(screen.getByRole('heading', { level: 2, name: /stored run trajectory/i })).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: /pilot report stored run trajectory/i })).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 3, name: 'Source and scope' })).not.toBeNull();
 
     // And the report read the stubbed store: the fixture's own row appears.
     await waitFor(() => {
@@ -199,5 +200,8 @@ describe('PilotReportModal — bounded layout that does not widen the document',
     const tableRegion = document.querySelector('[aria-label="Stored run table"]');
     expect(tableRegion).not.toBeNull();
     expect(tableRegion!.className).toContain('overflow-x-auto');
+    expect(tableRegion!.className).toContain('max-w-full');
+    expect(tableRegion!.getAttribute('tabindex')).toBe('0');
+    expect(tableRegion!.querySelector('table')).toBe(screen.getByTestId('pilot-table'));
   });
 });

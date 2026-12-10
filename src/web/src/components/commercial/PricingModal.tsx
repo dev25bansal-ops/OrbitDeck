@@ -37,10 +37,7 @@
  *     accessible name, the focus trap and the focus restore. This component
  *     owns exactly its visual overlay root (`fixed inset-0 z-50`) — see
  *     `d43ModalChromeContract.test.tsx` for the contract this keeps.
- * 12. The console is a dark MCC surface: the token classes from
- *     `index.css` (`bg-mcc-void`, `bg-mcc-panel`, `border-mcc-line`,
- *     `text-mcc-text`, `text-mcc-dim`, `mcc-panel`, `mcc-inset`, `mcc-label`,
- *     `mcc-readout`, `font-mono`), never a light card.
+ * 12. The catalogue is a paper reading surface inside the shared tool backdrop.
  */
 import React from 'react';
 import { X, ShieldCheck, Users, Landmark, GraduationCap, CircleAlert, Info } from 'lucide-react';
@@ -183,10 +180,10 @@ function visibilityWindow(orgAarVisibilityDays: number | null): string {
 /** One capability line: its name and where it is actually delivered. */
 const FeatureLine: React.FC<{ feature: AnyFeatureKey }> = ({ feature }) => (
   <li className="flex items-start gap-2">
-    <ShieldCheck className="w-3 h-3 mt-0.5 shrink-0 text-mcc-nominal" aria-hidden="true" />
+    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brief-mark" aria-hidden="true" />
     <span className="min-w-0">
-      <span className="text-mcc-text">{FEATURE_LABELS[feature]}</span>
-      <span className="block text-[10px] text-mcc-dim font-normal normal-case leading-tight">
+      <span className="font-medium text-brief-ink">{FEATURE_LABELS[feature]}</span>
+      <span className="block text-[13px] leading-relaxed text-brief-muted">
         {FEATURE_ENFORCEMENT_SITES[feature]}
       </span>
     </span>
@@ -201,10 +198,10 @@ const FeatureGroup: React.FC<{
 }> = ({ title, note, features }) => {
   if (features.length === 0) return null;
   return (
-    <div className="mt-3">
-      <div className="mcc-label">{title}</div>
-      {note ? <div className="text-[10px] text-mcc-dim leading-tight mb-1.5">{note}</div> : null}
-      <ul className="space-y-1.5">
+    <div className="space-y-2 border-t border-brief-line pt-3 text-sm">
+      <p className="font-semibold text-brief-ink">{title}</p>
+      {note ? <p className="text-[13px] leading-relaxed text-brief-muted">{note}</p> : null}
+      <ul className="space-y-2">
         {features.map((feature) => (
           <FeatureLine key={feature} feature={feature} />
         ))}
@@ -223,85 +220,71 @@ const PlanCard: React.FC<{ plan: PlanDefinition; currentPlanId: string }> = ({ p
 
   return (
     <li
-      className={`mcc-panel bg-mcc-panel/70 p-3 flex flex-col gap-2 ${
-        isCurrent ? 'border-mcc-accent' : ''
+      className={`grid min-w-0 content-start gap-4 rounded-lg border border-t-[3px] bg-brief-sheet p-4 [overflow-wrap:anywhere] sm:p-5 ${
+        isCurrent ? 'border-brief-mark' : 'border-brief-line'
       }`}
       data-plan-id={plan.id}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-mcc-text truncate">{plan.name}</h3>
-            {isCurrent ? (
-              <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-mcc-accent border border-mcc-accent/60 rounded px-1 py-0.5 shrink-0">
-                Your tier
-              </span>
-            ) : null}
-          </div>
-          <p className="text-[10px] text-mcc-dim leading-tight mt-0.5">{plan.tagline}</p>
+      <header className="sm:min-h-[5.5rem]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h4 className="font-display text-xl font-semibold tracking-tight">{plan.name}</h4>
+          {isCurrent && (
+            <span className="rounded-md bg-brief-tint px-2 py-1 text-[13px] font-semibold text-brief-mark">Your tier</span>
+          )}
         </div>
+        <p className="mt-1 text-sm leading-relaxed text-brief-muted">{plan.tagline}</p>
+      </header>
+
+      <div className="rounded-md bg-brief-tint px-4 py-3 sm:min-h-[8.5rem]">
+        <p className="font-display text-2xl font-semibold leading-tight tracking-tight tabular-nums">{price.figure}</p>
+        {price.usdFigure && <p className="mt-1 text-sm tabular-nums text-brief-muted">{price.usdFigure}</p>}
+        {price.basisCaption && <p className="mt-1 text-sm font-medium text-brief-ink">{price.basisCaption}</p>}
+        {price.band && (
+          <p className="mt-1.5 text-[13px] leading-relaxed text-brief-muted">
+            Published band: <span className="tabular-nums text-brief-ink">{price.band}</span>
+          </p>
+        )}
       </div>
 
-      <div className="mcc-inset rounded px-2 py-1.5">
-        <div className="mcc-readout text-base text-mcc-text leading-tight">{price.figure}</div>
-        {price.usdFigure ? (
-          <div className="mcc-readout text-[10px] text-mcc-dim">{price.usdFigure}</div>
-        ) : null}
-        {price.basisCaption ? (
-          <div className="text-[10px] text-mcc-info mt-0.5">{price.basisCaption}</div>
-        ) : null}
-        {price.band ? (
-          <div className="text-[10px] text-mcc-dim mt-0.5">
-            Published band: <span className="mcc-readout text-mcc-text">{price.band}</span>
-          </div>
-        ) : null}
-      </div>
-
-      <dl className="text-[10px] space-y-0.5">
-        <div className="flex justify-between gap-2">
-          <dt className="text-mcc-dim">Named seat allowance</dt>
-          <dd className="mcc-readout text-mcc-text text-right">{seatAllowance(plan.limits.maxNamedSeats)}</dd>
+      <dl className="divide-y divide-brief-line text-sm leading-snug">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-3 pb-2.5">
+          <dt className="text-brief-muted">Named seat allowance</dt>
+          <dd className="text-right font-semibold tabular-nums">{seatAllowance(plan.limits.maxNamedSeats)}</dd>
         </div>
-        <div className="flex justify-between gap-2">
-          <dt className="text-mcc-dim">After-action visibility</dt>
-          <dd className="mcc-readout text-mcc-text text-right">
-            <span className="block">
-              {plan.limits.orgAarVisibilityDays === null
-                ? 'By contract'
-                : `${plan.limits.orgAarVisibilityDays} days`}
-            </span>
-            <span className="block text-[10px] text-mcc-dim font-normal normal-case leading-tight">
-              planned — not enforced today
-            </span>
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-3 py-2.5">
+          <dt className="text-brief-muted">After-action visibility</dt>
+          <dd className="text-right">
+            <span className="block font-semibold tabular-nums">{visibilityWindow(plan.limits.orgAarVisibilityDays)}</span>
+            <span className="mt-0.5 block text-[13px] text-brief-muted">planned — not enforced today</span>
           </dd>
         </div>
-        <div className="flex justify-between gap-2">
-          <dt className="text-mcc-dim">Onboarding</dt>
-          <dd className="text-mcc-text text-right">
+        <div className="grid grid-cols-[minmax(0,.7fr)_minmax(0,1.4fr)] gap-3 pt-2.5">
+          <dt className="text-brief-muted">Onboarding</dt>
+          <dd className="text-right">
             {plan.selfServe ? (
               <>
-                <span className="block">Self-serve onboarding</span>
-                <span className="block text-[10px] text-mcc-dim font-normal normal-case leading-tight">
+                <span className="block font-semibold">Self-serve onboarding</span>
+                <span className="mt-0.5 block text-[13px] leading-relaxed text-brief-muted">
                   ask us for an account — paid tiers activate through a billing event, not a cart
                 </span>
               </>
             ) : (
-              'Quote only'
+              <span className="font-semibold">Quote only</span>
             )}
           </dd>
         </div>
       </dl>
 
-      <FeatureGroup
-        title="Included on every tier"
-        note="The rehearsal loop itself — not a paid add-on, and not something a tier withholds."
-        features={baseline}
-      />
       <FeatureGroup title="Unlocked by this tier" features={unlocked} />
       <FeatureGroup
         title="Contract terms (delivery-time, not request-time)"
         note="Carried by the contract and delivered when the contract is signed — the request path does not check them."
         features={contractTerms}
+      />
+      <FeatureGroup
+        title="Included on every tier"
+        note="The rehearsal loop itself — not a paid add-on, and not something a tier withholds."
+        features={baseline}
       />
     </li>
   );
@@ -366,158 +349,127 @@ export const PricingModal: React.FC<PricingModalProps> = ({ onClose }) => {
       : `Named seats: ${seat.namedSeatsTotal} · ${seat.namedSeatsUsed} in use`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 font-mono">
-      <div className="mcc-panel bg-mcc-void w-full max-w-6xl max-h-[88vh] flex flex-col overflow-hidden">
-        {/* ── header ─────────────────────────────────────────────────────── */}
-        <div className="px-4 py-3 border-b border-mcc-line flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <Landmark className="w-4 h-4 text-mcc-info shrink-0" aria-hidden="true" />
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold text-mcc-text tracking-wide truncate">
-                PLANS &amp; PRICING
-              </h2>
-              <p className="text-[10px] text-mcc-dim truncate">
-                Priced per organisation. The named seat is the unit you buy.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <PlanBadge entitlements={seat} />
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close plans and pricing"
-              className="p-1 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text hover:bg-mcc-line transition"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-y-auto p-4 space-y-4">
-          {plansLoading ? (
-            <div role="status" className="text-[10px] text-mcc-dim">Loading price list…</div>
-          ) : null}
-          {plansError ? (
-            <div role="alert" className="rounded border border-mcc-caution/50 bg-mcc-caution/10 px-3 py-2 text-[10px] text-mcc-caution">
-              Showing cached catalogue — {plansError}
-            </div>
-          ) : null}
-          {/* ── your seat ─────────────────────────────────────────────────── */}
-          <section className="mcc-inset rounded p-3">
-            <div className="flex items-center gap-2 mb-1.5">
-              <Users className="w-3.5 h-3.5 text-mcc-info shrink-0" aria-hidden="true" />
-              <h3 className="mcc-label">Your seat</h3>
-            </div>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-sm font-bold text-mcc-text">{seat.planName}</span>
-              <span className="text-[10px] text-mcc-dim">status: {seat.status}</span>
-              {seat.expiresAt ? (
-                <span className="text-[10px] text-mcc-dim">
-                  current period ends: {seat.expiresAt.slice(0, 10)}
-                </span>
-              ) : null}
-            </div>
-            <dl className="text-[10px] space-y-0.5 mt-1.5">
-              <div className="flex justify-between gap-2">
-                <dt className="text-mcc-dim">Named seat allowance</dt>
-                <dd className="mcc-readout text-mcc-text text-right">{seatSeatAllowance}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-mcc-dim">After-action visibility</dt>
-                <dd className="mcc-readout text-mcc-text text-right">
-                  {seat.trial
-                    ? 'No organisation-wide view yet'
-                    : visibilityWindow(seat.limits.orgAarVisibilityDays)}
-                </dd>
-              </div>
-            </dl>
-            {seatIsTrial ? (
-              <p className="text-[10px] text-mcc-dim leading-tight mt-1.5">
-                A trial seat is not a reduced tier — it is the absence of an organisation
-                account. The platform defaults and the full baseline apply exactly as they
-                always have.
-              </p>
-            ) : null}
-          </section>
-
-          {/* ── trial ─────────────────────────────────────────────────────── */}
-          <section className="mcc-inset rounded p-3">
-            <div className="flex items-center gap-2 mb-1.5">
-              <Info className="w-3.5 h-3.5 text-mcc-info shrink-0" aria-hidden="true" />
-              <h3 className="mcc-label">Trial — no organisation account</h3>
-            </div>
-            <p className="text-[10px] text-mcc-dim leading-tight">
-              The trial seat is not a rung on the ladder below — it is the absence of an
-              organisation account. A named seat is a durable identity: a stable operator
-              id that owns its after-action records across sessions and browsers. A trial
-              seat is anonymous, so its rehearsal history is not durable — reload the page
-              and you are a different operator with an empty history.
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+      <div className="od-dialog-surface od-public flex max-h-[min(56rem,calc(100dvh-2rem))] w-full max-w-6xl flex-col overflow-hidden border-brief-line bg-brief-paper text-brief-ink [color-scheme:light]">
+        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 border-brief-line bg-brief-sheet px-4 py-4 sm:gap-6 sm:px-6 sm:py-5">
+          <div className="min-w-0">
+            <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-brief-mark">
+              <Landmark className="size-4 shrink-0" aria-hidden="true" /> Organisation accounts
             </p>
-            <dl className="text-[10px] space-y-0.5 mt-1.5">
-              <div className="flex justify-between gap-2">
-                <dt className="text-mcc-dim">Named seat allowance</dt>
-                <dd className="mcc-readout text-mcc-text text-right">
-                  {seatAllowance(trialSeat.limits.maxNamedSeats)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-mcc-dim">After-action visibility</dt>
-                <dd className="mcc-readout text-mcc-text text-right">
-                  No organisation-wide view — there is no organisation to pool across
-                </dd>
-              </div>
-            </dl>
-            <FeatureGroup
-              title="Included on every tier"
-              note="The rehearsal loop itself — never withheld, never sold separately."
-              features={trialSeat.features.filter(isBaseline)}
-            />
-          </section>
+            <h2 className="font-display text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">Plans &amp; pricing</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-brief-muted sm:text-base">
+              Priced per organisation. The named seat is the unit you buy.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close plans and pricing" className="od-public-button size-11 shrink-0 p-0">
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </header>
 
-          {/* ── the tiers ─────────────────────────────────────────────────── */}
-          <section>
-            <div className="flex items-center gap-2 mb-2">
-              <Landmark className="w-3.5 h-3.5 text-mcc-info shrink-0" aria-hidden="true" />
-              <h3 className="mcc-label">Organisation tiers</h3>
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:space-y-8 sm:p-6">
+          {plansLoading && <p role="status" className="text-sm text-brief-muted">Loading price list…</p>}
+          {plansError && (
+            <p role="alert" className="flex items-start gap-2 rounded-lg border border-brief-line bg-brief-tint px-4 py-3 text-sm [overflow-wrap:anywhere]">
+              <CircleAlert className="mt-0.5 size-4 shrink-0 text-brief-mark" aria-hidden="true" />
+              <span>Showing cached catalogue — {plansError}</span>
+            </p>
+          )}
+
+          <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+            <section className="min-w-0 rounded-lg border border-brief-line bg-brief-sheet p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-lg font-semibold">
+                  <Users className="size-4 shrink-0 text-brief-mark" aria-hidden="true" /> Your seat
+                </h3>
+                <PlanBadge entitlements={seat} appearance="paper" />
+              </div>
+              <p className="mt-3 text-sm text-brief-muted">
+                Status: <span className="font-semibold text-brief-ink">{seat.status}</span>
+                {seat.expiresAt && <> · Current period ends: <time dateTime={seat.expiresAt}>{seat.expiresAt.slice(0, 10)}</time></>}
+              </p>
+              <dl className="mt-3 divide-y divide-brief-line border-y border-brief-line text-sm leading-relaxed">
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 py-2">
+                  <dt className="text-brief-muted">Named seat allowance</dt>
+                  <dd className="font-medium">{seatSeatAllowance}</dd>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 py-2">
+                  <dt className="text-brief-muted">After-action visibility</dt>
+                  <dd className="font-medium">
+                    {seat.trial ? 'No organisation-wide view yet' : visibilityWindow(seat.limits.orgAarVisibilityDays)}
+                  </dd>
+                </div>
+              </dl>
+              {seatIsTrial && (
+                <p className="mt-3 text-sm leading-relaxed text-brief-muted">
+                  A trial seat is not a reduced tier — it is the absence of an organisation account.
+                  The platform defaults and the full baseline apply exactly as they always have.
+                </p>
+              )}
+            </section>
+
+            <section className="min-w-0 space-y-3 rounded-lg border border-brief-line bg-brief-sheet p-4 sm:p-5">
+              <h3 className="flex items-start gap-2 text-lg font-semibold">
+                <Info className="mt-1 size-4 shrink-0 text-brief-mark" aria-hidden="true" /> Trial — no organisation account
+              </h3>
+              <p className="text-sm leading-relaxed text-brief-muted">
+                The trial seat is not a rung on the ladder below — it is the absence of an organisation account.
+                A named seat is a durable identity: a stable operator ID that owns its after-action records across sessions and browsers.
+                A trial seat is anonymous, so its rehearsal history is not durable — reload the page and you are a different operator with an empty history.
+              </p>
+              <dl className="space-y-1.5 text-sm leading-relaxed">
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-3">
+                  <dt className="text-brief-muted">Named seat allowance</dt>
+                  <dd className="font-medium">{seatAllowance(trialSeat.limits.maxNamedSeats)}</dd>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-3">
+                  <dt className="text-brief-muted">After-action visibility</dt>
+                  <dd className="font-medium">No organisation-wide view — there is no organisation to pool across</dd>
+                </div>
+              </dl>
+              <FeatureGroup
+                title="Included on every tier"
+                note="The rehearsal loop itself — never withheld, never sold separately."
+                features={trialSeat.features.filter(isBaseline)}
+              />
+            </section>
+          </div>
+
+          <section aria-labelledby="pricing-tier-heading">
+            <div className="mb-4">
+              <h3 id="pricing-tier-heading" className="font-display text-2xl font-semibold tracking-tight">Compare organisation tiers</h3>
+              <p className="mt-1 text-sm leading-relaxed text-brief-muted">Compare named seat allowances, onboarding and additional capabilities.</p>
             </div>
-            <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            <ul className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {plans.map((plan) => (
                 <PlanCard key={plan.id} plan={plan} currentPlanId={seat.planId} />
               ))}
             </ul>
           </section>
 
-          {/* ── training ──────────────────────────────────────────────────── */}
-          <section className="mcc-inset rounded p-3">
-            <div className="flex items-center gap-2 mb-1.5">
-              <GraduationCap className="w-3.5 h-3.5 text-mcc-info shrink-0" aria-hidden="true" />
-              <h3 className="mcc-label">Services — instructor-led training</h3>
-            </div>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-sm font-bold text-mcc-text">{training.name}</span>
-              <span className={`mcc-readout text-xs ${training.available ? 'text-mcc-text' : 'text-mcc-faint line-through'}`}>
-                {inr(training.priceInr)} / {training.unit}
-              </span>
-              <span className={`mcc-readout text-[10px] ${training.available ? 'text-mcc-dim' : 'text-mcc-faint line-through'}`}>
-                {usd(training.priceUsd)} / {training.unit}
-              </span>
-              {training.available ? null : (
-                <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-mcc-caution border border-mcc-caution/60 rounded px-1.5 py-0.5 flex items-center gap-1">
-                  <CircleAlert className="w-3 h-3" aria-hidden="true" />
-                  Not currently available
-                </span>
+          <section className="rounded-lg border border-brief-line bg-brief-sheet p-4 sm:p-5">
+            <h3 className="flex items-start gap-2 text-lg font-semibold">
+              <GraduationCap className="mt-1 size-4 shrink-0 text-brief-mark" aria-hidden="true" /> Services — instructor-led training
+            </h3>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+              <p className="font-semibold">{training.name}</p>
+              <p className="tabular-nums text-brief-muted">
+                {inr(training.priceInr)} / {training.unit} · {usd(training.priceUsd)} / {training.unit}
+              </p>
+              {!training.available && (
+                <p className="flex items-center gap-1.5 rounded-md bg-brief-tint px-2 py-1 text-[13px] font-semibold">
+                  <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" /> Not currently available
+                </p>
               )}
             </div>
-            <p className="text-[10px] text-mcc-dim leading-tight mt-1.5">
-              Priced separately from the software and delivered against your own
-              scenarios. On-site travel surcharge: {usd(training.onsiteTravelSurchargeUsd)}.
+            <p className="mt-2 max-w-[75ch] text-sm leading-relaxed text-brief-muted">
+              Priced separately from the software and delivered against your own scenarios.
+              On-site travel surcharge: {usd(training.onsiteTravelSurchargeUsd)}.
               {training.available ? '' : ' This engagement is surfaced for reference and is not purchasable yet.'}
             </p>
-            <p className="text-[10px] text-mcc-dim leading-tight mt-1 opacity-80">{training.sourceNote}</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-brief-muted">{training.sourceNote}</p>
           </section>
 
-          <p className="text-[10px] text-mcc-dim leading-tight">
+          <p className="max-w-[82ch] text-[13px] leading-relaxed text-brief-muted">
             USD figures are the catalogue's own planning-rate values (₹
             {usdRate}/US$), not a market quote. The visibility window bounds the pooled
             organisation-wide view; it never deletes a record, and a seat keeps its own

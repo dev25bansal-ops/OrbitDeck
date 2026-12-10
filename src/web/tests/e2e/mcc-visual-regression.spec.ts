@@ -332,7 +332,7 @@ test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural
 
   // Window controls (used by mission-timeline.spec.ts — unconditional sanity
   // anchors; the AUTO span label renders regardless of clock state).
-  await expect(page.getByTestId('timeline-window')).toContainText('(AUTO)');
+  await expect(page.getByTestId('timeline-window')).toContainText(/\bAuto$/);
   await expect(page.getByTestId('timeline-auto-btn')).toBeVisible();
   await expect(page.getByTestId('timeline-fit-btn')).toBeVisible();
 

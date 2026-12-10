@@ -129,7 +129,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       id: 'msg-init',
       sender: 'SARASWATI',
       timestamp: new Date().toTimeString().split(' ')[0],
-      text: `Namaste Flight Controller. I am SARASWATI (Spacecraft Autonomous Reasoning & Adaptive Surveillance Assistant). I am monitoring all ${CHANNEL_CATALOG.length} telemetry channels and CCSDS streams in real time.`,
+      text: `Run diagnostics or ask about a subsystem, alarm or recovery procedure. The console catalog lists ${CHANNEL_CATALOG.length} telemetry channels; answers depend on the rehearsal state and the reasoning source.`,
       hazardLevel: 'NOMINAL',
     }
   ]);
@@ -474,92 +474,69 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel border border-mcc-line-strong max-w-4xl w-full h-[86vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info shrink-0">
-              <Brain className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold text-mcc-text">
-                  SARASWATI — AI FLIGHT CONTROLLER CO-PILOT
-                </h2>
-                {/* K4-25: was the literal `SpaceOps LLM Reasoning Active` on every render.
-                    Now the caption is REASONING_BADGE_CAPTION[reasoningSource] — the engine
-                    that actually answered. An operator-visible claim, so it is a status
-                    region and screen readers hear it change. */}
-                <span
-                  role="status"
-                  className="bg-mcc-info/15 text-mcc-info border border-mcc-info/40 text-[10px] px-2 py-0.5 rounded-full font-bold"
-                >
-                  {REASONING_BADGE_CAPTION[reasoningSource]}
-                </span>
-              </div>
-              <p className="text-[11px] text-mcc-dim mt-0.5">
-                Autonomous Root-Cause Synthesis · FOD Rulebook Interlocks · Telecommand Guidance
-              </p>
-            </div>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface w-full max-w-4xl h-[min(86dvh,52rem)] max-h-full overflow-y-auto flex flex-col text-[13px]">
+        <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 font-medium text-mcc-dim"><Brain className="size-4" aria-hidden="true" /> Flight analysis</p>
+            <h2 className="mt-1 text-xl sm:text-2xl font-semibold text-mcc-text">SARASWATI co-pilot</h2>
+            <p className="mt-1 text-mcc-dim">Telemetry diagnosis, fault procedures and simulated command guidance.</p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handleRunDiagnostic}
-              disabled={isAnalyzing}
-              className="px-3 py-1.5 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/40 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-mcc-info" />
-              <span>{isAnalyzing ? 'Analyzing Streams...' : 'Run Diagnostics'}</span>
-            </button>
-            <button
-              onClick={onClose}
-              aria-label="Close AI flight controller co-pilot"
-              className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              <X className="w-5 h-5" />
-            </button>
+          <button type="button" onClick={onClose} aria-label="Close AI flight controller co-pilot" className="od-icon-button">
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </header>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-mcc-line px-4 sm:px-6 py-3">
+          <div className="min-w-0">
+            <p className="font-semibold text-mcc-text">Session transcript</p>
+            <span role="status" className="mt-1 inline-block rounded-full border border-mcc-line px-2.5 py-1 text-mcc-dim">{REASONING_BADGE_CAPTION[reasoningSource]}</span>
           </div>
+          <button type="button" onClick={handleRunDiagnostic} disabled={isAnalyzing} className="od-control">
+            <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+            <span>{isAnalyzing ? 'Analyzing Streams...' : 'Run Diagnostics'}</span>
+          </button>
         </div>
 
         {/* Chat Message Stream — auto-scrolls on new replies; aria-live announces them politely without interrupting per-token streaming */}
-        <div ref={scrollRef} className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-mcc-void/60" aria-live="polite" aria-label="SARASWATI replies">
+        <div ref={scrollRef} className="flex-1 min-h-28 p-4 sm:p-6 overflow-y-auto space-y-5 bg-mcc-void" aria-live="polite" aria-label="SARASWATI replies">
           {messages.map(msg => (
             <div
               key={msg.id}
-              className={`flex flex-col space-y-1 ${
+              className={`flex flex-col gap-2 ${
                 msg.sender === 'OPERATOR' ? 'items-end' : 'items-start'
               }`}
             >
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-mcc-faint">
-                <span className="font-bold text-mcc-dim">{msg.sender}</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-mcc-faint">
+                <span className="font-bold text-mcc-dim">{msg.sender === 'OPERATOR' ? 'Operator' : msg.sender}</span>
                 <span>•</span>
-                <span>{msg.timestamp}</span>
+                <span className="font-mono tabular-nums">{msg.timestamp}</span>
                 {/* NEW-AIC-BADGE-LAST: the engine that produced THIS bubble, beside its
                     timestamp — a mixed session reads true per message. */}
                 {msg.reasoningSource && (
                   <>
                     <span>•</span>
-                    <span className="italic">{REASONING_BADGE_CAPTION[msg.reasoningSource]}</span>
+                    <span className="text-mcc-dim">{REASONING_BADGE_CAPTION[msg.reasoningSource]}</span>
                   </>
                 )}
               </div>
 
               <div
                 data-hazard-level={msg.hazardLevel}
-                className={`p-4 max-w-2xl leading-relaxed ${
+                className={`p-4 max-w-full sm:max-w-[42rem] rounded-lg leading-relaxed [overflow-wrap:anywhere] ${
                   msg.sender === 'OPERATOR'
-                    ? 'bg-mcc-panel2 border border-mcc-info/50 text-mcc-text font-sans text-[13px] rounded-br-none'
+                    ? 'bg-mcc-panel2 border border-mcc-line text-mcc-text rounded-br-none'
                     : msg.hazardLevel === 'CRITICAL'
-                    ? 'bg-mcc-critical/15 border border-mcc-critical/50 text-mcc-text font-mono text-xs rounded-bl-none'
-                    : 'bg-mcc-panel border border-mcc-line text-mcc-text font-mono text-xs rounded-bl-none'
+                    ? 'bg-mcc-panel border border-mcc-line border-l-2 border-l-mcc-critical text-mcc-text rounded-bl-none'
+                    : 'bg-mcc-panel border border-mcc-line text-mcc-text rounded-bl-none'
                 }`}>
-                <p>{msg.text}</p>
+                <p className="whitespace-pre-wrap">{msg.text || (isAnalyzing ? 'Waiting for a reply…' : 'No reply text received.')}</p>
 
                 {msg.suggestedCommand && (
-                  <div className="mt-3 pt-2.5 border-t border-mcc-critical/30 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold text-mcc-dim">Suggested Action:</span>
+                  <div className="mt-4 pt-3 border-t border-mcc-line grid justify-items-start gap-2">
+                    <div>
+                      <p className="font-semibold text-mcc-text">Suggested simulated action</p>
+                      <p className="mt-1 text-mcc-dim">Uplink requires permission for your seat.</p>
+                    </div>
                     <button
                       onClick={async () => {
                         // SECURITY (authorization bypass fix): this button called
@@ -588,10 +565,10 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
                         const res = await onExecuteCommand(command);
                         showToast(res.success ? `Command [${command}] executed via SARASWATI interlock.` : res.message, res.success ? 'success' : 'error');
                       }}
-                      className="px-3 py-1 bg-mcc-critical hover:bg-mcc-critical/90 text-mcc-void text-[11px] font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                      className="od-control max-w-full text-left"
                     >
                       <Terminal className="w-3 h-3" />
-                      <span>Uplink: {msg.suggestedCommand}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">Uplink: <code>{msg.suggestedCommand}</code></span>
                     </button>
                   </div>
                 )}
@@ -605,16 +582,16 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         {gatewayNotice && (
           <div
             role="status"
-            className="mx-4 mt-2 flex items-center justify-between gap-2 border border-mcc-caution/40 bg-mcc-caution/15 px-3 py-2 text-[11px] text-mcc-caution"
+            className="shrink-0 flex items-start justify-between gap-3 border-t border-mcc-line bg-mcc-panel px-4 sm:px-6 py-3 text-mcc-caution [overflow-wrap:anywhere]"
           >
             <span>{gatewayNotice}</span>
             <button
               type="button"
               onClick={() => setGatewayNotice(null)}
               aria-label="Dismiss gateway notice"
-              className="font-bold text-mcc-caution hover:text-mcc-text px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="od-icon-button shrink-0"
             >
-              ✕
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -622,30 +599,33 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
         {/* Input Footer */}
         <form
           onSubmit={handleSendMessage}
-          className="bg-mcc-panel2 p-4 border-t border-mcc-line flex flex-wrap items-center gap-2 sm:gap-3"
+          className="shrink-0 border-t border-mcc-line px-4 sm:px-6 py-4 grid gap-2"
         >
-          <input
-            type="text"
-            value={inputQuery}
-            onChange={(e) => setInputQuery(e.target.value)}
-            // W59 (A11Y-1): the query field had ONLY a `placeholder`. A placeholder is not an
-            // accessible name — it disappears the moment the field has any value, so a
-            // screen-reader user tabbing into an empty co-pilot heard nothing at all, and
-            // voice control had no label to match. `aria-label` names the control permanently.
-            // The visible placeholder is kept: it is still the better instruction text, and
-            // labelling the input does not require removing it.
-            aria-label="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures"
-            placeholder="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures..."
-            className="flex-1 min-w-[200px] mcc-inset px-4 py-2.5 text-xs text-mcc-text placeholder:text-mcc-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          />
-          <button
-            type="submit"
-            disabled={isAnalyzing}
-            className="px-4 py-2.5 bg-mcc-info hover:bg-mcc-info/90 text-mcc-void font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent disabled:bg-mcc-panel disabled:text-mcc-faint disabled:border disabled:border-mcc-line disabled:cursor-not-allowed"
-          >
-            <span>Ask Co-Pilot</span>
-            <Send className="w-3.5 h-3.5" />
-          </button>
+          <label htmlFor="saraswati-question" className="font-semibold text-mcc-text">Ask a question</label>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2">
+            <input
+              id="saraswati-question"
+              type="text"
+              value={inputQuery}
+              onChange={(e) => setInputQuery(e.target.value)}
+              // W59 (A11Y-1): the query field had ONLY a `placeholder`. A placeholder is not an
+              // accessible name — it disappears the moment the field has any value, so a
+              // screen-reader user tabbing into an empty co-pilot heard nothing at all, and
+              // voice control had no label to match. `aria-label` names the control permanently.
+              // Keep the tested full accessible name alongside the visible form label.
+              aria-label="Ask SARASWATI about subsystem health, malfunction root-causes, or recovery procedures"
+              placeholder="Ask SARASWATI about subsystem health…"
+              className="min-w-0 mcc-inset px-3 py-2.5 text-[13px] text-mcc-text placeholder:text-mcc-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+            />
+            <button
+              type="submit"
+              disabled={isAnalyzing}
+              className="od-control od-control-primary whitespace-nowrap"
+            >
+              <span>Ask Co-Pilot</span>
+              <Send className="hidden sm:block size-4" aria-hidden="true" />
+            </button>
+          </div>
         </form>
       </div>
     </div>

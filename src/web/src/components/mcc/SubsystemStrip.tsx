@@ -42,14 +42,14 @@ import {
 
 /** Grade → the token colours the rest of the console uses for the same state. */
 const GRADE_CLASS: Record<Grade, string> = {
-  nominal: 'text-mcc-nominal border-mcc-nominal/40',
-  caution: 'text-mcc-caution border-mcc-caution/50',
-  critical: 'text-mcc-critical border-mcc-critical/60',
+  nominal: 'text-mcc-nominal',
+  caution: 'text-mcc-caution',
+  critical: 'text-mcc-critical',
   // W7: partial (some channels dark, none failing) reads as unverified, not a
-  // pass — the same faint tier the header already uses for NO DATA, so the
+  // pass — the same supporting tier the header already uses for NO DATA, so the
   // difference is in the WORD, not a colour that would overclaim.
-  partial: 'text-mcc-faint border-mcc-line',
-  nodata: 'text-mcc-faint border-mcc-line',
+  partial: 'text-mcc-dim',
+  nodata: 'text-mcc-dim',
 };
 
 const GRADE_TEXT: Record<Grade, string> = {
@@ -122,47 +122,37 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
 
   return (
     <section
-      className={`mcc-panel flex flex-col min-h-0 ${className}`}
+      className={`mcc-panel flex min-h-0 min-w-0 flex-col ${className}`}
       aria-label="Subsystem health"
       data-testid="subsystem-strip"
     >
-      <header className="mcc-tile-head mcc-label flex items-baseline justify-between gap-2 px-2.5 py-1.5 shrink-0">
-        <span className="text-[11px] font-semibold tracking-[0.14em] text-mcc-dim">SUBSYSTEMS</span>
-        <span
-          className={`text-[12px] font-bold tabular-nums ${
-            overall === 'critical'
-              ? 'text-mcc-critical'
-              : overall === 'caution'
-                ? 'text-mcc-caution'
-                : overall === 'nodata' || overall === 'partial'
-                  ? 'text-mcc-faint'
-                  : 'text-mcc-nominal'
-          }`}
-          data-testid="subsystem-overall"
-        >
-          {GRADE_TEXT[overall]}
-        </span>
+      <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-mcc-line px-3 py-2.5">
+        <h2 className="text-sm font-semibold text-mcc-text">Subsystem health</h2>
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-mcc-dim">Overall</span>
+          <span className={`text-[12px] font-semibold ${GRADE_CLASS[overall]}`} data-testid="subsystem-overall">
+            {GRADE_TEXT[overall]}
+          </span>
+        </div>
       </header>
-      <ul className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+      <ul className="min-h-0 flex-1 divide-y divide-mcc-line overflow-y-auto">
         {rows.map((r) => (
           <li
             key={r.id}
             data-subsystem={r.id}
             data-grade={r.grade}
-            className="flex items-center gap-2 px-2.5 py-1 border-b border-mcc-line/50 last:border-b-0"
+            className="grid grid-cols-[minmax(0,1fr)_auto_5.5rem] items-center gap-x-2 px-3 py-1.5"
           >
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              r.grade === 'critical' ? 'bg-mcc-critical'
-                : r.grade === 'caution' ? 'bg-mcc-caution'
-                  : r.grade === 'nodata' || r.grade === 'partial' ? 'bg-mcc-line'
-                    : 'bg-mcc-nominal'
-            }`} aria-hidden />
-            <span className="text-[11px] font-mono text-mcc-dim truncate flex-1">{r.label}</span>
-            <span className="text-[11px] font-mono tabular-nums text-mcc-text shrink-0">
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-semibold text-mcc-text" title={r.label}>{r.label}</p>
+              <p className="truncate text-xs text-mcc-dim" title={r.title}>{r.title}</p>
+            </div>
+            <span className="whitespace-nowrap font-mono text-[13px] tabular-nums text-mcc-text">
               {r.value === null ? '—' : `${r.value.toFixed(r.unit === 'V' || r.unit === 'A' ? 2 : 1)}`}
-              <span className="text-mcc-faint ml-0.5">{r.unit}</span>
+              <span className="ml-1 text-xs text-mcc-dim">{r.unit}</span>
             </span>
-            <span className={`text-[12px] font-bold tracking-wider shrink-0 px-1 border ${GRADE_CLASS[r.grade]}`}>
+            <span className={`justify-self-end whitespace-nowrap text-[12px] font-semibold ${GRADE_CLASS[r.grade]}`}>
+              <span className="mr-1.5 inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden />
               {GRADE_TEXT[r.grade]}
             </span>
           </li>

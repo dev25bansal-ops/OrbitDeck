@@ -68,10 +68,10 @@ export interface TrendRecorderProps {
 
 /** Zoom presets: sweep lap duration + stats window together. */
 const WINDOWS: readonly { label: string; s: number }[] = [
-  { label: '1 MIN', s: 60 },
-  { label: '5 MIN', s: 300 },
-  { label: '15 MIN', s: 900 },
-  { label: '30 MIN', s: 1800 },
+  { label: '1 min', s: 60 },
+  { label: '5 min', s: 300 },
+  { label: '15 min', s: 900 },
+  { label: '30 min', s: 1800 },
 ];
 
 const DEFAULT_CHANNEL = TREND_CHANNEL_IDS[0];
@@ -81,7 +81,7 @@ const DEFAULT_WINDOW_S = 300;
 const MAX_TRACES = TREND_TRACE_CAP;
 
 /** Secondary traces are muted cyan so the primary always reads on top. */
-const SECONDARY_COLOR = 'rgba(34, 211, 238, 0.4)';
+const SECONDARY_COLOR = 'rgba(133, 206, 215, 0.55)';
 
 /**
  * K3R-37: ONE rounding rule for the whole panel. The header readout carried
@@ -105,11 +105,11 @@ const fmt = (v: number, n: number): string =>
   n === 0 || !Number.isFinite(v) ? '----' : fmtValue(v);
 
 const chipBase =
-  'px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-wider rounded-sm border transition-colors';
-const chipOn = 'border-mcc-info text-mcc-void bg-mcc-info';
-const chipOff = 'border-mcc-line text-mcc-dim hover:text-mcc-text bg-mcc-void';
+  'od-control min-h-8 px-2 py-1 text-[13px]';
+const chipOn = 'od-control-primary';
+const chipOff = 'text-mcc-dim';
 /** Selected but non-primary chip (still in the overlay, not the y-axis owner). */
-const chipSecondary = 'border-mcc-info text-mcc-info bg-mcc-void';
+const chipSecondary = 'border-mcc-crew text-mcc-crew';
 
 const GAP_PX = 26; // erase gap ahead of the write head (mirrors StripChart)
 const PAD_L = 34; // left gutter for min/max labels
@@ -128,13 +128,6 @@ interface LegendEntry {
   empty: boolean;
   st: TrendStats;
 }
-
-const C = {
-  void: '#0b1220',
-  line: '#2e4568',
-  gridText: '#9fb1c8',
-  trace: '#22d3ee',
-} as const;
 
 /**
  * W59: the D-41 reseed rule (`OwnedSweepClock`, `reseedSweepClock`) moved to
@@ -158,7 +151,7 @@ export type { OwnedSweepClock } from './ownedSweepClock';
  * strips cost one rAF callback per frame instead of N. Each draw() keeps its
  * own sample-key + paper-key gate, so unchanged charts paint zero pixels.
  */
-import { getSharedStripScheduler } from './StripChart';
+import { getSharedStripScheduler, paintStripGrid, STRIP_INK as C, StripSweepAxis } from './StripChart';
 
 /**
  * One self-contained canvas overlay: the primary flight-rule strip (same
@@ -298,31 +291,7 @@ function OverlayStripChart({
         pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         pctx.fillStyle = C.void;
         pctx.fillRect(0, 0, cssW, cssH);
-        // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
-        pctx.strokeStyle = C.line;
-        pctx.lineWidth = 1;
-        pctx.globalAlpha = 0.6;
-        pctx.beginPath();
-        for (let i = 1; i < 5; i++) {
-          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
-          pctx.moveTo(gx, plotY);
-          pctx.lineTo(gx, plotY + plotH);
-        }
-        for (let i = 1; i < 4; i++) {
-          const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
-          pctx.moveTo(plotX, gy);
-          pctx.lineTo(plotX + plotW, gy);
-        }
-        pctx.stroke();
-        pctx.globalAlpha = 1;
-        // ── axis labels (mono, tiny) — the PRIMARY's flight-rule domain ──────
-        pctx.fillStyle = C.gridText;
-        pctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        pctx.textAlign = 'right';
-        pctx.textBaseline = 'top';
-        pctx.fillText(String(rng.max), plotX - 4, plotY + 1);
-        pctx.textBaseline = 'bottom';
-        pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
+        paintStripGrid(pctx, plotX, plotY, plotW, plotH, rng);
         setStripPaper(cacheKey, paper);
       }
       paperRef.current = { key: paperKey, canvas: paper };
@@ -496,28 +465,25 @@ function OverlayStripChart({
     // MIN/MAX that said the excursion was happening.
     <div
       ref={wrapRef}
-      className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2"
+      className="min-w-0"
     >
-      <div className="flex items-baseline justify-between gap-2 mb-1">
-        <span className="text-[10px] font-mono font-bold tracking-wider text-mcc-text truncate uppercase">
-          {primaryDef.title}
-          {secondary.length > 0 && (
-            <span className="ml-1.5 text-[8px] font-normal tracking-widest text-mcc-dim">
-              +{secondary.length} OVL
-            </span>
-          )}
-        </span>
-        <span className="text-sm font-mono tabular-nums leading-none whitespace-nowrap text-mcc-info">
+      <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs text-mcc-dim">Primary trace</p>
+          <p className="break-words text-sm font-semibold text-mcc-text">{primaryDef.title}</p>
+        </div>
+        <span className="whitespace-nowrap font-mono text-lg tabular-nums leading-none text-mcc-text">
           {readout}
-          <span className="text-[9px] text-mcc-dim ml-1">{unit}</span>
+          <span className="ml-1 text-xs text-mcc-dim">{unit}</span>
         </span>
       </div>
       <canvas
         ref={canvasRef}
-        className="block w-full h-24"
+        className="block h-24 w-full rounded-t-md bg-mcc-void"
         role="img"
         aria-label={`${primaryDef.title} strip chart${secondary.length > 0 ? ` with ${secondary.length} normalized overlay traces` : ''}, latest ${readout} ${unit}`}
       />
+      <StripSweepAxis windowS={windowS} />
     </div>
   );
 }
@@ -610,76 +576,63 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
 
   return (
     <section
-      className={`mcc-panel bg-mcc-panel border border-mcc-line flex flex-col min-h-0 overflow-hidden ${className}`}
+      className={`mcc-panel flex min-h-0 min-w-0 flex-col overflow-hidden ${className}`}
       aria-label="Trend recorder"
     >
-      {/* header: title + REC indicator */}
-      <header className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-mcc-line shrink-0">
-        <span className="mcc-label text-[10px] font-bold tracking-[0.18em] text-mcc-text">
-          TREND RECORDER
-        </span>
+      <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2 border-b border-mcc-line px-3 py-2.5">
+        <h2 className="text-sm font-semibold text-mcc-text">Trend recorder</h2>
         <span
-          className="flex items-center gap-1.5"
+          className={`flex items-center gap-1.5 text-[13px] font-semibold ${isRecording ? 'text-mcc-crew' : 'text-mcc-dim'}`}
           data-testid="trend-rec"
           title={isRecording ? 'Twin live — recording at 1 Hz' : 'Twin paused — recorder armed'}
         >
-          <span
-            aria-hidden
-            data-testid="trend-rec-dot"
-            className={`inline-block w-2 h-2 rounded-full ${
-              isRecording ? 'bg-mcc-critical animate-pulse motion-reduce:animate-none' : 'bg-mcc-line'
-            }`}
-          />
-          <span
-            className={`text-[9px] font-mono font-bold tracking-widest ${
-              isRecording ? 'text-mcc-critical' : 'text-mcc-dim'
-            }`}
-          >
-            {isRecording ? 'REC' : 'STBY'}
-          </span>
+          <span aria-hidden data-testid="trend-rec-dot" className="size-1.5 rounded-full bg-current" />
+          {isRecording ? 'Recording' : 'Standby'}
         </span>
       </header>
 
-      <div className="flex-1 min-h-0 p-2 flex flex-col gap-2 overflow-y-auto">
-        {/* channel picker chips — multi-select toggles, primary = last click */}
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Trend channel">
-          {TREND_CHANNEL_IDS.map((id) => {
-            const ch = getChannel(id);
-            if (!ch) return null;
-            const selIdx = selected.indexOf(id);
-            const active = selIdx !== -1;
-            const isPrimary = id === primaryId;
-            const classes = !active
-              ? chipOff
-              : isPrimary
-                ? chipOn
-                : chipSecondary;
-            return (
-              <button
-                key={id}
-                type="button"
-                data-testid={`trend-channel-${id}`}
-                onClick={() => onChipClick(id)}
-                className={`${chipBase} ${classes} ${isPrimary ? 'font-extrabold' : ''}`}
-                aria-pressed={active}
-                aria-label={`${ch.title}${isPrimary ? ', primary trace' : active ? ', overlay trace' : ''}`}
-                title={
-                  isPrimary
-                    ? 'Primary trace — owns the y-axis and readout'
-                    : active
-                      ? 'Overlay trace — normalized to the primary axis (×norm)'
-                      : 'Click to overlay (max 4 traces)'
-                }
-              >
-                {ch.title}
-              </button>
-            );
-          })}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+        <div role="group" aria-label="Trend channel" className="shrink-0">
+          <p className="mb-1.5 text-[13px] font-semibold text-mcc-dim" aria-hidden>Channels</p>
+          <div className="flex flex-wrap gap-1.5">
+            {TREND_CHANNEL_IDS.map((id) => {
+              const ch = getChannel(id);
+              if (!ch) return null;
+              const selIdx = selected.indexOf(id);
+              const active = selIdx !== -1;
+              const isPrimary = id === primaryId;
+              const classes = !active
+                ? chipOff
+                : isPrimary
+                  ? chipOn
+                  : chipSecondary;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`trend-channel-${id}`}
+                  onClick={() => onChipClick(id)}
+                  className={`${chipBase} ${classes} ${isPrimary ? 'font-bold' : ''}`}
+                  aria-pressed={active}
+                  aria-label={`${ch.title}${isPrimary ? ', primary trace' : active ? ', overlay trace' : ''}`}
+                  title={
+                    isPrimary
+                      ? 'Primary trace — owns the y-axis and readout'
+                      : active
+                        ? 'Overlay trace — normalized to the primary axis'
+                        : 'Click to overlay (max 4 traces)'
+                  }
+                >
+                  {ch.title}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* zoom window buttons */}
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="History window">
-          <span className="text-[9px] font-mono tracking-widest text-mcc-dim mr-1">WINDOW</span>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="History window">
+          <span className="mr-1 text-[13px] font-semibold text-mcc-dim" aria-hidden>History window</span>
           {WINDOWS.map((w) => {
             const active = w.s === selWindow;
             return (
@@ -701,11 +654,10 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         {primarySamples.length === 0 ? (
           <div
             data-testid="trend-no-history"
-            className="h-28 shrink-0 flex items-center justify-center border border-dashed border-mcc-line rounded-sm bg-mcc-void px-3 text-center"
+            className="flex min-h-28 shrink-0 flex-col justify-center rounded-md bg-mcc-void px-4 py-3"
           >
-            <span className="text-[10px] font-mono tracking-widest text-mcc-caution">
-              NO HISTORY — RECORDER ARMED, WAITING FOR TELEMETRY
-            </span>
+            <p className="text-sm font-semibold text-mcc-text">No history for this channel</p>
+            <p className="mt-1 text-[13px] text-mcc-dim">Recorder armed, waiting for telemetry.</p>
           </div>
         ) : (
           <OverlayStripChart
@@ -720,18 +672,22 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         {legend.length > 0 && (
           <div
             data-testid="trend-legend"
-            className="flex flex-col gap-0.5 shrink-0"
+            className="shrink-0 border-t border-mcc-line pt-2"
             aria-label="Active trend traces"
           >
+            <div className="flex flex-wrap justify-between gap-x-2 pb-1 text-xs text-mcc-dim" aria-hidden>
+              <span>Selected traces</span>
+              <span>Window min–max</span>
+            </div>
             {legend.map((e) => (
               <div
                 key={e.id}
                 data-testid={`trend-legend-${e.id}`}
-                className="flex items-center gap-1.5 bg-mcc-void border border-mcc-line rounded-sm px-1.5 py-0.5"
+                className="flex flex-wrap items-baseline gap-x-2 gap-y-1 py-1"
               >
                 <span
                   aria-hidden
-                  className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
+                  className="h-0.5 w-3 shrink-0 self-center rounded-full"
                   style={
                     e.primary
                       ? { backgroundColor: C.trace }
@@ -739,27 +695,27 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
                   }
                 />
                 <span
-                  className={`text-[9px] font-mono tracking-wider truncate ${
-                    e.primary ? 'text-mcc-text font-extrabold' : 'text-mcc-dim'
+                  className={`min-w-0 break-words text-[13px] ${
+                    e.primary ? 'font-semibold text-mcc-text' : 'text-mcc-dim'
                   }`}
                 >
                   {e.title}
                 </span>
                 {e.normalized && !e.empty && (
-                  <span className="text-[8px] font-mono px-1 rounded-sm border border-mcc-line text-mcc-dim shrink-0">
-                    ×norm
+                  <span className="shrink-0 text-xs text-mcc-dim" title="Normalized overlay">
+                    Normalized
                   </span>
                 )}
                 {e.empty ? (
-                  <span className="text-[9px] font-mono tracking-wider text-mcc-caution ml-auto shrink-0">
-                    NO DATA
+                  <span className="ml-auto shrink-0 text-xs text-mcc-dim">
+                    No data
                   </span>
                 ) : (
-                  <span className="text-[9px] font-mono tabular-nums text-mcc-info ml-auto whitespace-nowrap shrink-0">
+                  <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-mcc-text">
                     {fmt(e.st.min, e.st.n)}
-                    <span className="text-mcc-dim mx-0.5">..</span>
+                    <span className="mx-1 text-mcc-dim">–</span>
                     {fmt(e.st.max, e.st.n)}
-                    <span className="text-[8px] text-mcc-dim ml-0.5">{e.unit}</span>
+                    <span className="ml-0.5 text-xs text-mcc-dim">{e.unit}</span>
                   </span>
                 )}
               </div>
@@ -770,38 +726,37 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         {/* live engineering stats over the selected window (PRIMARY) */}
         <div
           data-testid="trend-stats"
-          className="grid grid-cols-4 gap-1 shrink-0"
+          className="grid shrink-0 grid-cols-[repeat(auto-fit,minmax(4.5rem,1fr))] gap-x-3 gap-y-2 rounded-md bg-mcc-void p-3"
           aria-label={`Trend statistics, last ${selWindow / 60} ${selWindow === 60 ? 'minute' : 'minutes'}`}
         >
           {(
             [
-              ['MIN', st.min],
-              ['MAX', st.max],
-              ['AVG', st.avg],
+              ['Min', st.min],
+              ['Max', st.max],
+              ['Average', st.avg],
             ] as const
           ).map(([label, v]) => (
             <div
               key={label}
-              className="bg-mcc-void border border-mcc-line rounded-sm px-1.5 py-1 text-center"
+              className="min-w-0"
             >
-              <div className="text-[8px] font-mono tracking-widest text-mcc-dim">{label}</div>
-              <div className="text-sm font-mono tabular-nums text-mcc-info leading-tight">
+              <div className="text-xs text-mcc-dim">{label}</div>
+              <div className="font-mono text-sm tabular-nums leading-tight text-mcc-text">
                 {fmt(v, st.n)}
-                <span className="text-[8px] text-mcc-dim ml-0.5">{st.n > 0 ? unit : ''}</span>
+                <span className="ml-0.5 text-xs text-mcc-dim">{st.n > 0 ? unit : ''}</span>
               </div>
             </div>
           ))}
-          <div className="bg-mcc-void border border-mcc-line rounded-sm px-1.5 py-1 text-center">
-            <div className="text-[8px] font-mono tracking-widest text-mcc-dim">N</div>
-            <div className="text-sm font-mono tabular-nums text-mcc-text leading-tight">
+          <div className="min-w-0">
+            <div className="text-xs text-mcc-dim">Samples</div>
+            <div className="font-mono text-sm tabular-nums leading-tight text-mcc-text">
               {st.n}
-              <span className="text-[8px] text-mcc-dim ml-0.5">smp</span>
             </div>
           </div>
         </div>
 
-        <div className="text-[8px] font-mono tracking-wider text-mcc-dim shrink-0">
-          30-MIN RING @ 1 Hz — {primarySamples.length} SAMPLES HELD
+        <div className="shrink-0 text-xs text-mcc-dim">
+          30-minute buffer at 1 Hz · {primarySamples.length} {primarySamples.length === 1 ? 'sample' : 'samples'} held
         </div>
       </div>
     </section>

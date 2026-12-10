@@ -13,9 +13,6 @@
  *
  * The spec is colocated and named `.packs.test.ts` because `tests/unit/
  * scenarioPackService.test.ts` already owns that basename (fleet collision rule).
- *
- * No fake timers needed: every awaited path is a resolved/rejected promise, never a
- * delay — so the suite is scheduling-independent by construction.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
@@ -59,9 +56,31 @@ async function loadPacks(packs: unknown[]) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.resetModules();
+});
+
+it('falls back at the catalog deadline even when headers arrive but the body stalls', async () => {
+  const { loadScenarioPacks } = await import('./scenarioPackService');
+  vi.useFakeTimers();
+  const readBody = vi.fn(() => new Promise<unknown>(() => {}));
+  vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+    setTimeout(() => resolve({ ok: true, status: 200, json: readBody }), 9_000);
+  })));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const onLoaded = vi.fn();
+  const refresh = loadScenarioPacks().then(onLoaded);
+
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(readBody).toHaveBeenCalledOnce();
+  expect(onLoaded).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+
+  expect(onLoaded).toHaveBeenCalledWith({ scenarios: [], invalid: [] });
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('using bundled scenario library'));
+  await refresh;
 });
 
 describe('K1-12: loadScenarioPacks tolerates a malformed pack element', () => {

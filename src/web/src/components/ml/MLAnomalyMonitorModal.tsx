@@ -1,4 +1,4 @@
-import React, { useId, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { mlAnomalyDetectorService, getTrainedChannelId, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
 import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAIMER, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
@@ -11,7 +11,7 @@ import {
   type MlEvaluationBlock,
 } from '../../../../models/ml/mlMetadataHonesty';
 import {
-  BrainCircuit, CheckCircle2, Activity, Zap, Flame, X, BarChart3, SlidersHorizontal
+  BrainCircuit, CheckCircle2, Activity, X, BarChart3, SlidersHorizontal
 } from 'lucide-react';
 
 /**
@@ -67,6 +67,30 @@ const barWidthFor = (r: MLInferenceResult | null): string =>
 const confidenceFor = (r: MLInferenceResult | null): string =>
   r ? `${r.confidencePct}%` : ABSENT_READING;
 
+/**
+ * Q13: a subsystem whose monitored input is absent from the twin state is
+ * WITHHELD from inference entirely — no vector is built for it, so no verdict
+ * exists for it. The reason names the missing input (e.g. "RW-2 absent") and
+ * renders in this card in place of a score. This is distinct from "NOT
+ * EVALUATED" (no tick has run yet): here the state says the hardware is not
+ * present, so waiting for the next tick cannot produce a reading.
+ */
+const insufficientDataFor = (
+  subsystem: 'ADCS' | 'POWER_EPS' | 'THERMAL',
+  state: SatelliteState,
+): string | null => {
+  if (subsystem === 'ADCS') {
+    return state.reactionWheels.some((w) => w.id === 2) ? null : 'RW-2 absent';
+  }
+  if (subsystem === 'POWER_EPS') {
+    return state.battery.cells.some((c) => c.id === 2) ? null : 'cell 2 absent';
+  }
+  const present = new Set(state.thermalNodes.map((n) => n.id));
+  const missing = (['OBC', 'BAT', 'PAYLOAD', 'RW_BOX', 'TX_S_BAND'] as const)
+    .filter((id) => !present.has(id));
+  return missing.length > 0 ? `${missing.join(', ')} absent` : null;
+};
+
 interface MLAnomalyMonitorModalProps {
   state: SatelliteState;
   ringBufferRef: React.MutableRefObject<TelemetryRingBuffer>;
@@ -78,7 +102,6 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   ringBufferRef,
   onClose,
 }) => {
-  const headingId = useId();
   const [adcsResult, setAdcsResult] = useState<MLInferenceResult | null>(null);
   const [epsResult, setEpsResult] = useState<MLInferenceResult | null>(null);
   const [thermalResult, setThermalResult] = useState<MLInferenceResult | null>(null);
@@ -329,48 +352,75 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         // PERF-02: ALL subsystem vectors of this detection tick in ONE worker RPC
         // (evaluateTelemetryVectorsBatch posts a single 'batch' message; the
         // worker answers per-item). Was: 3 sequential awaited round-trips per tick.
-        // 1. Build the per-subsystem telemetry vectors
+        // Q13: a subsystem whose monitored input is absent (RW-2, cell 2, one of
+        // the five thermal nodes) is omitted from the batch rather than fed the
+        // nominal seed values it used to get — an anomaly verdict computed from an
+        // invented wheel/cell/node is worse than no verdict. Present subsystems
+        // build byte-identical vectors to before; the service's per-item batch
+        // contract (one result per request) is unchanged, and the 26-slot ONNX
+        // featurization inside the service only ever sees present vectors.
         const rw2 = s.reactionWheels.find(w => w.id === 2);
-        const adcsVector = [
-          rw2 ? rw2.currentDrawAmps : 0.38,
-          rw2 ? rw2.temperatureC : 24.1,
-          s.attitude.ratesDegS[0],
-          s.attitude.ratesDegS[1],
-          s.attitude.ratesDegS[2],
-          rw2 ? rw2.speedRpm : 1800
-        ];
-        // NEW-POSCELL: cell #2 by its declared id — index 1 was correct only by seed order.
         const cell2 = s.battery.cells.find((c) => c.id === 2);
-        const epsVector = [
-          s.battery.busVoltageV,
-          s.battery.totalCurrentAmps,
-          cell2 ? cell2.voltageV : 4.12,
-          cell2 ? cell2.temperatureC : 21.8,
-          s.battery.stateOfChargePct,
-          array1PowerW
-        ];
-        // NEW-POSCELL: named nodes by ThermalNodeId, not pack position. The fallback
-        // values are the physicsEngine nominal seeds of those named nodes
-        // (OBC 28.5, BAT 21.6, PAYLOAD 18.2, RW_BOX 23.5, TX_S_BAND 34.2) — kept as the
-        // fail-to-nominal seed, never re-derived from an array index.
-        const thermalVector = [
-          s.thermalNodes.find((n) => n.id === 'OBC')?.temperatureC ?? 28.5,
-          s.thermalNodes.find((n) => n.id === 'BAT')?.temperatureC ?? 21.6,
-          s.thermalNodes.find((n) => n.id === 'PAYLOAD')?.temperatureC ?? 18.2,
-          s.thermalNodes.find((n) => n.id === 'RW_BOX')?.temperatureC ?? 23.5,
-          s.thermalNodes.find((n) => n.id === 'TX_S_BAND')?.temperatureC ?? 34.2,
-          s.spaceWeather.atmosphericDensityKgM3 * 1e12
-        ];
-        // 2. One batched inference round-trip for the whole tick
-        const results = await mlAnomalyDetectorService.evaluateTelemetryVectorsBatch([
-          { subsystem: 'ADCS', telemetryValues: adcsVector },
-          { subsystem: 'POWER_EPS', telemetryValues: epsVector },
-          { subsystem: 'THERMAL', telemetryValues: thermalVector },
-        ]);
-        if (!cancelled) {
-          setAdcsResult(results.get('ADCS') ?? null);
-          setEpsResult(results.get('POWER_EPS') ?? null);
-          setThermalResult(results.get('THERMAL') ?? null);
+        const thermalNodesPresent = (['OBC', 'BAT', 'PAYLOAD', 'RW_BOX', 'TX_S_BAND'] as const)
+          .every((id) => s.thermalNodes.some((n) => n.id === id));
+
+        const requests: Array<{ subsystem: 'ADCS' | 'POWER_EPS' | 'THERMAL'; telemetryValues: number[] }> = [];
+        if (rw2) {
+          requests.push({
+            subsystem: 'ADCS',
+            telemetryValues: [
+              rw2.currentDrawAmps,
+              rw2.temperatureC,
+              s.attitude.ratesDegS[0],
+              s.attitude.ratesDegS[1],
+              s.attitude.ratesDegS[2],
+              rw2.speedRpm,
+            ],
+          });
+        }
+        if (cell2) {
+          requests.push({
+            subsystem: 'POWER_EPS',
+            telemetryValues: [
+              s.battery.busVoltageV,
+              s.battery.totalCurrentAmps,
+              cell2.voltageV,
+              cell2.temperatureC,
+              s.battery.stateOfChargePct,
+              array1PowerW,
+            ],
+          });
+        }
+        if (thermalNodesPresent) {
+          // NEW-POSCELL: named nodes by ThermalNodeId, not pack position.
+          requests.push({
+            subsystem: 'THERMAL',
+            telemetryValues: [
+              s.thermalNodes.find((n) => n.id === 'OBC')!.temperatureC,
+              s.thermalNodes.find((n) => n.id === 'BAT')!.temperatureC,
+              s.thermalNodes.find((n) => n.id === 'PAYLOAD')!.temperatureC,
+              s.thermalNodes.find((n) => n.id === 'RW_BOX')!.temperatureC,
+              s.thermalNodes.find((n) => n.id === 'TX_S_BAND')!.temperatureC,
+              s.spaceWeather.atmosphericDensityKgM3 * 1e12,
+            ],
+          });
+        }
+
+        // 2. One batched inference round-trip for the present subsystems only.
+        //    A withheld subsystem's card is cleared to null so a verdict from an
+        //    earlier tick (when the hardware was present) cannot linger on screen
+        //    pretending to be live; insufficientDataFor() labels why instead.
+        if (requests.length > 0) {
+          const results = await mlAnomalyDetectorService.evaluateTelemetryVectorsBatch(requests);
+          if (!cancelled) {
+            setAdcsResult(rw2 ? results.get('ADCS') ?? null : null);
+            setEpsResult(cell2 ? results.get('POWER_EPS') ?? null : null);
+            setThermalResult(thermalNodesPresent ? results.get('THERMAL') ?? null : null);
+          }
+        } else if (!cancelled) {
+          setAdcsResult(null);
+          setEpsResult(null);
+          setThermalResult(null);
         }
       } finally {
         busyRef.current = false;
@@ -442,288 +492,129 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
 
   return (
     <ErrorBoundary key={attemptKey} fallback={
-      <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center text-mcc-text font-mono text-xs p-4">
-        <div className="bg-mcc-panel border border-mcc-line-strong text-center p-6 max-w-md w-full">
-          <div id={headingId} className="text-mcc-caution font-bold mb-1">NASA ML Anomaly Monitor Unavailable</div>
-          <div className="text-mcc-dim mb-3">ONNX session initialization failed. Telemetry + 3D viewer are still active.</div>
-          <div className="flex flex-wrap items-center gap-2 justify-center">
-            <button
-              type="button"
-              onClick={retry}
-              className="px-3 py-1.5 bg-mcc-info hover:bg-mcc-info/90 text-mcc-void font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              Retry
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close NASA ML anomaly monitor (error state)"
-              className="px-3 py-1.5 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border border-mcc-line-strong font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              Close
-            </button>
+      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="od-dialog-surface w-full max-w-md p-5 sm:p-6 text-[13px]">
+          <p className="font-semibold text-mcc-caution">Model engine unavailable</p>
+          <h2 className="mt-1 text-xl font-semibold">ML anomaly monitor</h2>
+          <p className="mt-2 text-mcc-dim">ONNX session initialization failed. Telemetry and the 3D viewer are still active.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={retry} className="od-control od-control-primary">Retry</button>
+            <button type="button" onClick={onClose} aria-label="Close NASA ML anomaly monitor (error state)" className="od-control">Close</button>
           </div>
         </div>
       </div>
     }>
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel border border-mcc-line-strong max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info shrink-0">
-              <BrainCircuit className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
-                  NASA FLIGHT DATA TRAINED MACHINE LEARNING ANOMALY DETECTOR
-                </h2>
-                {/* W59 (A11Y-3): this badge is a LIVE status, not decoration. It changes
-                    on its own, with no user action: "Starting ONNX engines…" →
-                    "ONNX IsolationForest (worker) — 4/4 engines live", or →
-                    "Z-Score Baseline (ONNX worker unavailable)". That last transition is
-                    the one that matters operationally — the same anomaly score means
-                    something different once the trained model is gone and a window
-                    heuristic is answering — and it happens on a worker timeout, silently.
-                    Without a status region a screen-reader user is never told, which is
-                    exactly how the co-pilot's equivalent badge already behaves (see
-                    AICoPilotModal.tsx: "an operator-visible claim, so it is a status
-                    region and screen readers hear it change"). */}
-                <span
-                  role="status"
-                  className={`border text-[10px] px-2 py-0.5 rounded-full font-bold ${onnxLoaded > 0 ? 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40' : 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/40'}`}
-                >
-                  {engineBadge}
-                </span>
-              </div>
-              <p className="text-[11px] text-mcc-dim mt-0.5">
-                Trained on {totalTrainingSamples.toLocaleString()} samples · NASA Telemanom + ESA OPSSAT-AD channels · Real-Time Multivariate Inference
-              </p>
-            </div>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface w-full max-w-5xl h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
+        <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
+          <div>
+            <p className="flex items-center gap-2 font-medium text-mcc-dim"><BrainCircuit className="size-4" aria-hidden="true" /> Telemetry analysis</p>
+            <h2 className="mt-1 text-xl sm:text-2xl font-semibold">ML anomaly monitor</h2>
+            <p className="mt-1 text-mcc-dim">{totalTrainingSamples.toLocaleString()} training samples across NASA Telemanom and ESA OPS-SAT channels.</p>
           </div>
-
-          <button
-            onClick={onClose}
-            aria-label="Close NASA ML anomaly monitor"
-            className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label="Close NASA ML anomaly monitor" className="od-icon-button">
+            <X className="size-5" aria-hidden="true" />
           </button>
-        </div>
-
-        {/* ENH-08: Monitor / Evaluation tab bar */}
-        <div className="bg-mcc-panel border-b border-mcc-line px-4 sm:px-6 pt-3 flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setActiveTab('monitor')}
-            aria-pressed={activeTab === 'monitor'}
-            className={`px-3.5 py-1.5 text-[11px] font-bold flex items-center space-x-1.5 border-b-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-              activeTab === 'monitor'
-                ? 'border-mcc-accent text-mcc-text bg-mcc-panel2'
-                : 'border-transparent text-mcc-dim hover:text-mcc-text'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Real-Time Monitor</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('evaluation')}
-            aria-pressed={activeTab === 'evaluation'}
-            className={`px-3.5 py-1.5 text-[11px] font-bold flex items-center space-x-1.5 border-b-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-              activeTab === 'evaluation'
-                ? 'border-mcc-accent text-mcc-text bg-mcc-panel2'
-                : 'border-transparent text-mcc-dim hover:text-mcc-text'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Evaluation Evidence</span>
-          </button>
+        </header>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-mcc-line px-4 sm:px-6 py-3">
+          <div role="group" aria-label="Anomaly monitor views" className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setActiveTab('monitor')} aria-pressed={activeTab === 'monitor'} className={`od-control ${activeTab === 'monitor' ? 'od-control-primary' : ''}`}>
+              <Activity className="size-4" aria-hidden="true" /> <span>Real-Time Monitor</span>
+            </button>
+            <button type="button" onClick={() => setActiveTab('evaluation')} aria-pressed={activeTab === 'evaluation'} className={`od-control ${activeTab === 'evaluation' ? 'od-control-primary' : ''}`}>
+              <BarChart3 className="size-4" aria-hidden="true" /> <span>Evaluation Evidence</span>
+            </button>
+          </div>
+          <span role="status" className={`font-semibold ${onnxLoaded > 0 ? 'text-mcc-nominal' : engineReady && !workerStillLoading ? 'text-mcc-caution' : 'text-mcc-dim'}`}>
+            {engineBadge}
+          </span>
         </div>
 
         {/* Content Body */}
         {activeTab === 'monitor' && (
-        <div className="p-4 sm:p-6 flex-1 overflow-y-auto space-y-4 bg-mcc-void/60 text-mcc-text">
-          {/* Operator-adjustable anomaly threshold (ENH-08: real z-score fallback control) */}
-          <div className="bg-mcc-panel p-3 border border-mcc-line flex items-center gap-3 flex-wrap">
-            <label htmlFor="ml-anomaly-threshold" className="text-[11px] font-bold text-mcc-text shrink-0 flex items-center space-x-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-mcc-info" />
-              <span>ANOMALY THRESHOLD</span>
-            </label>
-            <input
-              id="ml-anomaly-threshold"
-              type="range"
-              min={0.3}
-              max={0.8}
-              step={0.05}
-              value={anomalyThreshold}
-              onChange={(e) => handleThresholdChange(Number(e.target.value))}
-              className="flex-1 min-w-[120px] h-2 bg-mcc-panel2 appearance-none cursor-pointer accent-mcc-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              aria-label="Anomaly detection threshold (z-score fallback mode)"
-            />
-            <span className="text-[11px] font-bold text-mcc-info w-12 text-right shrink-0 tabular-nums">
-              {(anomalyThreshold * 100).toFixed(0)}%
-            </span>
-            <span className="text-[10px] text-mcc-dim shrink-0">
-              affects <strong>z-score fallback mode</strong> only{onnxLoaded === 0 ? ' (fallback is ACTIVE — no ONNX engines)' : ` (ONNX live in worker: ${onnxLoaded}/4 engines use their evaluated train-time thresholds)`}
-            </span>
+        <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto space-y-6 bg-mcc-void text-mcc-text [overflow-wrap:anywhere]">
+          <section aria-label="Subsystem inference" className="space-y-3">
+            <h3 className="text-base font-semibold">Subsystem inference</h3>
+            <div className="grid md:grid-cols-3 rounded-lg overflow-hidden border border-mcc-line bg-mcc-panel divide-y md:divide-y-0 md:divide-x divide-mcc-line">
+              {([
+                { id: 'ADCS', name: 'ADCS Attitude Model', result: adcsResult },
+                { id: 'POWER_EPS', name: 'EPS Power Model', result: epsResult },
+                { id: 'THERMAL', name: 'Thermal Control Model', result: thermalResult },
+              ] as const).map(({ id, name, result }) => {
+                // Q13: an absent monitored input withholds this subsystem's verdict
+                // (the tick never sent it to inference). Label the insufficiency
+                // honestly instead of the generic not-yet-evaluated state.
+                const insufficient = insufficientDataFor(id, state);
+                return (
+                <article key={id} aria-label={name} className="min-w-0 p-4 space-y-3">
+                  <div>
+                    <h4 className="font-semibold">{name}</h4>
+                    <span className={`mt-1 inline-block font-semibold ${insufficient ? 'text-mcc-dim' : !result ? 'text-mcc-dim' : result.isAnomaly ? 'text-mcc-critical' : 'text-mcc-nominal'}`}>
+                      {insufficient ? 'INSUFFICIENT DATA' : verdictFor(result)}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-mcc-dim">Anomaly Score:</span>
+                    <strong className={`font-mono tabular-nums text-lg ${insufficient || !result ? 'text-mcc-dim' : isAboveThreshold(result) ? 'text-mcc-critical' : 'text-mcc-nominal'}`}>
+                      {insufficient ? ABSENT_READING : scoreTextFor(result)}
+                    </strong>
+                  </div>
+                  <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-mcc-void border border-mcc-line">
+                    {!insufficient && result && <div className={`h-full ${result.isAnomaly ? 'bg-mcc-critical' : 'bg-mcc-nominal'}`} style={{ width: barWidthFor(result) }} />}
+                  </div>
+                  <p className="border-t border-mcc-line pt-3 text-mcc-dim">
+                    {insufficient ? (
+                      <>Insufficient data — {insufficient}: no inference run for this subsystem. </>
+                    ) : (
+                      <>Display confidence — uncalibrated (heuristic, not probability-calibrated): </>
+                    )}
+                    <strong className="font-mono text-mcc-text">{insufficient ? ABSENT_READING : confidenceFor(result)}</strong> ({baselineLabelFor(id)})
+                  </p>
+                </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section aria-label="Fallback threshold" className="rounded-lg bg-mcc-panel border border-mcc-line p-4 space-y-3">
+            <div className="grid sm:grid-cols-[minmax(0,1fr)_minmax(12rem,20rem)] gap-3 sm:gap-6 sm:items-center">
+              <div>
+                <label htmlFor="ml-anomaly-threshold" className="flex items-center gap-2 font-semibold">
+                  <SlidersHorizontal className="size-4" aria-hidden="true" /> Anomaly threshold
+                </label>
+                <p className="mt-1 text-mcc-dim">
+                  affects <strong>z-score fallback mode</strong> only{onnxLoaded === 0 ? ' (fallback is ACTIVE — no ONNX engines)' : ` (ONNX live in worker: ${onnxLoaded}/4 engines use their evaluated train-time thresholds)`}
+                </p>
+              </div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                <input
+                  id="ml-anomaly-threshold"
+                  type="range"
+                  min={0.3}
+                  max={0.8}
+                  step={0.05}
+                  value={anomalyThreshold}
+                  onChange={(e) => handleThresholdChange(Number(e.target.value))}
+                  className="w-full min-w-0 h-8 cursor-pointer accent-mcc-accent"
+                  aria-label="Anomaly detection threshold (z-score fallback mode)"
+                />
+                <output htmlFor="ml-anomaly-threshold" className="font-mono tabular-nums font-semibold text-mcc-text">{(anomalyThreshold * 100).toFixed(0)}%</output>
+              </div>
+            </div>
             {onnxOperatingPoints.length > 0 && (
-              <span className="text-[10px] text-mcc-faint shrink-0 basis-full">
+              <p className="border-t border-mcc-line pt-3 text-mcc-dim">
                 ONNX evaluated operating points:{' '}
-                {onnxOperatingPoints.map(p => `${p.sub} @ ${(p.threshold! * 100).toFixed(1)}%`).join(' · ')}
-              </span>
+                <span className="font-mono tabular-nums">{onnxOperatingPoints.map(p => `${p.sub} @ ${(p.threshold! * 100).toFixed(1)}%`).join(' · ')}</span>
+              </p>
             )}
-          </div>
-
-          {/* Real-Time ML Subsystem Inference Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* ADCS ML Detector */}
-            <div className={`p-4 rounded-xl border shadow-sm space-y-2.5 ${
-              adcsResult?.isAnomaly
-                ? 'bg-mcc-critical/15 border-mcc-critical/50 ring-2 ring-mcc-critical/30'
-                : 'bg-mcc-panel border-mcc-line'
-            }`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-mcc-text flex items-center space-x-1.5">
-                  <Activity className="w-4 h-4 text-mcc-info" />
-                  <span>ADCS Attitude Model</span>
-                </span>
-                <span className={`px-2 py-0.5 text-[10px] font-bold uppercase border ${
-                  !adcsResult
-                    ? 'bg-mcc-panel2 text-mcc-dim border-mcc-line'
-                    : adcsResult.isAnomaly
-                    ? 'bg-mcc-critical/15 text-mcc-critical border-mcc-critical/40 animate-pulse'
-                    : 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40'
-                }`}>
-                  {verdictFor(adcsResult)}
-                </span>
-              </div>
-
-              <div className="space-y-1 text-[11px] text-mcc-dim">
-                <div className="flex justify-between">
-                  <span>Anomaly Score:</span>
-                  <strong className={!adcsResult ? 'text-mcc-dim' : isAboveThreshold(adcsResult) ? 'text-mcc-critical font-bold' : 'text-mcc-nominal'}>
-                    {scoreTextFor(adcsResult)}
-                  </strong>
-                </div>
-                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
-                  {/* W59 (NAN-3): the fill is only rendered for a REAL result — see
-                      `barWidthFor`. An absent reading leaves the track empty. */}
-                  {adcsResult && (
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        adcsResult.isAnomaly ? 'bg-mcc-critical' : 'bg-mcc-nominal'
-                      }`}
-                      style={{ width: barWidthFor(adcsResult) }}
-                    />
-                  )}
-                </div>
-                <div className="text-[10px] text-mcc-faint pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-mcc-text">{confidenceFor(adcsResult)}</strong> ({baselineLabelFor('ADCS')})
-                </div>
-              </div>
-            </div>
-
-            {/* EPS Power ML Detector */}
-            <div className={`p-4 rounded-xl border shadow-sm space-y-2.5 ${
-              epsResult?.isAnomaly
-                ? 'bg-mcc-critical/15 border-mcc-critical/50 ring-2 ring-mcc-critical/30'
-                : 'bg-mcc-panel border-mcc-line'
-            }`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-mcc-text flex items-center space-x-1.5">
-                  <Zap className="w-4 h-4 text-mcc-caution" />
-                  <span>EPS Power Model</span>
-                </span>
-                <span className={`px-2 py-0.5 text-[10px] font-bold uppercase border ${
-                  !epsResult
-                    ? 'bg-mcc-panel2 text-mcc-dim border-mcc-line'
-                    : epsResult.isAnomaly
-                    ? 'bg-mcc-critical/15 text-mcc-critical border-mcc-critical/40 animate-pulse'
-                    : 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40'
-                }`}>
-                  {verdictFor(epsResult)}
-                </span>
-              </div>
-
-              <div className="space-y-1 text-[11px] text-mcc-dim">
-                <div className="flex justify-between">
-                  <span>Anomaly Score:</span>
-                  <strong className={!epsResult ? 'text-mcc-dim' : isAboveThreshold(epsResult) ? 'text-mcc-critical font-bold' : 'text-mcc-nominal'}>
-                    {scoreTextFor(epsResult)}
-                  </strong>
-                </div>
-                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
-                  {/* W59 (NAN-3): see `barWidthFor` — no fill is drawn without a result. */}
-                  {epsResult && (
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        epsResult.isAnomaly ? 'bg-mcc-critical' : 'bg-mcc-nominal'
-                      }`}
-                      style={{ width: barWidthFor(epsResult) }}
-                    />
-                  )}
-                </div>
-                <div className="text-[10px] text-mcc-faint pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-mcc-text">{confidenceFor(epsResult)}</strong> ({baselineLabelFor('POWER_EPS')})
-                </div>
-              </div>
-            </div>
-
-            {/* Thermal Model */}
-            <div className={`p-4 rounded-xl border shadow-sm space-y-2.5 ${
-              thermalResult?.isAnomaly
-                ? 'bg-mcc-critical/15 border-mcc-critical/50 ring-2 ring-mcc-critical/30'
-                : 'bg-mcc-panel border-mcc-line'
-            }`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-mcc-text flex items-center space-x-1.5">
-                  <Flame className="w-4 h-4 text-mcc-critical" />
-                  <span>Thermal Control Model</span>
-                </span>
-                <span className={`px-2 py-0.5 text-[10px] font-bold uppercase border ${
-                  !thermalResult
-                    ? 'bg-mcc-panel2 text-mcc-dim border-mcc-line'
-                    : thermalResult.isAnomaly
-                    ? 'bg-mcc-critical/15 text-mcc-critical border-mcc-critical/40 animate-pulse'
-                    : 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40'
-                }`}>
-                  {verdictFor(thermalResult)}
-                </span>
-              </div>
-
-              <div className="space-y-1 text-[11px] text-mcc-dim">
-                <div className="flex justify-between">
-                  <span>Anomaly Score:</span>
-                  <strong className={!thermalResult ? 'text-mcc-dim' : isAboveThreshold(thermalResult) ? 'text-mcc-critical font-bold' : 'text-mcc-nominal'}>
-                    {scoreTextFor(thermalResult)}
-                  </strong>
-                </div>
-                <div className="w-full h-2 bg-mcc-void border border-mcc-line overflow-hidden">
-                  {/* W59 (NAN-3): see `barWidthFor` — no fill is drawn without a result. */}
-                  {thermalResult && (
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        thermalResult.isAnomaly ? 'bg-mcc-critical' : 'bg-mcc-nominal'
-                      }`}
-                      style={{ width: barWidthFor(thermalResult) }}
-                    />
-                  )}
-                </div>
-                <div className="text-[10px] text-mcc-faint pt-1">
-                  Display confidence — uncalibrated (heuristic, not probability-calibrated): <strong className="text-mcc-text">{confidenceFor(thermalResult)}</strong> ({baselineLabelFor('THERMAL')})
-                </div>
-              </div>
-            </div>
-          </div>
+          </section>
 
           {/* Model Training Details Matrix */}
-          <div className="space-y-2">
-            <span className="font-bold text-mcc-text block text-xs">
-              Trained Machine Learning Models Catalog & NASA Dataset Split
-            </span>
-
-            <div className="bg-mcc-panel border border-mcc-line overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
+          <section className="space-y-3" aria-label="Trained model catalog">
+            <h3 className="text-base font-semibold">Trained model catalog</h3>
+            <p className="text-mcc-dim">Validation standard: {validationCorpusLabel}</p>
+            <div className="rounded-lg bg-mcc-panel border border-mcc-line overflow-x-auto" role="region" aria-label="Trained model catalog table" tabIndex={0}>
+              <table className="w-full min-w-[42rem] text-left text-[13px] [overflow-wrap:normal]">
                 <thead className="bg-mcc-panel2 text-mcc-dim border-b border-mcc-line">
                   <tr>
                     <th className="p-3">Subsystem Model</th>
@@ -746,10 +637,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     <tr key={sub}>
                       <td className="p-3 font-bold text-mcc-info">{sub}</td>
                       <td className="p-3 text-mcc-dim">{meta.modelType}</td>
-                      <td className="p-3 text-mcc-text font-bold">{meta.trainingSamples?.toLocaleString() ?? '—'} frames</td>
-                      <td className="p-3 text-mcc-dim">{meta.threshold?.toFixed(4) ?? '—'}</td>
+                      <td className="p-3 font-mono tabular-nums text-mcc-text">{meta.trainingSamples?.toLocaleString() ?? '—'} frames</td>
+                      <td className="p-3 font-mono tabular-nums text-mcc-dim">{meta.threshold?.toFixed(4) ?? '—'}</td>
                       <td className="p-3">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 border ${status?.mode === 'onnx-isolation-forest' && status.loaded ? 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40' : 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/40'}`}>
+                        <span className={`inline-block rounded-md px-2 py-1 border font-semibold ${status?.mode === 'onnx-isolation-forest' && status.loaded ? 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40' : 'bg-mcc-caution/15 text-mcc-caution border-mcc-caution/40'}`}>
                           {status?.mode === 'onnx-isolation-forest' && status.loaded ? 'ONNX LIVE (worker)' : 'Z-SCORE FALLBACK'}
                         </span>
                       </td>
@@ -759,7 +650,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                             className="flex items-center space-x-1 text-mcc-nominal font-bold"
                             title={`Real-data retrain evaluated ${retrainedAt}`}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
                             <span>RETRAINED ON REAL DATA · {retrainedAt.slice(0, 10)}</span>
                           </span>
                         ) : (
@@ -777,7 +668,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           {/* 4.3 Federated Learning — weightDelta only (never raw telemetry), L2-clipped
             and noised client-side. W59/ISS-06: this comment previously opened with
@@ -786,52 +677,38 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             noise is a fixed-magnitude heuristic, not a DP mechanism — there is no
             sensitivity bound and no (ε, δ) budget — and operators are identifiable
             in round accounting. Non-private, and now labelled as such here too. */}
-          <div className="p-4 bg-mcc-panel border border-mcc-info/40 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-bold text-mcc-text flex items-center space-x-1.5">
-                <BrainCircuit className="w-4 h-4 text-mcc-info" />
-                <span>FEDERATED LEARNING (ROOM-SCOPED ROUNDS) — 4.3</span>
-              </span>
-              <span className="text-[10px] px-2 py-0.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info rounded-full font-bold">privacy noise (σ=1e-4, not formal differential privacy) • real ring window (≤200 frames)</span>
-            </div>
-            <p className="text-[11px] text-mcc-dim">
-              Browser computes a mean-delta contribution (lightweight local update) on the most recent ≤200 real telemetry frames from the shared 600-frame in-memory ring, sends <code className="mcc-inset px-1 text-mcc-text">weightDelta[6]</code> + privacy noise (σ=1e-4, not formal differential privacy), not raw Pixxel telemetry. Global model improves via <code className="mcc-inset px-1 text-mcc-text">POST /api/ml/federated/weightUpdate</code> without exposing proprietary data. Moat via Chronos/TimesFM/MOMENT synthesis (Global Landscape Report.md:195).
+          <section aria-label="Federated learning" className="rounded-lg bg-mcc-panel border border-mcc-line p-4 space-y-3">
+            <h3 className="text-base font-semibold">Federated learning (room-scoped rounds)</h3>
+            <p className="text-mcc-dim">
+              The browser computes a local update from up to 200 recent telemetry frames in the in-memory ring. It sends <code className="text-mcc-text">weightDelta[6]</code> with noise, not the raw telemetry.
             </p>
             {/* M3 (A12): the honest privacy label is rendered visibly in the panel. */}
-            <p className="text-[10px] text-mcc-info bg-mcc-panel2 border border-mcc-info/30 px-2 py-1">
+            <p className="rounded-md bg-mcc-panel2 border-l-2 border-l-mcc-caution p-3 text-mcc-text">
               Privacy label: {FEDERATED_PRIVACY_DISCLAIMER}.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={handleFederatedTrain}
                 disabled={federatedBusy}
-                className={`px-3 py-1.5 text-[11px] font-bold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${federatedBusy ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-info hover:bg-mcc-info/90 text-mcc-void border-mcc-info'}`}
+                className="od-control od-control-primary max-w-full whitespace-normal [overflow-wrap:anywhere]"
               >
                 {federatedBusy ? 'Training…' : 'Train Local Delta & Contribute'}
               </button>
-              <span className="text-[10px] text-mcc-dim">Client: {(typeof localStorage !== 'undefined' && localStorage.getItem('orbitdeck_federated_client_id')) || 'ephemeral'} • 5-min window</span>
+              <span className="text-mcc-dim">Client: {(typeof localStorage !== 'undefined' && localStorage.getItem('orbitdeck_federated_client_id')) || 'ephemeral'} • 5-min window</span>
             </div>
-            {federatedStatus && <pre className="p-2 mcc-inset text-mcc-nominal text-[10px] overflow-auto max-h-20 whitespace-pre-wrap break-words">{federatedStatus}</pre>}
-          </div>
+            {federatedStatus && <p role="status" className="p-3 mcc-inset text-mcc-text text-[13px] overflow-auto max-h-28 whitespace-pre-wrap [overflow-wrap:anywhere]">{federatedStatus}</p>}
+          </section>
 
-          {/* ─── ADV-05: room-scoped federated rounds ─── */}
-          <div className="p-4 bg-mcc-panel border border-mcc-nominal/40 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-bold text-mcc-text flex items-center space-x-1.5">
-                <BrainCircuit className="w-4 h-4 text-mcc-nominal" />
-                <span>FEDERATED ROUNDS (ROOM-SCOPED) — ADV-05</span>
-              </span>
-              <span className="text-[10px] px-2 py-0.5 bg-mcc-nominal/15 border border-mcc-nominal/40 text-mcc-nominal rounded-full font-bold">{FEDERATED_ROUND_DISCLAIMER}</span>
-            </div>
-            <p className="text-[11px] text-mcc-dim">
-              Each seat trains on its own ring window and contributes a clipped, noised weight delta to the
-              room's open round; the instructor/host closes the round and the gateway aggregates with
-              deterministic FedAvg (sorted-operatorId order — reproducible) and signs the receipt with the
-              gateway's RS256 key. Honesty label: authenticated participants, non-private updates — still
-              NOT formal differential privacy (no DP budget accounting); formal DP is out of scope.
+          <section aria-label="Mission room rounds" className="rounded-lg bg-mcc-panel border border-mcc-line p-4 space-y-3">
+            <h3 className="text-base font-semibold">Mission room rounds</h3>
+            <p className="rounded-md bg-mcc-panel2 border-l-2 border-l-mcc-caution p-3 text-mcc-text">Privacy label: <span>{FEDERATED_ROUND_DISCLAIMER}</span>.</p>
+            <p className="text-mcc-dim">
+              Each seat trains on its own ring window and sends a clipped, noised weight update to the open round.
+              An instructor or host can close it; the gateway aggregates updates in operator ID order and signs the receipt with RS256.
+              There is no formal differential privacy or privacy budget accounting.
             </p>
             {!joinedRoomId ? (
-              <p className="text-[11px] text-mcc-dim">
+              <p className="text-mcc-dim">
                 Not in a mission room — join a room from the Room console to participate in fleet rounds.
               </p>
             ) : (
@@ -840,7 +717,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <button
                     onClick={handleRoundContribute}
                     disabled={roundBusy}
-                    className={`px-3 py-1.5 text-[11px] font-bold border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${roundBusy ? 'bg-mcc-panel2 text-mcc-faint border-mcc-line cursor-not-allowed' : 'bg-mcc-nominal hover:bg-mcc-nominal/90 text-mcc-void border-mcc-nominal'}`}
+                    className="od-control od-control-primary max-w-full whitespace-normal [overflow-wrap:anywhere]"
                   >
                     {roundBusy ? 'Working…' : `Contribute to room round (${joinedRoomId})`}
                   </button>
@@ -851,14 +728,14 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <button
                     onClick={handleRoundClose}
                     disabled={roundBusy}
-                    className="px-3 py-1.5 text-[11px] font-bold border border-mcc-nominal/40 bg-mcc-panel2 hover:bg-mcc-line text-mcc-nominal transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent disabled:opacity-50"
+                    className="od-control"
                     title="Instructor/host seats may close the round; the gateway enforces the role"
                   >
                     Close round
                   </button>
                 </div>
                 {roundAccounting?.openRound && (
-                  <div className="text-[10px] text-mcc-dim bg-mcc-panel2 border border-mcc-nominal/30 p-2">
+                  <div className="text-mcc-dim mcc-inset p-3">
                     <strong className="text-mcc-text">Open round {roundAccounting.openRound.roundId}</strong> — {roundAccounting.openRound.contributions.length} contribution(s):
                     <ul className="list-disc pl-4">
                       {roundAccounting.openRound.contributions.map((c) => (
@@ -870,7 +747,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   </div>
                 )}
                 {roundAccounting?.latestReceipt && (
-                  <div className="text-[10px] text-mcc-dim bg-mcc-panel2 border border-mcc-nominal/30 p-2">
+                  <div className="text-mcc-dim mcc-inset p-3">
                     <strong className="text-mcc-text">Last closed round {roundAccounting.latestReceipt.result.roundId}</strong> —
                     participants: {roundAccounting.latestReceipt.result.participants.join(', ')} ·
                     {roundAccounting.latestReceipt.result.totalSamples} samples ·
@@ -878,10 +755,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     signed ({roundAccounting.latestReceipt.algorithm})
                   </div>
                 )}
-                {roundStatus && <pre className="p-2 mcc-inset text-mcc-nominal text-[10px] overflow-auto max-h-20 whitespace-pre-wrap break-words">{roundStatus}</pre>}
+                {roundStatus && <p role="status" className="p-3 mcc-inset text-mcc-text text-[13px] overflow-auto max-h-28 whitespace-pre-wrap [overflow-wrap:anywhere]">{roundStatus}</p>}
               </>
             )}
-          </div>
+          </section>
         </div>
         )}
 
@@ -891,13 +768,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             test split on 2026-09-05 for ADCS and SENSOR_SOLAR, 2026-09-21 for
             POWER_EPS, and 2026-10-08 for THERMAL) — the exact evidence evaluators ask for. */}
         {activeTab === 'evaluation' && (
-        <div className="p-4 sm:p-6 flex-1 overflow-y-auto space-y-5 bg-mcc-void/60 text-mcc-text">
-          <div className="bg-mcc-panel p-4 border border-mcc-line space-y-2">
-            <span className="font-bold text-mcc-text block text-xs flex items-center space-x-1.5">
-              <BarChart3 className="w-4 h-4 text-mcc-info" />
-              <span>Subsystem-Level Operating Points — NASA Telemanom Labeled Test Split</span>
-            </span>
-            <p className="text-[10px] text-mcc-dim">
+        <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto space-y-6 bg-mcc-void text-mcc-text [overflow-wrap:anywhere]">
+          <section className="space-y-3" aria-label="Evaluation operating points">
+            <h3 className="text-base font-semibold">Subsystem operating points</h3>
+            <p className="text-mcc-dim">
               {sharedEvaluationDate ? (
                 <>Computed {sharedEvaluationDate} against the test split with the labeled-anomaly</>
               ) : (
@@ -911,8 +785,8 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
               ground truth ({String(modelCatalog.ADCS?.evaluation?.dataset ?? 'NASA Telemanom test split')}). The operating threshold is a
               train-time percentile of the model's own train scores — the monitor's threshold slider cannot move it (by design).
             </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
+            <div className="overflow-x-auto rounded-lg border border-mcc-line bg-mcc-panel" role="region" aria-label="Subsystem operating points table" tabIndex={0}>
+              <table className="w-full min-w-[42rem] text-left text-[13px] [overflow-wrap:normal]">
                 <thead className="bg-mcc-panel2 text-mcc-dim border-b border-mcc-line">
                   <tr>
                     <th className="p-2.5">Subsystem Model</th>
@@ -957,8 +831,9 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
+          <h3 className="text-base font-semibold">Channel-level evidence</h3>
           {/* Per-channel tables (one collapsible block per subsystem) */}
           {Object.entries(modelCatalog).map(([sub, meta]: [string, any]) => {
             const perChannel = meta.evaluation?.perChannel;
@@ -966,12 +841,12 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             const channels = Object.entries(perChannel) as Array<[string, any]>;
             if (!channels.length) return null;
             return (
-              <div key={sub} className="bg-mcc-panel border border-mcc-line overflow-hidden">
-                <div className="bg-mcc-panel2 px-3 py-2 border-b border-mcc-line font-bold text-mcc-text text-[11px]">
+              <details key={sub} className="rounded-lg bg-mcc-panel border border-mcc-line [&[open]>summary]:border-b">
+                <summary tabIndex={0} className="cursor-pointer rounded-t-lg bg-mcc-panel2 px-4 py-3 border-mcc-line font-semibold">
                   {sub} — Per-Channel Evaluation ({channels.length} Telemanom channels)
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[10px]">
+                </summary>
+                <div className="overflow-x-auto" role="region" aria-label={`${sub} per-channel metrics table`} tabIndex={0}>
+                  <table className="w-full min-w-[40rem] text-left text-[13px] [overflow-wrap:normal]">
                     <thead className="bg-mcc-panel2/60 text-mcc-dim border-b border-mcc-line">
                       <tr>
                         <th className="p-2">Channel</th>
@@ -987,10 +862,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                       {channels.map(([ch, m]) => (
                         <tr key={ch} className={typeof m?.recall === 'number' && m.recall >= 0.5 ? 'bg-mcc-nominal/10' : undefined}>
                           <td className="p-2 font-bold text-mcc-text">{ch}</td>
-                          <td className="p-2 text-mcc-dim">{typeof m?.precision === 'number' ? `${(m.precision * 100).toFixed(1)}%` : '—'}</td>
-                          <td className="p-2 text-mcc-dim">{typeof m?.recall === 'number' ? `${(m.recall * 100).toFixed(1)}%` : '—'}</td>
-                          <td className="p-2 text-mcc-dim">{typeof m?.f1 === 'number' ? `${(m.f1 * 100).toFixed(1)}%` : '—'}</td>
-                          <td className="p-2 text-mcc-dim">{typeof m?.prAuc === 'number' ? m.prAuc.toFixed(3) : '—'}</td>
+                          <td className="p-2 font-mono tabular-nums text-mcc-dim">{typeof m?.precision === 'number' ? `${(m.precision * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 font-mono tabular-nums text-mcc-dim">{typeof m?.recall === 'number' ? `${(m.recall * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 font-mono tabular-nums text-mcc-dim">{typeof m?.f1 === 'number' ? `${(m.f1 * 100).toFixed(1)}%` : '—'}</td>
+                          <td className="p-2 font-mono tabular-nums text-mcc-dim">{typeof m?.prAuc === 'number' ? m.prAuc.toFixed(3) : '—'}</td>
                           <td className="p-2 text-mcc-dim">
                             {m?.labeledEventsDetected != null ? `${m.labeledEventsDetected}/${(m.labeledEvents ?? []).length}` : '—'}
                           </td>
@@ -1000,12 +875,12 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     </tbody>
                   </table>
                 </div>
-              </div>
+              </details>
             );
           })}
 
-          <div className="p-3 bg-mcc-caution/10 border border-mcc-caution/40 text-[10px] text-mcc-text space-y-1.5">
-            <p><strong className="text-mcc-caution">Reading this honestly (MLF-5):</strong> these are the evaluated NASA Telemanom channels the models were
+          <div className="p-4 rounded-lg bg-mcc-panel border-l-2 border-l-mcc-caution text-mcc-dim space-y-2">
+            <p><strong className="text-mcc-caution">Interpreting these metrics:</strong> these are the evaluated NASA Telemanom channels the models were
             trained on — {modelCatalog.ADCS?.trainedChannelId ?? 'A-1'} for the ADCS family, etc. The live monitor feeds RW-2 current /
             bus voltage / node temperatures (a family-level mapping, not 1:1), so live-console scores are not directly comparable to these
             table values.</p>
@@ -1017,14 +892,6 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         </div>
         )}
 
-        {/* Footer */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3.5 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[10px] text-mcc-dim">
-          <span>Inference Standard: Scikit-Learn Model Weights Transpiled to WebAssembly / TypeScript</span>
-          <div className="flex items-center space-x-2">
-            <CheckCircle2 className="w-4 h-4 text-mcc-nominal shrink-0" />
-            <span className="text-mcc-text font-bold">Empirical Anomaly Detection · Validation standard (metadata.json): {validationCorpusLabel}</span>
-          </div>
-        </div>
       </div>
     </div>
     </ErrorBoundary>

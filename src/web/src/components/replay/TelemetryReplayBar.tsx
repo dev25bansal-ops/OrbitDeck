@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
   Play, Pause, Download, GitBranch
 } from 'lucide-react';
@@ -14,7 +14,7 @@ import { RecordingImportButton } from './RecordingImportButton';
 // (the trend recorder's sampler, the SUBSYSTEMS wall) resolve recorded values
 // at the time the operator is actually looking at, instead of a clock that sat
 // at 0 forever (see recordingStore.setRecordingClock).
-import { setRecordingClock } from '../../state/recordingStore';
+import { getRecordingRevision, setRecordingClock, subscribeRecording } from '../../state/recordingStore';
 
 // The replay-frame type moved to types/replay.ts (architecture pass): state/
 // and hooks/ must not import a TYPE from a component file. Re-exported here
@@ -193,36 +193,21 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
   // A07 MINOR-2: the scrubber's visible position (live rides the newest frame).
   const playheadIndex = isLive ? maxIndex : safeIndex;
 
-  // R-TR-1: drive the recording clock from the displayed playhead. This runs
-  // on every COMMIT (a playback tick re-renders the host, a scrub/drag seeks,
-  // a keyboard step seeks, LIVE rides the newest frame) and on mount — the
-  // bar is always mounted alongside the console, so a recording loaded while
-  // the bar is parked still gets its clock synced immediately. `history` is
-  // the twin's 1 Hz frame log and each frame is one 1-second step, so the
-  // frame's `timeSec` IS the playback time the strips and the BUF readout
-  // show. Layout effect, not render: a clock write is an external-store
-  // mutation (it notifies point-in-time grading surfaces) and must not run in
-  // the render phase. The store no-ops when no recording is loaded and
-  // dedupes unchanged clocks, so this is cheap per commit. The mount-time
-  // `history` is included as an input so a bar that mounts before the first
-  // frame still syncs once frames arrive.
-  const playheadFrame = isLive ? history[maxIndex] : history[safeIndex];
-  const playheadSec = playheadFrame?.timeSec;
+  // R-TR-1: drive the recording clock from the displayed playhead. Loading
+  // a recording resets its clock even if the twin playhead is parked, so the
+  // effect also tracks the load/clear revision (not the clock revision).
+  // Write in a layout effect: point-in-time readers subscribe to this clock.
+  const recordingRevision = useSyncExternalStore(subscribeRecording, getRecordingRevision, getRecordingRevision);
+  const playheadSec = history[playheadIndex]?.timeSec;
   useLayoutEffect(() => {
     if (playheadSec !== undefined && Number.isFinite(playheadSec)) {
       setRecordingClock(playheadSec);
     }
-  }, [playheadSec]);
+  }, [playheadSec, recordingRevision]);
 
   return (
-    // Below md this bar wraps: phone width cannot hold the 256 px playback
-    // cluster + scrubber + a ~500 px metrics cluster in one row (measured:
-    // the document grew to 650 px inside a 375 px viewport and the whole MCC
-    // page gained a horizontal scroll). Each cluster takes its own line; the
-    // metrics cluster wraps internally. From md up this is the original row.
-    <div className="bg-mcc-panel/95 backdrop-blur-md border-t border-mcc-line px-4 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-y-1.5 font-mono text-xs z-30 shrink-0 select-none shadow-md">
-      {/* Playback Controls */}
-      <div className="flex items-center space-x-2 w-64 shrink-0 basis-full lg:basis-auto justify-center lg:justify-start">
+    <footer aria-label="Telemetry replay" className="z-30 grid min-w-0 shrink-0 gap-x-5 gap-y-2 border-t border-mcc-line bg-mcc-panel px-4 py-2.5 max-sm:gap-y-1 max-sm:py-1.5 xl:grid-cols-[auto_minmax(0,1fr)_auto] xl:items-center xl:px-6">
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Replay transport">
         {/* W59/ISS-32: icon-only controls need accessible names. Play/Pause
             and the speed chips announced as bare "button"/"1x" with no state.
             The e2e suite keys off the SCRUBBER label, so these additions are
@@ -241,11 +226,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
           }}
           aria-label={!isLive && isPlaying ? 'Pause replay' : 'Play historical telemetry'}
           aria-pressed={!isLive && isPlaying}
-          className={`p-1.5 transition border shadow-sm disabled:opacity-40 disabled:cursor-not-allowed ${
-            !isLive && isPlaying
-              ? 'bg-mcc-caution text-black border-mcc-caution'
-              : 'bg-mcc-panel2 text-mcc-info border-mcc-line hover:bg-mcc-line'
-          }`}
+          className="od-control aria-pressed:border-mcc-info"
           title={`${isPlaying ? 'Pause Replay' : 'Play Historical Telemetry'} (Space) · ←/→ step frame · R return live`}
         >
           {!isLive && isPlaying ? <Pause className="w-3.5 h-3.5" aria-hidden="true" /> : <Play className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -259,19 +240,15 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             if (history.length > 0) onSeek(maxIndex);
           }}
           aria-pressed={isLive}
-          className={`px-3 py-1 text-[11px] font-bold border transition flex items-center space-x-1.5 shadow-sm ${
-            isLive
-              ? 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/50 ring-2 ring-mcc-nominal/20'
-              : 'bg-mcc-panel2 text-mcc-dim border-mcc-line hover:bg-mcc-line'
-          }`}
+          className={`od-control ${isLive ? '' : 'od-control-primary'}`}
         >
-          <div className={`w-2 h-2 rounded-full ${isLive ? 'bg-mcc-nominal animate-pulse' : 'bg-mcc-dim'}`} />
+          <span className={`size-2 rounded-full ${isLive ? 'bg-mcc-nominal' : 'border border-current'}`} aria-hidden="true" />
           <span>{isLive ? 'LIVE · SNAPSHOTS 1 Hz' : 'RETURN LIVE'}</span>
         </button>
 
         {/* Speed Selector */}
         {!isLive && (
-          <div role="group" aria-label="Replay speed" className="flex items-center bg-mcc-panel2 border border-mcc-line p-0.5 text-[10px]">
+          <div role="group" aria-label="Replay speed" className="flex items-center gap-1">
             {([1, 2, 5] as const).map(s => (
               <button
                 key={s}
@@ -279,7 +256,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
                 aria-label={`Replay at ${s}x speed`}
                 aria-pressed={playbackSpeed === s}
                 onClick={() => setPlaybackSpeed(s)}
-                className={`px-2 py-0.5 font-bold ${playbackSpeed === s ? 'bg-mcc-accent text-mcc-void shadow-sm' : 'text-mcc-dim'}`}
+                className="od-control px-2.5 aria-pressed:border-mcc-info aria-pressed:text-mcc-info"
               >
                 {s}x
               </button>
@@ -288,22 +265,20 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
         )}
       </div>
 
-      {/* Center Timeline Scrubber — own line below md, min-w-0 so the slider
-          yields instead of forcing the row wider than the viewport. */}
-      <div className="basis-full lg:basis-auto lg:flex-1 lg:mx-6 min-w-0 flex items-center space-x-3">
-        {/* A07 MINOR-2: the T+ label shows the PLAYHEAD position (what the
-            operator is looking at), not the buffer length; MINOR-3:
-            mcc-faint for the 10px label (F7: was raw slate-400 — the token
-            tier is the measured AA contrast home). */}
-        {/* W50: "T+" here once lied — this number is the BUFFER FRAME INDEX
-            (1 snapshot = 1 s), not the MET the header chip shows. Label it
-            what it is so the header MET and this readout can never again
-            read as one clock contradicting the other. */}
-        <span className="text-[10px] text-mcc-faint font-semibold shrink-0" title="Replay buffer frame (1 frame = 1 s snapshot)">
-          {history.length === 0 ? 'NO DATA' : `BUF #${Math.max(0, playheadIndex).toString().padStart(3, '0')}`}
-        </span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+          <span className="text-[13px] font-semibold">Telemetry replay</span>
+          <span className="font-mono text-xs tabular-nums text-mcc-dim" title="Replay buffer frame (1 frame = 1 s snapshot)">
+            {history.length === 0 ? <span role="note">NO DATA — buffer empty</span> : (
+              <>BUF #{playheadIndex.toString().padStart(3, '0')} / {history.length} frames</>
+            )}
+          </span>
+          <span className="font-mono text-xs tabular-nums text-mcc-text">
+            {currentSnapshot ? currentSnapshot.timestamp : '--:--:--'}
+          </span>
+        </div>
 
-        <div className="relative flex-1 flex items-center">
+        <div className={`relative flex min-w-0 items-start ${bookmarkedEvents.length ? 'pb-2' : ''}`}>
           <input
             type="range"
             min={0}
@@ -323,7 +298,7 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
                playhead sits. */
             aria-label="Telemetry replay position"
             aria-valuetext={`${isLive ? 'LIVE' : 'REPLAY'} frame ${playheadIndex} of ${maxIndex}`}
-            className="w-full h-2 bg-mcc-line appearance-none cursor-pointer accent-mcc-info hover:accent-mcc-accent"
+            className="h-6 w-full min-w-0 cursor-pointer accent-mcc-info disabled:cursor-not-allowed disabled:opacity-50"
           />
 
           {/* Bookmark Event Markers */}
@@ -347,8 +322,8 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
               <button
                 key={frame}
                 type="button"
-                style={{ left: `${posPct}%` }}
-                className="absolute -top-1 w-2.5 h-4 bg-mcc-critical rounded-sm cursor-pointer hover:scale-125 transition shadow-sm"
+                style={{ left: `clamp(0.375rem, ${posPct}%, 100% - 0.375rem)` }}
+                className="absolute bottom-0 h-3 w-3 -translate-x-1/2 rounded-sm border border-mcc-caution bg-mcc-panel2 hover:bg-mcc-caution"
                 title={evt.eventLabel}
                 aria-label={`Jump to event: ${evt.eventLabel}`}
                 onClick={seekToBookmark}
@@ -356,45 +331,33 @@ export const TelemetryReplayBar: React.FC<TelemetryReplayBarProps> = ({
             );
           })}
         </div>
-
-        <span className="text-[10px] text-mcc-info font-bold shrink-0">
-          {currentSnapshot ? currentSnapshot.timestamp : '--:--:--'}
-        </span>
       </div>
 
-      {/* Telemetry Metrics & Export Actions */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0 text-[10px] basis-full lg:basis-auto lg:shrink-0">
-        {/* A07 MINOR-4: mcc-faint for the 10px metric label (F7: was raw
-            slate-400; the token tier carries the same measured contrast). */}
-        <div className="text-mcc-faint font-semibold">
-          {history.length === 0 ? (
-            <span role="note">NO DATA — buffer empty</span>
-          ) : (
-            <>BUFFER: <strong className="text-mcc-text">{history.length} frames</strong></>
-          )}
-        </div>
+      <div className="flex min-w-0 flex-wrap items-start gap-2" role="group" aria-label="Recording and export">
         {onForkCounterfactual && (
           <button
+            type="button"
             onClick={onForkCounterfactual}
-            className="px-3 py-1 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-crew border border-mcc-info/50 flex items-center space-x-1.5 transition font-bold shadow-sm"
+            className="od-control max-sm:px-1.5 max-sm:text-[13px]"
             title="Fork a deterministic counterfactual from the current frame (ADV-01)"
           >
-            <GitBranch className="w-3.5 h-3.5 text-mcc-info" />
+            <GitBranch className="hidden size-3.5 shrink-0 text-mcc-dim sm:block" aria-hidden="true" />
             <span>Fork Counterfactual</span>
           </button>
         )}
         <button
+          type="button"
           onClick={onExportCsv}
-          className="px-3 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text border border-mcc-line flex items-center space-x-1.5 transition font-bold shadow-sm"
+          className="od-control max-sm:px-1.5 max-sm:text-[13px]"
           title="Export CSV Flight Telemetry"
         >
-          <Download className="w-3.5 h-3.5 text-mcc-info" />
+          <Download className="hidden size-3.5 shrink-0 text-mcc-dim sm:block" aria-hidden="true" />
           <span>Export CSV</span>
         </button>
         {/* G3: the round-trip. Export produces exactly the shape Load accepts,
             so a team can take their own recording out and back in. */}
         <RecordingImportButton />
       </div>
-    </div>
+    </footer>
   );
 };

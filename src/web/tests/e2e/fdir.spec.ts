@@ -108,7 +108,8 @@ test('RW-2 bearing → recover via spare (ADCS-RW-001); instructor inject → al
   // ── G2 input-to-render measurement: instructor inject click → alarm element ──
   // Accessible name is "Open instructor injection panel" (aria-label) — regex name
   // matching in getByRole is case-SENSITIVE, hence the /i flag.
-  await page.getByRole('button', { name: /instructor/i }).click();
+  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('menuitem', { name: 'Open instructor injection panel' }).click();
   const injectButton = page.getByRole('button', { name: /ADCS: ST-1 Lock Loss/ });
   await expect(injectButton).toBeVisible();
 
@@ -128,18 +129,19 @@ test('Ground track renders and pass matrix visible', async ({ page }) => {
   // Ground track is NOT the default view — switch to it via the header toggle.
   await page.getByRole('button', { name: 'Switch to ground-track map view' }).click();
   await expect(page.getByText(/2D ORBITAL GROUND TRACK/i)).toBeVisible({ timeout: 8000 });
-  // GS pass matrix footer: station cards render the first word of each station name
-  // (OrbitGroundTrackMap renders gs.name.split(' ')[0], e.g. "ISTRAC Bengaluru GS-1" → "ISTRAC").
-  await expect(page.getByText('ISTRAC').first()).toBeVisible();
-  await expect(page.getByText(/IN PASS \(AOS\)|Pass in /).first()).toBeVisible();
+  const map = page.getByRole('region', { name: 'Orbit Ground Track Map' });
+  await expect(map.getByRole('heading', { name: 'Ground station passes' })).toBeVisible();
+  await expect(map.getByText('BLR1', { exact: true }).first()).toBeVisible();
+  await expect(map.getByText(/IN PASS \(AOS\)|Pass in /).first()).toBeVisible();
 });
 
 test('CCSDS inspector opens and shows CRC-verified packets', async ({ page }) => {
   // Canvas-free (ENH-02 robustness, see the recovery walk above).
   await page.goto('/?view=groundtrack');
   // Open the real inspector via the header button (MissionHeader → ModalLayer).
-  await page.getByRole('button', { name: 'Open CCSDS telemetry packet inspector' }).click();
-  await expect(page.getByRole('heading', { name: /SPACE PACKET PROTOCOL/i })).toBeVisible({ timeout: 8000 });
+  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('menuitem', { name: 'Open CCSDS telemetry packet inspector' }).click();
+  await expect(page.getByRole('heading', { name: 'CCSDS Packet Inspector' })).toBeVisible({ timeout: 8000 });
 
   // Packets stream in every 400ms (CCSDSPacketInspectorModal). A row shows "VALID" only
   // when the transmitted CRC-16 matches the recomputed one AND no anomaly is flagged.

@@ -9,7 +9,8 @@
 # twins are numerically identical. See docs/twin-srd-audit-2026-10-17.md G6.
 #
 #   TS  (physicsEngine.ts) : d9fc6b24cd4adac0   <- this file
-#   C++ (verify_twin)      : 8834ee2acbb4375e
+#   C++ (verify_twin)      : 00fff8b8c443fbd3   (MSVC 14.44, 2026-11-25, post-TWIN-01;
+#                            supersedes 8834ee2acbb4375e — see History below)
 #
 # C++ value RE-MEASURED 2026-10-14 on THIS box with clang 22.1.5
 # (x86_64-pc-windows-msvc, clang++ -std=c++17 -O2 -DORBITDECK_TWIN_STATIC).
@@ -22,9 +23,16 @@
 # match the other.
 #
 # History, kept for the record:
-#   - 8834ee2acbb4375e : current. Post-J2-nodal-precession (node drift alters
-#     the sampled ground-track longitude). Measured on GCC 16.2.0 and
-#     re-confirmed on clang 22.1.5.
+#   - 00fff8b8c443fbd3 : current. Re-measured 2026-11-25 under MSVC 14.44
+#     (VS 2022 BuildTools, tmp-unity/msvc-build.bat) after TWIN-01 landed the
+#     additive T_motor/Kt current term — the parity scenario samples
+#     rw_currents every step, so the torque-consistent term moves those
+#     samples (speed samples unchanged: RW-2 mu peaks at 0.0185, below the
+#     0.03 droop knee). See README.md measurement log.
+#   - 8834ee2acbb4375e : post-J2-nodal-precession (node drift alters
+#     the sampled ground-track longitude). Measured on GCC 16.2.0 (2026-10-14)
+#     and re-confirmed on clang 22.1.5. Superseded by the TWIN-01 MSVC
+#     measurement above; retained here so the supersession is traceable.
 #   - 24a84f74c1490bb3 : pre-J2 value. Superseded when J2 nodal precession
 #     landed; retained here so the supersession is traceable.
 #

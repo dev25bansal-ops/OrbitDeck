@@ -11,9 +11,8 @@
  *  2. the visually-topmost dialog of a stack (the LAST in DOM order — which
  *     decides paint order for equal z-50 overlays) owns that listener, so AAR +
  *     certificate stacking keeps working and the lower dialog stands down while
- *     covered. DOM order, not mount order: for the cert+aar pair aar mounts
- *     FIRST (its chunk loads at scenario completion) yet is painted OVER cert
- *     (registry index 1 vs 0), so only DOM order crowns the visible dialog.
+ *     covered. DOM order, not mount order: a lazily mounted earlier sibling
+ *     may resolve last and still paint UNDER the later sibling.
  *  3. the listener is removed on unmount — no leaked document handler;
  *  4. the pure wrap decision (`tabWrapTarget`) is tested without layout, which
  *     is also the only honest way to pin the boundary/edge cases in jsdom.
@@ -176,7 +175,7 @@ describe('K4-12: escape recovery via the document-level capture listener', () =>
   });
 
   it('crowns the LATER-in-DOM dialog as topmost even when it mounted FIRST (lazy chunk order)', () => {
-    // The production cert+aar pair: DOM/paint order is FIXED by the registry —
+    // This synthetic pair intentionally differs from production paint order —
     // cert is index 0 (earlier sibling, painted UNDER), aar is index 1 (later
     // sibling, painted OVER). But MOUNT order follows chunk-load order, and the
     // two DIVERGE: aar's chunk loads at scenario completion, so aar's <Modal>
@@ -189,7 +188,7 @@ describe('K4-12: escape recovery via the document-level capture listener', () =>
       return (
         <div>
           <button data-testid="bg">background control</button>
-          {/* DOM order mirrors the registry: cert slot BEFORE aar slot. */}
+          {/* In this fixture the cert slot comes BEFORE the report slot. */}
           {certOpen && (
             <Modal title="certificate" visibilityFilter={() => true}>
               <button>CERT-FOCUSABLE</button>
@@ -281,7 +280,7 @@ describe('FEAT-14: focus restore on close', () => {
   });
 
   it('a stacked close restores focus to the DIALOG BEHIND, not past it to the page', () => {
-    // The cert+aar pair (production shape: sibling overlays, DOM order cert
+    // A stacked pair (sibling overlays, fixture order cert
     // first / aar painted on top). Each <Modal> captures the element that held
     // focus at ITS OWN mount, so the restore order is per-mount: closing the
     // topmost (aar) must return focus to the buried cert's content — cert's
@@ -292,7 +291,7 @@ describe('FEAT-14: focus restore on close', () => {
     function Host({ aarOpen }: { aarOpen: boolean }) {
       return (
         <div>
-          {/* cert slot first — registry order: cert index 0, aar index 1. */}
+          {/* Test order: cert first, aar second. */}
           <Modal title="certificate" visibilityFilter={() => true}>
             <button>CERT-CLOSE</button>
           </Modal>

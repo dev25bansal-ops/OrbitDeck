@@ -30,7 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeAlarm(id: string, severity: AlarmItem['severity'] = 'critical', acknowledged = false): AlarmItem {
+function makeAlarm(id: string, severity: AlarmItem['severity'] = 'critical', acknowledged = false, cleared = false): AlarmItem {
   return {
     id,
     timestamp: Date.now(),
@@ -40,7 +40,7 @@ function makeAlarm(id: string, severity: AlarmItem['severity'] = 'critical', ack
     title: 'RW-2 High Current Spike & Bearing Thermal Anomaly',
     message: 'msg',
     acknowledged,
-    cleared: false,
+    cleared,
     suggestedAction: 'act',
   };
 }
@@ -341,5 +341,34 @@ describe('ADV-03 spoken alarm annunciation (observeAlarms)', () => {
     voiceIO.observeAlarms([resident, ...transient2]);
     // Only the 50 new transients are spoken; the resident is not.
     expect(speak.mock.calls.length - countAfterFirst).toBe(50);
+  });
+
+  it('a cleared sighting releases the id so a same-run re-raise is spoken again', () => {
+    const speak = vi.spyOn(voiceIO, 'speak');
+    voiceIO.observeAlarms([makeAlarm('re-1')]);
+    expect(speak).toHaveBeenCalledTimes(1);
+    // Engine clears the alarm live on fault recovery (cleared=true sighted).
+    voiceIO.observeAlarms([makeAlarm('re-1', 'critical', false, true)]);
+    expect(speak).toHaveBeenCalledTimes(1);
+    // Same stable id re-raised uncleared in the same run — must announce again.
+    // RED pre-fix: the id stayed in the spoken set, so this was swallowed.
+    voiceIO.observeAlarms([makeAlarm('re-1')]);
+    expect(speak).toHaveBeenCalledTimes(2);
+  });
+
+  it('a cleared sighting itself is never spoken', () => {
+    const speak = vi.spyOn(voiceIO, 'speak');
+    voiceIO.observeAlarms([makeAlarm('cleared-only', 'critical', false, true)]);
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it('an acked sighting still mutes a later uncleared sighting of the same id', () => {
+    const speak = vi.spyOn(voiceIO, 'speak');
+    voiceIO.observeAlarms([makeAlarm('ack-then-live', 'critical', true)]);
+    expect(speak).not.toHaveBeenCalled();
+    // Ack semantics pinned: an ack recorded first claims the id; a later
+    // uncleared sighting is not spoken (only a cleared sighting releases).
+    voiceIO.observeAlarms([makeAlarm('ack-then-live')]);
+    expect(speak).not.toHaveBeenCalled();
   });
 });

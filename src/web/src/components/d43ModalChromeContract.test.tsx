@@ -205,7 +205,7 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
     expect(classes).toContain('inset-0');
     expect(classes).toContain('z-50');
     expect(classes).not.toContain('flex-1'); // old in-flow page-bottom strip gone
-    expect(screen.getByText('SEAT ROLE')).toBeTruthy(); // content preserved
+    expect(screen.getByRole('heading', { name: '1. Choose a seat' })).toBeTruthy();
   });
 
   it('MultiplayerRoomModal inside the shared Modal nests (host + body) instead of two siblings', () => {

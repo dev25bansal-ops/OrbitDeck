@@ -6,22 +6,26 @@
  * utils/passLut.computeElevationDeg — the latter two comments even admitted
  * the copy). This module is now the canonical implementation.
  *
- *   - The ENGINE (physicsEngine.computeLookAngles) and the PLANNER
- *     (groundPassPlanner.computeElevation) DELEGATE to lookAngles, so they
- *     agree bit-for-bit BY CONSTRUCTION — no test can fork them.
+ *   - The ENGINE (physicsEngine.computeLookAngles), the PLANNER
+ *     (groundPassPlanner.computeElevation), and the LUT
+ *     (passLut.computeElevationDeg/computeAzimuthDeg) all DELEGATE to
+ *     lookAngles, so they agree bit-for-bit BY CONSTRUCTION — no test can
+ *     fork them. passLut keeps no independent copy (its golden tests pin
+ *     the delegated outputs).
  *
- *   - passLut keeps an INDEPENDENT copy (its own golden tests pin exact
- *     outputs). Two 1e-9 fences stop that copy drifting from the canonical
- *     math:
+ *   - Two 1e-9 fences remain as regression guards on the delegation
+ *     signatures (they now compare a call against itself, diff exactly 0 —
+ *     kept so a future re-fork is caught by the fence design, and so the
+ *     exported computeElevationDeg/computeAzimuthDeg signatures stay
+ *     pinned):
  *       · elevation: src/web/tests/unit/orbitalGeometry.test.ts
  *       · azimuth:   this file (src/utils/orbitalGeometry.test.ts) — the
  *         sub/anti-sub-point knife-edge is excluded: the azimuth there is
- *         ill-conditioned in the INPUT by ~1e-16° (one ULP of dLng flips
- *         the look vector's east-west sign) in BOTH formulas, so no
+ *         ill-conditioned in the INPUT by ~1e-16° in BOTH formulas, so no
  *         finite-tolerance equality is meaningful there.
  *
  * `orbitalGeometry.test.ts` (this folder) cross-checks the canonical azimuth
- * against passLut's independent copy within 1e-9, and pins the geometric
+ * against passLut's delegated wrapper within 1e-9, and pins the geometric
  * invariants (overhead, antipode, station-altitude, wrap) directly.
  */
 

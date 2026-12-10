@@ -204,6 +204,24 @@ export function parseLiveSpaceWeather(raw: unknown): LiveSpaceWeather {
 export class SatelliteDigitalTwin {
   private state: SatelliteState;
   private alarms: AlarmItem[] = [];
+  // A4 (engine-clear ticket, 2026-12-10): fault → alarm ids raised by that
+  // fault's FDIR arm via triggerAlarmIfNotExists below. clearFault /
+  // clearAllFaults set `cleared = true` on exactly these ids (cleared ONLY —
+  // `acknowledged` is never forced; panel/history already handle a CLEAR with
+  // no prior ACK). The faultless addAlarm event alarms (ADCS_SWITCH_WHEEL_SPARE
+  // confirmations, ids `alarm_<n>_<seq>`, raised at :932-933) are deliberately
+  // NOT in this map and NEVER auto-clear: they record operator actions, not
+  // fault symptoms, so no fault recovery can retract them — the operator
+  // acknowledges them like any other event alarm.
+  private static readonly FAULT_ALARM_IDS: Readonly<Record<string, readonly string[]>> = {
+    RW2_BEARING_DEGRADATION: ['adcs_rw2_warn', 'adcs_rw2_critical'],
+    BATTERY_CELL2_THERMAL_RUNAWAY: ['bat_cell2_warn', 'bat_cell2_critical'],
+    STAR_TRACKER_LOCK_LOSS: ['st1_loss'],
+    PROPULSION_OVERPRESSURE: ['prop_overpressure_warn'],
+    COMMS_LINK_LOSS: ['comms_link_critical'],
+    POWER_RAIL_FAILURE: ['eps_bus_undervoltage'],
+    SENSOR_RAIL_DROPOUT: ['eps_sensor_rail_dropout'],
+  };
   private activeFaults: Map<string, { type: string; intensity: number; params: InjectParams; startTime: number; startMissionTime: number }> = new Map();
   private missionStartTime: number;
   // I2/I16: SGP4 propagator per spacecraft model; null means use fallback sine
@@ -620,6 +638,16 @@ export class SatelliteDigitalTwin {
     this.staleHealthPenalty += this.faultPaidHealthPenalty.get(faultType) ?? 0;
     this.activeFaults.delete(faultType);
     this.faultPaidHealthPenalty.delete(faultType);
+    // A4: the fault recovered — its alarms clear (retained as history, so the
+    // panel goes STEADY → OFF live and history emits CLEAR). Cleared ONLY:
+    // `acknowledged` is never forced. A later re-inject unshifts a FRESH
+    // uncleared entry under the same stable id (the trigger dedupe guard only
+    // blocks uncleared ids), coexisting with this retained cleared one.
+    for (const alarm of this.alarms) {
+      if (!alarm.cleared && SatelliteDigitalTwin.FAULT_ALARM_IDS[faultType]?.includes(alarm.id)) {
+        alarm.cleared = true;
+      }
+    }
     if (faultType === 'PROPULSION_OVERPRESSURE') {
       this.propulsionPurgeReliefBar = 0;
     }
@@ -653,6 +681,13 @@ export class SatelliteDigitalTwin {
       // T2-3: same truthful charge as clearFault — the paid amount, not the type max.
       this.staleHealthPenalty += this.faultPaidHealthPenalty.get(faultType) ?? 0;
       this.scheduleRecoveryTailForFault(faultType);
+      // A4: same alarm clear as clearFault — every cleared fault's mapped
+      // alarms are marked cleared (retained), never wiped here.
+      for (const alarm of this.alarms) {
+        if (!alarm.cleared && SatelliteDigitalTwin.FAULT_ALARM_IDS[faultType]?.includes(alarm.id)) {
+          alarm.cleared = true;
+        }
+      }
       // DEFECT-1: same re-arm as clearFault — "clear all" must not leave the
       // RW-2 window part-accumulated for the next episode.
       if (faultType === 'RW2_BEARING_DEGRADATION') {
@@ -662,7 +697,16 @@ export class SatelliteDigitalTwin {
     this.faultPaidHealthPenalty.clear();
     this.propulsionPurgeReliefBar = 0;
     this.activeFaults.clear();
-    this.alarms = [];
+    // A4: NO alarm-list wipe here. clearAllFaults is ALSO the scenario-switch /
+    // instructor clear-all choke point, so wiping here destroyed live history —
+    // including faultless event alarms. The mapped alarms of every cleared
+    // fault are marked cleared above and RETAINED (panel STEADY → OFF, history
+    // CLEAR). Run boundaries still start empty because they do not route
+    // through here: setSpacecraftModel (:431) and restoreCheckpoint (:1961)
+    // reset `this.alarms = []` themselves, and the store clears its snapshot
+    // alarms AND spoken-alarm tracking at handleSelectSpacecraft / scenario
+    // switch (twinStore.ts:770, :831/:835/:838) — the retention stays scoped
+    // to mid-run clears only.
   }
 
   // WEB-B2: which recovery-tail slot a fault type owns (null = no telemetry tail).

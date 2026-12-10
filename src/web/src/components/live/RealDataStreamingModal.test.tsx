@@ -225,7 +225,7 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     });
     const { text } = await mountAndSettle();
 
-    expect(text()).toContain('GROUND-TRUTH ANOMALY LABELS');
+    expect(text()).toContain('Ground-truth anomaly labels');
     expect(text()).toContain('3,589');
     // The distinction that keeps this honest: annotations of what happened on
     // ESA's spacecraft are not evidence that a trainee performed well.
@@ -259,7 +259,7 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     const { text } = await mountAndSettle();
 
     const body = text();
-    expect(body).toContain('WHAT ACTUALLY FAILED vs WHAT YOU CAN REHEARSE');
+    expect(body).toContain('Published anomalies and rehearsal coverage');
     expect(body).toContain('200 published anomaly types');
     // The ratio is computed in the component from 153/196 and 31/196.
     expect(body).toContain('78%');
@@ -267,7 +267,7 @@ describe('K4-47 — no request fault is lost, and "no frames" is a state the ope
     expect(body).toContain('16%');
     expect(body).toContain('(31 of 196)');
     // The honest framing, not a bare stat.
-    expect(body).toContain('The rose share is the gap.');
+    expect(body).toContain('Multivariate events are a coverage gap.');
   });
 
   it('says the taxonomy is unavailable rather than fabricating a ratio (control)', async () => {

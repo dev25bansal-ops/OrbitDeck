@@ -38,6 +38,15 @@ describe('parseTelemetryCsv — the happy path', () => {
     expect(r.recording.emptyCells).toBe(0);
   });
 
+  it('accepts finite scientific notation and preserves zero and blank samples', () => {
+    const r = parseTelemetryCsv('time,ch-a\n0,0\n1e-2,\n2E+0,-1.5e2\n');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.recording.timesSec).toEqual([0, 0.01, 2]);
+    expect(r.recording.samples.get('ch-a')).toEqual([0, undefined, -150]);
+    expect(r.recording.emptyCells).toBe(1);
+  });
+
   it('tolerates a BOM, CRLF line endings and blank lines (a real Excel export)', () => {
     const messy = '﻿time,ch-a\r\n0,1\r\n\r\n1,2\r\n';
     const r = parseTelemetryCsv(messy);
@@ -83,6 +92,18 @@ describe('parseTelemetryCsv — malformed input fails the whole file', () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors[0].message).toMatch(/ch-a: "not-a-number"/);
+  });
+
+  it('rejects overflow in time and channel cells without returning a partial recording', () => {
+    const r = parseTelemetryCsv('time,ch-a,ch-b\n0,0,\n2,-1e999,1e999\n3,4,5\n1e999,2,3\n');
+    expect(r.ok).toBe(false);
+    expect(r).not.toHaveProperty('recording');
+    if (r.ok) return;
+    expect(r.errors).toEqual([
+      { line: 3, message: expect.stringMatching(/ch-a: "-1e999".*finite/) },
+      { line: 3, message: expect.stringMatching(/ch-b: "1e999".*finite/) },
+      { line: 5, message: expect.stringMatching(/time "1e999".*finite/) },
+    ]);
   });
 
   it('reports EVERY bad line, not just the first', () => {

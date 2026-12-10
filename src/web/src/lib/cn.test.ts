@@ -1,6 +1,6 @@
 /**
  * W68 — `lib/cn.ts`: the class-name joiner has ZERO test coverage in the web
- * suite, yet every design-system primitive (ConsoleButton, SeverityChip, and
+ * suite, yet every design-system primitive (SeverityChip, and
  * the console chrome adopting them) routes its classes through it. A wrong
  * merge policy would break the `active`/`disabled` token overrides in every
  * one of those surfaces at once, silently, by CSS source order.
@@ -45,7 +45,7 @@ describe('lib/cn — twMerge half: last-wins conflict resolution', () => {
   });
 
   it('the primitive-override pattern: a caller className wins over the primitive default', () => {
-    // ConsoleButton passes its internal size class before the caller's className;
+    // A primitive passes its internal size class before the caller's className;
     // the caller's sizing must win, not lose to CSS source order.
     expect(cn('px-2 py-1 text-[10px]', 'text-[9px]')).toBe('px-2 py-1 text-[9px]');
   });

@@ -27,7 +27,7 @@ App.tsx         ← composition only
 Rules established this pass:
 - **`state/`, `sim/`, `services/` never import from `components/`** (fixed: replay type, channel extractors, console identity, seat derivation).
 - **`data/` is pure** — definitions + extractors co-located so they cannot drift (`channelCatalog.ts`).
-- **UI primitives live in `components/ui/`** (`cn()`, `SeverityChip`, `ConsoleButton`); features compose them.
+- **UI primitives live in `components/ui/`** (`cn()`, `SeverityChip`); features compose them.
 - **Modals are declared once** (`state/modalStore` + `layout/modalRegistry`); the header, the overlay stack, and the Escape chain all derive from that single registry.
 
 ## 3. Completed workstreams

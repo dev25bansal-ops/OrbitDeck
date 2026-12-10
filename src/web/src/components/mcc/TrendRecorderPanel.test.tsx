@@ -85,11 +85,11 @@ describe('TrendRecorder panel — one rounding rule per panel (K3R-37)', () => {
     render(<TrendRecorder channelId={ALT} />);
 
     // 550.5 is under the four-figure drop point, so BOTH sites keep the decimal.
-    expect(statCell('AVG').lastElementChild?.textContent).toBe('550.5km');
+    expect(statCell('Average').lastElementChild?.textContent).toBe('550.5km');
     expect(readoutText()).toBe('550.5km');
 
     // Pre-fix the readout said "551km" here — the panel disagreed with itself.
-    expect(readoutText()).toBe(statCell('AVG').lastElementChild?.textContent);
+    expect(readoutText()).toBe(statCell('Average').lastElementChild?.textContent);
 
     // The accessible name embeds the SAME string, not a second rounding.
     expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
@@ -102,7 +102,7 @@ describe('TrendRecorder panel — one rounding rule per panel (K3R-37)', () => {
     h.stats.set(ALT, { min: 28.1, max: 28.1, avg: 28.1, n: 10 });
     render(<TrendRecorder channelId={ALT} />);
     expect(readoutText()).toBe('28.1km');
-    expect(statCell('AVG').lastElementChild?.textContent).toBe('28.1km');
+    expect(statCell('Average').lastElementChild?.textContent).toBe('28.1km');
   });
 
   it('hides an empty channel behind NO DATA instead of a zeroed number', () => {
@@ -130,7 +130,7 @@ describe('W59 — the legend window min/max follows the 1 Hz recorder version', 
   // because the recorder folds each frame into its rings IN PLACE and `stats`
   // is identity-stable — so `[selected, stats, selWindow]` is unchanged by a new
   // reading and the memo never re-runs. Verified by reverting the fix: with the
-  // dep removed this assertion reads '550.5..550.5km' forever.
+  // dep removed this assertion reads '550.5–550.5km' forever.
   it('re-reads stats on every version bump instead of freezing at mount', () => {
     const { rerender } = render(<TrendRecorder channelId={ALT} />);
 
@@ -156,8 +156,8 @@ describe('W59 — the legend window min/max follows the 1 Hz recorder version', 
     expect(statsBlock()).toContain('700.0km');
 
     // The two sites must never disagree about the same window.
-    expect(legendRow()).toContain('700.0..700.0');
-    expect(legendRow()).toContain('700.0..700.0km');
+    expect(legendRow()).toContain('700.0–700.0');
+    expect(legendRow()).toContain('700.0–700.0km');
   });
 
   it('keeps the legend in step across several consecutive 1 Hz ticks', () => {
@@ -168,7 +168,7 @@ describe('W59 — the legend window min/max follows the 1 Hz recorder version', 
       h.version = tick + 2;
       rerender(<TrendRecorder channelId={ALT} />);
       expect(screen.getByTestId(`trend-legend-${ALT}`).textContent ?? '').toContain(
-        `${value.toFixed(1)}..`,
+        `${value.toFixed(1)}–${value.toFixed(1)}`,
       );
     }
   });

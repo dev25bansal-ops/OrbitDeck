@@ -29,11 +29,6 @@ export interface TeletypeWindowProps {
   position?: string;
 }
 
-const btnBase =
-  'px-1.5 py-0.5 text-[9px] font-mono font-bold tracking-widest rounded-sm border transition-colors';
-const btnIdle = 'border-mcc-line text-mcc-dim bg-mcc-void hover:text-mcc-text';
-const btnOn = 'border-mcc-caution text-mcc-caution bg-mcc-caution/10';
-
 export function TeletypeWindow({ className = '', position = 'FLIGHT' }: TeletypeWindowProps) {
   // 1 Hz frame signature — the dedupe that keeps the printout off the 10 Hz path.
   const feed = useTwinSlice(
@@ -154,22 +149,23 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
     <section
       data-testid="tty-window"
       aria-label="Teletype hardcopy log"
-      className={`mcc-panel bg-mcc-panel border border-mcc-line flex flex-col min-h-0 overflow-hidden ${className}`}
+      className={`mcc-panel flex min-w-0 flex-col min-h-0 overflow-hidden ${className}`}
     >
-      <header className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-mcc-line shrink-0">
-        <span className="mcc-label text-[10px] font-bold tracking-[0.18em] text-mcc-text">
-          ORBITDECK TTY · HARDCOPY · 1200 BAUD
-        </span>
-        <span className="flex items-center gap-1">
+      <header className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 border-b border-mcc-line shrink-0">
+        <div className="min-w-0">
+          <h3 className="text-base font-semibold text-mcc-text">Teletype hardcopy</h3>
+          <p className="text-xs text-mcc-dim"><span className="font-mono">1200 baud</span>{paused ? ' · Paused' : ''}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="tty-pause"
             aria-pressed={paused}
             onClick={() => setPaused((p) => !p)}
-            className={`${btnBase} ${paused ? btnOn : btnIdle}`}
+            className={`od-control ${paused ? 'border-mcc-info text-mcc-info' : ''}`}
             title={paused ? 'Resume hardcopy loop' : 'Freeze the paper'}
           >
-            {paused ? 'RESUME PRINTOUT' : 'PAUSE PRINTOUT'}
+            {paused ? 'Resume printout' : 'Pause printout'}
           </button>
           <button
             type="button"
@@ -178,33 +174,36 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
               ring.clear();
               setRevision((t) => t + 1);
             }}
-            className={`${btnBase} ${btnIdle}`}
+            className="od-control"
             title="Tear off the roll (clear printed lines)"
           >
-            CLEAR
+            Clear
           </button>
           <button
             type="button"
             data-testid="tty-print"
             onClick={() => void printHardcopy()}
             disabled={lines.length === 0 || exporting}
-            className={`${btnBase} ${btnIdle} disabled:opacity-40 disabled:cursor-not-allowed`}
+            className="od-control od-control-primary"
             title="Print the roll as a PDF hardcopy"
           >
-            {exporting ? 'PRINTING…' : 'PRINT PDF'}
+            {exporting ? 'Printing…' : 'Print PDF'}
           </button>
-        </span>
+        </div>
       </header>
 
       <pre
         ref={paperRef}
         data-testid="tty-paper"
-        className="flex-1 min-h-0 m-0 overflow-y-auto px-2 py-1.5 bg-mcc-void text-mcc-nominal font-mono text-[10px] leading-tight whitespace-pre"
+        tabIndex={0}
+        role="region"
+        aria-label="Hardcopy printout"
+        className="flex-1 min-h-0 min-w-0 m-0 overflow-auto px-4 py-3 bg-mcc-void text-mcc-text font-mono text-xs leading-relaxed whitespace-pre tabular-nums"
       >
         {lines.length > 0 ? (
           lines.join('\n')
         ) : (
-          <span className="text-mcc-dim">AWAITING FIRST FRAME</span>
+          <span className="font-sans text-sm text-mcc-dim">Waiting for the first telemetry frame.</span>
         )}
       </pre>
     </section>

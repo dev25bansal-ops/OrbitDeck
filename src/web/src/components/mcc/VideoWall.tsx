@@ -94,9 +94,9 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
   return (
     <div
       data-testid="videowall-groundtrack"
-      className={`h-full w-full min-h-0 flex flex-col gap-2 ${className}`}
+      className={`grid min-h-0 min-w-0 grid-rows-[minmax(18rem,1fr)_auto] gap-3 ${className}`}
     >
-      <div className="flex-1 min-h-0">
+      <div className="min-h-0 min-w-0">
         <GroundTrackWall
           trackSamples={samples}
           scLat={state.latitudeDeg}
@@ -104,13 +104,11 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
           altitudeKm={state.altitudeKm}
           kpReading={kpReading}
           nowMs={state.timestamp}
-          compact
           className="h-full"
         />
       </div>
-      {/* Cap the table so the map keeps a usable floor at wall distance;
-          uncapped it crushed the map to a sliver on short rows. */}
-      <div className="shrink-0 max-h-[38%] overflow-y-auto">
+      {/* Keep a long pass table scrollable without shrinking the map. */}
+      <div className="min-w-0 max-h-56 overflow-auto">
         <PassLutTable passes={passes} nowMs={state.timestamp} trackAvailable={samples.length > 0} />
       </div>
     </div>
@@ -122,31 +120,29 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
 const ClockHero: React.FC = React.memo(function ClockHero() {
   const clock = useMissionClock();
   return (
-    <div className="mcc-panel px-4 py-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 h-full">
-      <span className="mcc-label text-[12px] leading-tight tracking-[0.25em]">ORBITDECK MISSION CONTROL · MAIN DISPLAY UNIT</span>
-      <span
-        data-testid="videowall-clock"
-        className={`mcc-readout text-3xl font-bold tracking-wider leading-none ${
-          clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
-        }`}
-      >
-        {clock.tMinusDisplay ?? clock.metDisplay}
-      </span>
-      <div className="flex items-center gap-4 text-[12px] leading-tight font-mono tabular-nums">
-        <span className="text-mcc-dim">
-          TET <span className="mcc-readout">{clock.tetDisplay}</span>
-        </span>
-        <span className="text-mcc-dim">
-          PHASE <span className="text-mcc-nominal">{clock.phase}</span>
-        </span>
-        <span
-          className={`px-1.5 py-0.5 rounded border text-mcc-text ${
-            clock.running ? 'border-mcc-nominal' : 'border-mcc-dim text-mcc-dim'
+    <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-3">
+      <div>
+        <p className="text-[13px] font-medium text-mcc-dim">Mission clock</p>
+        <p
+          data-testid="videowall-clock"
+          className={`mcc-readout mt-1 text-[28px] font-semibold leading-none tracking-tight sm:text-[36px] ${
+            clock.tMinusDisplay !== null ? 'text-mcc-caution' : 'text-mcc-info'
           }`}
         >
-          {clock.running ? 'LIVE' : 'STOP'}
-        </span>
+          {clock.tMinusDisplay ?? clock.metDisplay}
+        </p>
       </div>
+      <dl className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
+        <div><dt className="text-mcc-dim">TET</dt><dd className="mcc-readout">{clock.tetDisplay}</dd></div>
+        <div><dt className="text-mcc-dim">Phase</dt><dd className="font-medium">{clock.phase}</dd></div>
+      </dl>
+      <span
+        className={`rounded-md border px-2 py-1 text-[13px] font-medium ${
+          clock.running ? 'border-mcc-nominal text-mcc-nominal' : 'border-mcc-line-strong text-mcc-dim'
+        }`}
+      >
+        {clock.running ? 'Running' : 'Stopped'}
+      </span>
     </div>
   );
 });
@@ -205,42 +201,46 @@ export const VideoWall: React.FC<VideoWallProps> = ({ className = '' }) => {
       tabIndex={-1}
       data-testid="video-wall"
       aria-label="Mission control video wall"
-      className={`bg-mcc-void border border-mcc-line p-2 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 xl:grid-rows-[auto_1fr_1fr] gap-2 min-h-0 ${className} outline-none`}
+      className={`min-h-0 min-w-0 overflow-y-auto bg-mcc-void px-4 py-4 outline-none lg:px-6 ${className}`}
     >
-      <h1 className="sr-only">Mission Control Video Wall</h1>
-      <div className="col-span-1 md:col-span-2 xl:col-span-4 min-h-0 flex gap-2">
-        <div className="flex-1 min-w-0">
-          <ClockHero />
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
+        <div>
+          <p className="text-[13px] font-medium text-mcc-dim">Mission control</p>
+          <h1 className="mt-1 text-[26px] font-semibold leading-tight tracking-tight lg:text-[32px]">Video wall</h1>
         </div>
-        {/* WCAG 2.2.2 Pause, Stop, Hide: the focus rotation is decorative
-            motion; an operator must be able to stop it without leaving the wall. */}
+        {/* WCAG 2.2.2: the operator can stop focus rotation without leaving the wall. */}
         <button
           type="button"
           data-testid="videowall-rotation-toggle"
           aria-pressed={!rotating}
           onClick={() => setRotating((r) => !r)}
-          className="mcc-label shrink-0 px-2.5 text-[11px] font-bold border border-mcc-line text-mcc-dim hover:text-mcc-text hover:border-mcc-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+          className="od-control"
         >
-          {rotating ? 'PAUSE ROTATION' : 'RESUME ROTATION'}
+          {rotating ? 'Pause rotation' : 'Resume rotation'}
         </button>
-      </div>
-      <div className={`col-span-1 md:col-span-2 xl:col-span-2 xl:row-span-2 min-h-0 ${ring(0)}`}>
-        <WallGroundTrack />
-      </div>
-      <div className={`col-span-1 md:col-span-2 xl:col-span-2 min-h-0 overflow-hidden ${ring(1)}`}>
-        <MemoMasterAlarmPanel className="h-full" />
-      </div>
-      <div className={`col-span-1 min-h-0 ${ring(2)}`}>
-        <MemoLaunchSequencer compact className="h-full overflow-hidden" />
-      </div>
-      {/* UNIFICATION: the fourth tile used to repeat the ground station roster,
-          which the ground-track tile beside it already carries (and which the
-          header strip also names). A wall's fourth quadrant is worth far more
-          showing whether the SUBSYSTEMS are healthy — state no other wall tile
-          answers. Grouping comes from data/subsystems.ts, so this tile and the
-          MCC strip bank cannot disagree about what "EPS" means. */}
-      <div className={`col-span-1 min-h-0 ${ring(3)}`}>
-        <SubsystemStrip className="h-full" />
+      </header>
+      <div className="grid min-w-0 items-start gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-6">
+        <div className="mcc-panel min-w-0 p-4 md:col-span-2">
+          <ClockHero />
+        </div>
+        <div className={`min-w-0 rounded-lg md:col-span-2 xl:col-span-1 xl:row-span-3 xl:self-stretch ${ring(0)}`}>
+          <WallGroundTrack className="h-full" />
+        </div>
+        <div className={`min-w-0 overflow-hidden rounded-lg ${ring(1)}`}>
+          <MemoMasterAlarmPanel className="h-full" />
+        </div>
+        <div className={`min-w-0 rounded-lg ${ring(2)}`}>
+          <MemoLaunchSequencer compact className="min-w-0" />
+        </div>
+        {/* UNIFICATION: the fourth tile used to repeat the ground station roster,
+            which the ground-track tile beside it already carries (and which the
+            header strip also names). A wall's fourth quadrant is worth far more
+            showing whether the SUBSYSTEMS are healthy — state no other wall tile
+            answers. Grouping comes from data/subsystems.ts, so this tile and the
+            MCC strip bank cannot disagree about what "EPS" means. */}
+        <div className={`min-w-0 rounded-lg md:col-span-2 xl:col-span-1 ${ring(3)}`}>
+          <SubsystemStrip className="h-full" />
+        </div>
       </div>
     </main>
   );

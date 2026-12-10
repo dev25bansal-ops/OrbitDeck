@@ -4,11 +4,8 @@
  *
  * Markup + local state only: all merging/sorting/filtering lives in the pure
  * alarmHistory module (unit-tested), same discipline as MasterAlarmPanel +
- * alarmLogic. This window is NOT in the modal registry, so it renders its own
- * fixed overlay and must therefore declare the dialog semantics itself — the
- * shared <Modal> primitive in ModalLayer only wraps registry-owned dialogs.
- * The overlay root below carries role="dialog" + aria-modal="true" to match
- * what it actually paints. (Esc-to-close stays with the host window manager.)
+ * alarmLogic. A standalone overlay owns its dialog semantics; when it is
+ * launched through Tools, the shared Modal boundary owns those semantics.
  *
  * Data reality (honesty contract): AlarmItem carries ONE timestamp (raise
  * time). ACK/CLEAR transition times are unknown to the data model, so those
@@ -46,17 +43,15 @@ import {
 import { SeverityChip } from '../ui/SeverityChip';
 
 export interface AlarmHistoryModalProps {
+  /** ModalLayer owns the role and focus when this tool is hosted there. */
+  hostedByModal?: boolean;
   onClose: () => void;
 }
 
 const FILTERS: readonly AlarmHistoryFilter[] = ['ALL', 'ACTIVE', 'CLEARED'];
 
 const filterButtonClass = (selected: boolean): string =>
-  `px-2.5 py-1 border text-[10px] font-mono font-bold tracking-widest transition-colors ${
-    selected
-      ? 'border-mcc-info bg-mcc-info/15 text-mcc-info'
-      : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:bg-mcc-line hover:text-mcc-text'
-  }`;
+  `od-control${selected ? ' od-control-primary' : ''}`;
 
 // severityChipClass / SEVERITY_LABEL now come from the shared ui primitive
 // (architecture pass — this file and MasterAlarmPanel carried identical
@@ -83,7 +78,7 @@ const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | n
         re-renders. */}
     {entry.events.map((ev) => (
       <span key={`${entry.id}-${ev.transition}`} className="whitespace-nowrap">
-        <span className="text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
+        <span className="font-mono text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
         <span className={`font-bold ${TRANSITION_STYLE[ev.transition] ?? 'text-mcc-dim'}`}>
           {ev.transition}
         </span>
@@ -92,17 +87,16 @@ const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | n
   </div>
 );
 
-export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose }) => {
+export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, hostedByModal = false }) => {
   const dialogRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   });
 
-  // MCC a11y (WindowManagerShell:383-421 pattern): Escape closes, initial focus
-  // lands on the dialog, and Tab is trapped within it. This modal is NOT a
-  // registry modal (no <Modal> primitive), so it must wire these itself.
+  // Keep the standalone keyboard behavior without competing with ModalLayer.
   useEffect(() => {
+    if (hostedByModal) return;
     const el = dialogRef.current;
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -134,7 +128,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
       document.removeEventListener('keydown', onKeyDown, true);
       if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
-  }, []);
+  }, [hostedByModal]);
   // Signature-cached alarm slice — re-renders only on raise/ack/clear, never
   // on the 10 Hz tick. The store keeps the LIVE list (active ∪ cleared);
   // this timeline reviews whatever the current run has surfaced.
@@ -151,42 +145,47 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
   return (
     <section
       data-testid="alarm-history-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Alarm history review"
+      role={hostedByModal ? undefined : "dialog"}
+      aria-modal={hostedByModal ? undefined : true}
+      aria-label={hostedByModal ? undefined : "Alarm history review"}
       ref={dialogRef}
       tabIndex={-1}
-      // F7: the overlay follows the mcc modal convention
-      // (bg-mcc-void/80, as QualificationCertificateModal ships) instead of
-      // the raw bg-slate-900/60.
-      className="fixed inset-0 z-50 flex items-center justify-center bg-mcc-void/80 p-4 focus:outline-none"
+      className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 focus:outline-none"
     >
-      <div className="flex flex-col w-full max-w-3xl max-h-[85vh] border border-mcc-line bg-mcc-panel shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-mcc-line">
-          <History className="w-4 h-4 text-mcc-info" aria-hidden="true" />
-          <h2 className="flex-1 text-sm font-mono font-bold tracking-widest text-mcc-text">
-            ALARM HISTORY — MISSION TIMELINE
-          </h2>
-          <span className="text-[10px] font-mono text-mcc-dim" aria-live="polite">
-            {activeCount} ACTIVE · {clearedCount} CLEARED
-          </span>
+      <div className="od-dialog-surface flex min-w-0 flex-col w-full max-w-4xl max-h-[85dvh]">
+        <header className="od-dialog-header flex items-start gap-3 px-4 py-4 sm:px-6">
+          <History className="mt-1 size-5 shrink-0 text-mcc-info" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-semibold text-mcc-text">Alarm history</h2>
+            <p className="text-sm text-mcc-dim">Alarm lifecycle for this mission run</p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close alarm history"
             data-testid="alarm-history-close"
-            className="p-1 border border-mcc-line bg-mcc-panel2 hover:bg-mcc-line text-mcc-text transition-colors"
+            className="od-icon-button shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
+        </header>
+
+        <div className="grid grid-cols-2 divide-x divide-mcc-line border-b border-mcc-line bg-mcc-panel2" aria-live="polite">
+          <div className="px-4 py-3 sm:px-6">
+            <div className="text-sm text-mcc-dim">Active alarms</div>
+            <div className="font-mono text-2xl tabular-nums text-mcc-text">{activeCount}</div>
+          </div>
+          <div className="px-4 py-3 sm:px-6">
+            <div className="text-sm text-mcc-dim">Cleared alarms</div>
+            <div className="font-mono text-2xl tabular-nums text-mcc-text">{clearedCount}</div>
+          </div>
         </div>
 
         {/* Filter row (ALL / ACTIVE / CLEARED) */}
         <div
           role="group"
           aria-label="Filter alarm history"
-          className="flex items-center gap-1.5 px-4 py-2 border-b border-mcc-line"
+          className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-6 border-b border-mcc-line"
         >
           {FILTERS.map((f) => (
             <button
@@ -194,12 +193,13 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
               type="button"
               onClick={() => setFilter(f)}
               aria-pressed={filter === f}
+              aria-label={f}
               className={filterButtonClass(filter === f)}
             >
-              {f}
+              {f[0]}{f.slice(1).toLowerCase()}
             </button>
           ))}
-          <span className="ml-auto text-[10px] font-mono text-mcc-dim">
+          <span className="text-sm tabular-nums text-mcc-dim sm:ml-auto">
             {visible.length} shown
           </span>
         </div>
@@ -212,25 +212,25 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
             Page keys scroll it, and role+aria-label name it for assistive tech
             (K3R-51). */}
         {visible.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center px-4 py-10 text-[11px] font-mono tracking-widest text-mcc-nominal">
-            No alarms recorded this mission
+          <div className="flex-1 px-4 py-10 text-center text-sm text-mcc-dim">
+            {timeline.length === 0 ? 'No alarms recorded this mission' : 'No alarms match this filter'}
           </div>
         ) : (
           <div
-            className="flex-1 overflow-y-auto p-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info"
+            className="flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
             tabIndex={0}
             role="region"
             aria-label="Alarm lifecycle history"
             data-testid="alarm-history-scroll"
           >
-            <table className="w-full text-left text-[10px] font-mono border-collapse">
-              <thead>
-                <tr className="text-mcc-dim tracking-widest">
-                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-24">TIME</th>
-                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-16">SEV</th>
-                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line">ALARM</th>
-                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line w-20">SUBSYS</th>
-                  <th scope="col" className="px-2 py-1.5 border-b border-mcc-line">TRANSITIONS</th>
+            <table className="w-full min-w-[36rem] text-left text-sm border-collapse">
+              <thead className="sticky top-0 bg-mcc-panel2">
+                <tr className="text-mcc-dim">
+                  <th scope="col" className="px-4 py-3 border-b border-mcc-line w-24">Time</th>
+                  <th scope="col" className="px-4 py-3 border-b border-mcc-line w-16">Severity</th>
+                  <th scope="col" className="px-4 py-3 border-b border-mcc-line">Alarm</th>
+                  <th scope="col" className="px-4 py-3 border-b border-mcc-line w-20">Subsystem</th>
+                  <th scope="col" className="px-4 py-3 border-b border-mcc-line">Transitions</th>
                 </tr>
               </thead>
               <tbody>
@@ -238,22 +238,22 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
                   <tr
                     key={`${e.id}-${e.raisedMs ?? 'na'}`}
                     data-testid="alarm-history-row"
-                    className={e.cleared ? 'opacity-60' : ''}
+                    className={e.cleared ? 'bg-mcc-void/25' : ''}
                   >
-                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-info tabular-nums align-top">
+                    <td className="px-4 py-3 border-b border-mcc-line/50 font-mono text-mcc-text tabular-nums align-top">
                       {formatTransitionTime(e.raisedMs, epochMs)}
                     </td>
-                    <td className="px-2 py-1.5 border-b border-mcc-line/50 align-top">
+                    <td className="px-4 py-3 border-b border-mcc-line/50 align-top">
                       <SeverityChip severity={e.severity} />
                     </td>
-                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-text align-top">
-                      <span className="block truncate" title={e.title}>{e.title}</span>
-                      <span className="block text-mcc-dim text-[9px]">{e.id}</span>
+                    <td className="px-4 py-3 border-b border-mcc-line/50 text-mcc-text align-top">
+                      <span className="block break-words font-semibold" title={e.title}>{e.title}</span>
+                      <span className="block break-all font-mono text-mcc-dim text-xs">{e.id}</span>
                     </td>
-                    <td className="px-2 py-1.5 border-b border-mcc-line/50 text-mcc-dim uppercase align-top">
+                    <td className="px-4 py-3 border-b border-mcc-line/50 text-mcc-dim uppercase align-top">
                       {e.subsystem}
                     </td>
-                    <td className="px-2 py-1.5 border-b border-mcc-line/50 align-top">
+                    <td className="px-4 py-3 border-b border-mcc-line/50 align-top">
                       <TransitionsCell entry={e} epochMs={epochMs} />
                     </td>
                   </tr>
@@ -264,7 +264,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose })
         )}
 
         {/* Footer note — honesty about missing timestamps */}
-        <div className="px-4 py-2 border-t border-mcc-line text-[9px] font-mono text-mcc-dim">
+        <div className="px-4 py-3 sm:px-6 border-t border-mcc-line text-sm text-mcc-dim">
           '—' marks transitions without a recorded time (the alarm model stores the
           raise time only).
         </div>

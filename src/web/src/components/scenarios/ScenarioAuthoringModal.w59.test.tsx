@@ -95,10 +95,8 @@ function body(): string {
   return document.body.textContent ?? '';
 }
 
-/** The editable YAML editor is the LAST textarea (the read-only summary box precedes it). */
 function editor(): HTMLTextAreaElement {
-  const all = Array.from(document.querySelectorAll('textarea'));
-  return all[all.length - 1] as HTMLTextAreaElement;
+  return screen.getByRole('textbox', { name: /edit scenario yaml/i }) as HTMLTextAreaElement;
 }
 
 /** Type `text` as an operator would: replace the whole document, then fire change. */
@@ -155,18 +153,18 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
 
     // 1. Flight-test the default template. This is the normal authoring flow.
     fireEvent.click(screen.getByRole('button', { name: /flight test/i }));
-    await waitFor(() => expect(body()).toContain('FLIGHT-TESTED'));
+    await waitFor(() => expect(body()).toContain('Flight-tested'));
     expect(flightMock).toHaveBeenCalledTimes(1);
 
     // 2. The operator keeps authoring — a different fault and onset. The pack is now
     //    materially different from the one that was tested.
     typeYaml(EDITED_YAML);
-    await waitFor(() => expect(body()).toContain('Schema Check: PASS (YAML'));
+    await waitFor(() => expect(body()).toContain('Schema Check: Pass (YAML'));
 
     // The badge must stop claiming this text was flight-tested.
     // RED pre-fix: still "✓ FLIGHT-TESTED" over the edited document.
-    expect(body()).not.toContain('✓ FLIGHT-TESTED');
-    expect(body()).toContain('EDITED — CHANGES NOT RE-TESTED');
+    expect(body()).not.toContain('✓ Flight-tested');
+    expect(body()).toContain('Edited — changes not re-tested');
 
     // 3. Publish. The gate must NOT reuse the old report.
     fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
@@ -179,10 +177,10 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     const editedId = BASE_YAML.replace('SCN-ADCS-05', 'SCN-ADCS-09');
     render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: /flight test/i }));
-    await waitFor(() => expect(body()).toContain('FLIGHT-TESTED'));
+    await waitFor(() => expect(body()).toContain('Flight-tested'));
 
     typeYaml(editedId);
-    await waitFor(() => expect(body()).toContain('EDITED — CHANGES NOT RE-TESTED'));
+    await waitFor(() => expect(body()).toContain('Edited — changes not re-tested'));
 
     fireEvent.click(screen.getByRole('button', { name: /save to server/i }));
     await waitFor(() => expect(publishMock).toHaveBeenCalledTimes(1));
@@ -196,7 +194,7 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     // publish of byte-identical YAML is legitimately covered by the existing verdict.
     render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: /flight test/i }));
-    await waitFor(() => expect(body()).toContain('FLIGHT-TESTED'));
+    await waitFor(() => expect(body()).toContain('Flight-tested'));
     expect(flightMock).toHaveBeenCalledTimes(1);
 
     // A no-op "edit" that re-enters the identical text must not invalidate the verdict:
@@ -211,11 +209,11 @@ describe('W59 — an edited document cannot be published on the old verdict', ()
     render(<ScenarioAuthoringModal onAddCustomScenario={() => undefined} onClose={() => undefined} />);
     flightMock.mockResolvedValueOnce(PASSING_REPORT);
     fireEvent.click(screen.getByRole('button', { name: /flight test/i }));
-    await waitFor(() => expect(body()).toContain('FLIGHT-TESTED'));
+    await waitFor(() => expect(body()).toContain('Flight-tested'));
 
     // The edit breaks the pack: the twin can no longer reach the steps.
     typeYaml(EDITED_YAML);
-    await waitFor(() => expect(body()).toContain('EDITED — CHANGES NOT RE-TESTED'));
+    await waitFor(() => expect(body()).toContain('Edited — changes not re-tested'));
     flightMock.mockResolvedValueOnce({ ...PASSING_REPORT, pass: false, verdict: 'step step_detect unreachable' });
 
     fireEvent.click(screen.getByRole('button', { name: /save to server/i }));

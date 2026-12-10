@@ -29,15 +29,15 @@ test('mission timeline: strip + svg render, REVS badge appears, window controls 
   await expect
     .poll(async () => await revs.isVisible(), { timeout: 20000, intervals: [500] })
     .toBe(true);
-  await expect(revs).toHaveText(/^REVS \d+$/);
+  await expect(revs).toHaveText(/^\d+ orbital revolutions$/);
 
   // Window controls drive the visible span: AUTO → FIT → +1H → AUTO.
   const winLabel = page.getByTestId('timeline-window');
-  await expect(winLabel).toContainText('(AUTO)');
+  await expect(winLabel).toContainText(/\bAuto$/);
   const autoSpan = await winLabel.textContent();
 
   await page.getByTestId('timeline-fit-btn').click();
-  await expect(winLabel).not.toContainText('(AUTO)');
+  await expect(winLabel).not.toContainText(/\bAuto$/);
   const fitSpan = await winLabel.textContent();
   expect(fitSpan).not.toBe(autoSpan);
 
@@ -46,7 +46,7 @@ test('mission timeline: strip + svg render, REVS badge appears, window controls 
   expect(shiftedSpan).not.toBe(fitSpan);
 
   await page.getByTestId('timeline-auto-btn').click();
-  await expect(winLabel).toContainText('(AUTO)');
+  await expect(winLabel).toContainText(/\bAuto$/);
 
   // The whole strip walk must not throw a single uncaught page error.
   expect(errors, `unexpected page errors: ${errors.join('\n')}`).toHaveLength(0);

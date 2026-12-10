@@ -7,11 +7,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AlarmItem } from '../../types/satellite';
+import { SatelliteDigitalTwin } from '../../sim/physicsEngine';
 import {
   ackOrder,
   allAckTargets,
   computePanelState,
   formatTPlus,
+  isActiveAlarm,
   lampStateFor,
   missionEpochFor,
   nextAckTarget,
@@ -267,5 +269,101 @@ describe('display ordering + T+ clock', () => {
     expect(missionEpochFor([fresh], null)).toBe(BASE + 90_000);
     // …and within a live run the sticky fold still holds:
     expect(missionEpochFor([fresh], BASE + 90_000)).toBe(BASE + 90_000);
+  });
+});
+
+/**
+ * A04 MAJOR-M6 (2026-12-10): ENGINE-TICKET LANDED — LIVE TRANSITION.
+ *
+ * Was a PINNED characterization of the latch (the engine never set
+ * `cleared`, so an acked alarm held STEADY forever). A4 has now landed the
+ * engine half in sim/physicsEngine.ts: clearFault/clearAllFaults set
+ * `cleared = true` (only — never `acknowledged`) on the fault's mapped
+ * alarms via FAULT_ALARM_IDS, retaining the entries; faultless addAlarm
+ * events never auto-clear. This block is rewritten to assert the LIVE
+ * transition through the real engine — strictly stronger than the pin it
+ * replaces (the synthetic cleared=true case below is retained as the pure
+ * panel-contract half; the live half drives a real twin).
+ */
+describe('A04 MAJOR-M6 engine clear ticket (pinned characterization)', () => {
+  it('a cleared alarm drives STEADY → OFF, NOMINAL and epoch release with NO module change', () => {
+    const a = makeAlarm({ severity: 'critical', id: 'M6-CLEARED', timestamp: BASE + 4000 });
+    const ackedSteady = { ...a, acknowledged: true };
+    expect(computePanelState([ackedSteady]).criticalLampState).toBe('STEADY');
+
+    // The engine-side ticket, simulated at the AlarmItem boundary: clearFault
+    // writes `cleared = true` (and nothing else) on the fault's alarms.
+    const cleared = { ...ackedSteady, cleared: true };
+    const off = computePanelState([cleared]);
+    expect(off.criticalLampState).toBe('OFF');
+    expect(off.masterLampState).toBe('OFF');
+    expect(off.nominal).toBe(true);
+    expect(off.activeCount).toBe(0);
+    expect(isActiveAlarm(cleared)).toBe(false);
+    expect(nextAckTarget([cleared])).toBeNull();
+    // Natural drain (retained-but-cleared, NOT a list wipe) still releases the
+    // epoch on the NEXT empty snapshot — missionEpochFor keys on list length.
+    expect(missionEpochFor([], BASE + 4000)).toBeNull();
+  });
+
+  it('LIVE: a real engine fault raises, and clearFault drives the panel STEADY → OFF (no synthetic cleared flag)', () => {
+    // Real engine path: inject → tick until the FDIR arm raises → ACK (STEADY)
+    // → clearFault → the engine itself sets cleared=true and the panel goes OFF.
+    const twin = new SatelliteDigitalTwin(undefined, {
+      missionStartMs: Date.UTC(2026, 0, 1, 0, 0, 0),
+      enableLiveFeeds: false,
+    });
+    twin.silent = true;
+    try {
+      twin.injectFault('STAR_TRACKER_LOCK_LOSS', 1.0);
+      let raised: AlarmItem | undefined;
+      for (let i = 0; i < 200 && !raised; i++) {
+        twin.update(0.1);
+        raised = twin.getAlarms().find((al) => al.id === 'st1_loss' && !al.cleared);
+      }
+      expect(raised, 'st1_loss must raise within 200 ticks').toBeDefined();
+      expect(raised!.cleared).toBe(false);
+      expect(computePanelState([raised!]).criticalLampState).toBe('FLASH');
+
+      twin.acknowledgeAlarm('st1_loss');
+      const acked = twin.getAlarms().find((al) => al.id === 'st1_loss')!;
+      expect(acked.acknowledged).toBe(true);
+      expect(computePanelState([acked]).criticalLampState).toBe('STEADY');
+
+      twin.clearFault('STAR_TRACKER_LOCK_LOSS');
+      const afterClear = twin.getAlarms().find((al) => al.id === 'st1_loss')!;
+      // Retained (not wiped), cleared by the ENGINE, ack state preserved.
+      expect(afterClear).toBeDefined();
+      expect(afterClear.cleared).toBe(true);
+      expect(afterClear.acknowledged).toBe(true);
+      const off = computePanelState([afterClear]);
+      expect(off.criticalLampState).toBe('OFF');
+      expect(off.masterLampState).toBe('OFF');
+      expect(off.nominal).toBe(true);
+      expect(off.activeCount).toBe(0);
+      expect(isActiveAlarm(afterClear)).toBe(false);
+      expect(nextAckTarget([afterClear])).toBeNull();
+
+      // Command-handler path: re-raise, then clear via the ADCS_RESET_STAR_TRACKER
+      // command handler (which calls clearFault internally).
+      twin.injectFault('STAR_TRACKER_LOCK_LOSS', 1.0);
+      let reraised: AlarmItem | undefined;
+      for (let i = 0; i < 200 && !reraised; i++) {
+        twin.update(0.1);
+        reraised = twin.getAlarms().find((al) => al.id === 'st1_loss' && !al.cleared);
+      }
+      expect(reraised, 're-raise must create a fresh uncleared entry').toBeDefined();
+      twin.acknowledgeAlarm('st1_loss');
+      const steadyAgain = computePanelState(twin.getAlarms());
+      expect(steadyAgain.criticalLampState).toBe('STEADY');
+      const cmd = twin.executeCommand('ADCS_RESET_STAR_TRACKER', { trackerId: 1 });
+      expect(cmd.success).toBe(true);
+      const clearedAll = twin.getAlarms().filter((al) => al.id === 'st1_loss');
+      expect(clearedAll.length).toBe(2);
+      expect(clearedAll.every((al) => al.cleared)).toBe(true);
+      expect(computePanelState(twin.getAlarms()).criticalLampState).toBe('OFF');
+    } finally {
+      twin.destroy();
+    }
   });
 });

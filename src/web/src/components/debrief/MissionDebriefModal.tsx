@@ -20,6 +20,8 @@
  * second <Modal> here produced a twin dialog with the same name.
  */
 import React from 'react';
+import { X } from 'lucide-react';
+import '../aar/evidence-report.css';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
@@ -304,181 +306,189 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
   }, [result]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" onClick={onClose} aria-label="Close mission debrief"
-            style={{ border: '1px solid rgba(128,128,128,.4)', borderRadius: 6, padding: '2px 10px', fontSize: 12 }}>
-            Close ✕
-          </button>
-        </div>
-        <p style={{ margin: 0, opacity: 0.85, fontSize: 13 }}>
-          Scenario: <strong>{scenario.title}</strong> · journal: {events.length} event{events.length === 1 ? '' : 's'} ·
-          re-simulated with the deterministic physics engine (no live feeds, no audio). Both timelines run from the fork —
-          the baseline doubles as a checkpoint-fidelity check against the real history.
-        </p>
-
-        {!fork && (
-          <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#fca5a5' }} role="note">
-            NO DATA — no history frames are retained, so there is no fork frame. Wait for telemetry or reset the scenario.
-          </p>
-        )}
-
-        {/* ── Fork picker ─────────────────────────────────────────────── */}
-        <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
-          <legend style={{ fontSize: 12, opacity: 0.8 }}>1 · Fork frame</legend>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 13 }}>
-              Mission time (s):
-              <input
-                type="range"
-                aria-label="Fork mission time in seconds"
-                min={0}
-                max={Math.max(0, history.length - 1)}
-                value={forkIdx}
-                onChange={(e) => setForkIdx(Number(e.target.value))}
-                style={{ marginLeft: 8, verticalAlign: 'middle' }}
-              />
-              <strong style={{ marginLeft: 8 }}>T+{fork ? fmtForkSec(fork.timeSec) : '—'}</strong>
-            </label>
-            <label style={{ fontSize: 13 }}>
-              Horizon:
-              <select aria-label="Simulation horizon in seconds" value={horizonS} onChange={(e) => setHorizonS(Number(e.target.value))} style={{ marginLeft: 8 }}>
-                {HORIZON_OPTIONS_S.map((h) => (
-                  <option key={h} value={h}>{h} s</option>
-                ))}
-              </select>
-            </label>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface flex max-h-[92dvh] w-full max-w-4xl min-w-0 flex-col overflow-hidden">
+        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
+          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+            <p className="evidence-kicker">Counterfactual analysis</p>
+            <h2 className="evidence-heading">Mission debrief</h2>
+            <p className="text-sm text-mcc-dim">Scenario: <strong>{scenario.title}</strong> · {events.length} journal event{events.length === 1 ? '' : 's'}</p>
           </div>
-        </fieldset>
+          <button type="button" onClick={onClose} aria-label="Close mission debrief" className="od-icon-button shrink-0">
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </header>
+        <div className="evidence-body space-y-5">
+          <p className="max-w-[72ch] text-mcc-dim">
+            Both timelines re-simulate a retained frame with deterministic physics, without live feeds or audio.
+            The baseline follows the recorded timeline to check the fidelity of the fork.
+          </p>
 
-        {/* ── Branch timeline editor ──────────────────────────────────── */}
-        <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
-          <legend style={{ fontSize: 12, opacity: 0.8 }}>2 · Branch timeline (the &quot;what if&quot;)</legend>
-          {rows.length === 0 && (
-            <p style={{ margin: '4px 0 8px', fontSize: 13, opacity: 0.7 }}>
-              Empty branch = &quot;do nothing different&quot; — the real timeline runs for both branch and
-              baseline. Add rows to act differently from the fork (e.g. an earlier wheel switch).
+          {!fork && (
+            <p className="evidence-note text-mcc-caution" role="note">
+              NO DATA — no history frames are retained, so there is no fork frame. Wait for telemetry or reset the scenario.
             </p>
           )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {rows.map((r, rowIdx) => (
-              <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
-                <select value={r.kind} onChange={(e) => updateRow(r.id, { kind: e.target.value as BranchRow['kind'] })}>
-                  <option value="inject">inject fault</option>
-                  <option value="clear">clear all faults</option>
-                  <option value="command">telecommand</option>
+
+          {/* ── Fork picker ─────────────────────────────────────────────── */}
+          <fieldset className="evidence-section space-y-3">
+            <legend className="evidence-section-title pe-3">1 · Fork frame</legend>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <label className="block min-w-0">
+                <span className="flex flex-wrap items-center justify-between gap-2 text-mcc-dim">
+                  Mission time (s) <strong className="evidence-value text-mcc-text">T+{fork ? fmtForkSec(fork.timeSec) : '—'}</strong>
+                </span>
+                <input
+                  type="range"
+                  aria-label="Fork mission time in seconds"
+                  min={0}
+                  max={Math.max(0, history.length - 1)}
+                  value={forkIdx}
+                  onChange={(e) => setForkIdx(Number(e.target.value))}
+                  className="evidence-range"
+                />
+              </label>
+              <label className="grid gap-1 text-mcc-dim">
+                Horizon
+                <select aria-label="Simulation horizon in seconds" value={horizonS} onChange={(e) => setHorizonS(Number(e.target.value))} className="evidence-field">
+                  {HORIZON_OPTIONS_S.map((h) => (
+                    <option key={h} value={h}>{h} s</option>
+                  ))}
                 </select>
-                {r.kind === 'command' ? (
-                  <select aria-label={`Branch row ${rowIdx + 1} telecommand`} value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
-                    <option value="" disabled>select command…</option>
-                    {FLIGHT_COMMANDS.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                ) : r.kind === 'inject' ? (
-                  <>
-                    <select aria-label={`Branch row ${rowIdx + 1} fault to inject`} value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
-                      <option value="" disabled>select fault…</option>
-                      {SUPPORTED_FAULT_TYPES.map((f) => <option key={f} value={f}>{f}</option>)}
-                    </select>
-                    <label>
-                      ×{r.intensity.toFixed(1)}
-                      <input
-                        type="range" aria-label={`Branch row ${rowIdx + 1} fault intensity`} min={0.2} max={2} step={0.1} value={r.intensity}
-                        onChange={(e) => updateRow(r.id, { intensity: Number(e.target.value) })}
-                        style={{ marginLeft: 6, verticalAlign: 'middle' }}
-                      />
-                    </label>
-                  </>
-                ) : null}
-                <label>
-                  +{r.offsetSec}s
-                  <input
-                    type="number" min={0} max={horizonS} step={1} value={r.offsetSec}
-                    onChange={(e) => updateRow(r.id, { offsetSec: clampOffsetToHorizon(Number(e.target.value) || 0, horizonS) })}
-                    style={{ marginLeft: 4, width: 64 }}
-                  />
-                  {/* W59: say so when a stored offset is out of range, instead of
-                      letting the simulator quietly drop it and report "no difference". */}
-                  {offsetExceedsHorizon(r, horizonS) && (
-                    <span style={{ marginLeft: 6, color: '#fca5a5' }}>
-                      outside the {horizonS} s horizon — this row will not run
-                    </span>
-                  )}
-                </label>
-                <label style={{ opacity: r.enabled ? 1 : 0.5 }}>
-                  <input
-                    type="checkbox" checked={r.enabled}
-                    onChange={(e) => updateRow(r.id, { enabled: e.target.checked })}
-                  />{' '}enabled
-                </label>
-                <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>remove</button>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('inject')])}>+ inject</button>
-            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('clear')])}>+ clear</button>
-            <button type="button" onClick={() => setRows((rs) => [...rs, newRow('command')])}>+ telecommand</button>
-          </div>
-        </fieldset>
-
-        {/* ── Run ─────────────────────────────────────────────────────── */}
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          <button
-            type="button"
-            onClick={onRun}
-            disabled={busy || !fork}
-            style={{ padding: '8px 18px', fontWeight: 600 }}
-          >
-            {busy ? 'Simulating…' : '▶ RUN COUNTERFACTUAL'}
-          </button>
-          {result && (
-            <label style={{ fontSize: 13 }}>
-              <input type="checkbox" checked={showBaseline} onChange={(e) => setShowBaseline(e.target.checked)} /> show baseline
-            </label>
-          )}
-        </div>
-
-        {/* ── Results ─────────────────────────────────────────────────── */}
-        {result && (
-          <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 12 }}>
-            <legend style={{ fontSize: 12, opacity: 0.8 }}>
-              3 · Verdict — fork at T+{fmtForkSec(result.fromMissionTimeSeconds)} s, horizon {result.horizonSeconds} s
-            </legend>
-            <p style={{ margin: '4px 0 10px', fontSize: 14, fontWeight: 600 }}>{result.summary.verdict}</p>
-            <div style={{ height: 260 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                  <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
-                  <YAxis yAxisId="a" tick={{ fontSize: 11 }} width={44} label={{ value: 'A', position: 'insideLeft', fontSize: 11 }} />
-                  <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11 }} width={56} label={{ value: '°/s', position: 'insideRight', fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{ fontSize: 12 }}
-                    labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`}
-                    formatter={(v, n) => [typeof v === 'number' ? v.toFixed(3) : String(v), String(n)]}
-                  />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <ReferenceLine yAxisId="a" x={result.fromMissionTimeSeconds} stroke="#888" strokeDasharray="4 4" label={{ value: 'fork', fontSize: 11 }} />
-                  {showBaseline && (
-                    <Line yAxisId="a" type="monotone" dataKey="baselineRw2" name="RW-2 A (real)" dot={false} stroke="#8884d8" strokeWidth={2} />
-                  )}
-                  <Line yAxisId="a" type="monotone" dataKey="branchRw2" name="RW-2 A (branch)" dot={false} stroke="#82ca9d" strokeWidth={2} />
-                  {showBaseline && (
-                    <Line yAxisId="r" type="monotone" dataKey="baselineRate" name="body rate °/s (real)" dot={false} stroke="#c8b7e6" strokeWidth={1.5} strokeDasharray="5 3" />
-                  )}
-                  <Line yAxisId="r" type="monotone" dataKey="branchRate" name="body rate °/s (branch)" dot={false} stroke="#7fd8d8" strokeWidth={1.5} strokeDasharray="5 3" />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            <div style={{ display: 'flex', gap: 18, fontSize: 13, marginTop: 8, flexWrap: 'wrap' }}>
-              <span>Peak RW-2: <strong>{fmtFig(result.summary.peakRw2CurrentAmps.branch, 2)} A</strong> vs {fmtFig(result.summary.peakRw2CurrentAmps.baseline, 2)} A</span>
-              <span>Settle: <strong>{result.summary.settleTimeSeconds.branch !== null && Number.isFinite(result.summary.settleTimeSeconds.branch) ? `${result.summary.settleTimeSeconds.branch.toFixed(0)} s` : 'never'}</strong> vs {result.summary.settleTimeSeconds.baseline !== null && Number.isFinite(result.summary.settleTimeSeconds.baseline) ? `${result.summary.settleTimeSeconds.baseline.toFixed(0)} s` : 'never'}</span>
-              <span>End SoC: <strong>{fmtFig(result.summary.socAtEndPct.branch, 1)}%</strong> vs {fmtFig(result.summary.socAtEndPct.baseline, 1)}%</span>
+              </label>
             </div>
           </fieldset>
-        )}
+
+          {/* ── Branch timeline editor ──────────────────────────────────── */}
+          <fieldset className="evidence-section space-y-3">
+            <legend className="evidence-section-title pe-3">2 · Branch timeline (the &quot;what if&quot;)</legend>
+            {rows.length === 0 && (
+              <p className="max-w-[70ch] text-mcc-dim">
+                Empty branch = &quot;do nothing different&quot; — the real timeline runs for both branch and
+                baseline. Add rows to act differently from the fork (e.g. an earlier wheel switch).
+              </p>
+            )}
+            <div className="space-y-2">
+              {rows.map((r, rowIdx) => (
+                <div key={r.id} className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-mcc-line bg-mcc-void p-3 text-[13px]">
+                  <select className="evidence-field" aria-label={`Branch row ${rowIdx + 1} action`} value={r.kind} onChange={(e) => updateRow(r.id, { kind: e.target.value as BranchRow['kind'] })}>
+                    <option value="inject">inject fault</option>
+                    <option value="clear">clear all faults</option>
+                    <option value="command">telecommand</option>
+                  </select>
+                  {r.kind === 'command' ? (
+                    <select className="evidence-field max-w-full" aria-label={`Branch row ${rowIdx + 1} telecommand`} value={r.commandName ?? ''} onChange={(e) => updateRow(r.id, { commandName: e.target.value })}>
+                      <option value="" disabled>select command…</option>
+                      {FLIGHT_COMMANDS.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  ) : r.kind === 'inject' ? (
+                    <>
+                      <select className="evidence-field max-w-full" aria-label={`Branch row ${rowIdx + 1} fault to inject`} value={r.faultType ?? ''} onChange={(e) => updateRow(r.id, { faultType: e.target.value })}>
+                        <option value="" disabled>select fault…</option>
+                        {SUPPORTED_FAULT_TYPES.map((f) => <option key={f} value={f}>{f}</option>)}
+                      </select>
+                      <label className="grid min-w-24 flex-1 gap-0.5 text-mcc-dim">
+                        Intensity <span className="evidence-value">×{r.intensity.toFixed(1)}</span>
+                        <input
+                          type="range" aria-label={`Branch row ${rowIdx + 1} fault intensity`} min={0.2} max={2} step={0.1} value={r.intensity}
+                          onChange={(e) => updateRow(r.id, { intensity: Number(e.target.value) })}
+                          className="evidence-range"
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                  <label className="flex min-w-0 flex-wrap items-center gap-2 text-mcc-dim">
+                    Offset <span className="evidence-value">+{r.offsetSec}s</span>
+                    <input
+                      type="number" aria-label={`Branch row ${rowIdx + 1} offset in seconds`} min={0} max={horizonS} step={1} value={r.offsetSec}
+                      onChange={(e) => updateRow(r.id, { offsetSec: clampOffsetToHorizon(Number(e.target.value) || 0, horizonS) })}
+                      className="evidence-field w-18"
+                    />
+                    {/* W59: say so when a stored offset is out of range, instead of
+                        letting the simulator quietly drop it and report "no difference". */}
+                    {offsetExceedsHorizon(r, horizonS) && (
+                      <span className="basis-full text-mcc-caution">
+                        outside the {horizonS} s horizon — this row will not run
+                      </span>
+                    )}
+                  </label>
+                  <label className="flex items-center gap-2 text-mcc-dim">
+                    <input
+                      type="checkbox" className="accent-mcc-info" checked={r.enabled}
+                      onChange={(e) => updateRow(r.id, { enabled: e.target.checked })}
+                    />{' '}enabled
+                  </label>
+                  <button type="button" className="od-control" onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>remove</button>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="od-control" onClick={() => setRows((rs) => [...rs, newRow('inject')])}>+ inject</button>
+              <button type="button" className="od-control" onClick={() => setRows((rs) => [...rs, newRow('clear')])}>+ clear</button>
+              <button type="button" className="od-control" onClick={() => setRows((rs) => [...rs, newRow('command')])}>+ telecommand</button>
+            </div>
+          </fieldset>
+
+          {/* ── Run ─────────────────────────────────────────────────────── */}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onRun}
+              disabled={busy || !fork}
+              className="od-control od-control-primary"
+            >
+              {busy ? 'Simulating…' : '▶ RUN COUNTERFACTUAL'}
+            </button>
+
+          </div>
+
+          {/* ── Results ─────────────────────────────────────────────────── */}
+          {result && (
+            <fieldset className="evidence-section space-y-3">
+              <legend className="evidence-section-title pe-3">
+                3 · Verdict — fork at T+{fmtForkSec(result.fromMissionTimeSeconds)} s, horizon {result.horizonSeconds} s
+              </legend>
+              <p className="text-base font-semibold">{result.summary.verdict}</p>
+              <p className="text-[13px] text-mcc-dim">Branch vs. baseline</p>
+              <dl className="evidence-metrics">
+                <div><dt>Peak RW-2</dt><dd className="evidence-value"><strong>{fmtFig(result.summary.peakRw2CurrentAmps.branch, 2)} A</strong> vs {fmtFig(result.summary.peakRw2CurrentAmps.baseline, 2)} A</dd></div>
+                <div><dt>Settle</dt><dd className="evidence-value"><strong>{result.summary.settleTimeSeconds.branch !== null && Number.isFinite(result.summary.settleTimeSeconds.branch) ? `${result.summary.settleTimeSeconds.branch.toFixed(0)} s` : 'never'}</strong> vs {result.summary.settleTimeSeconds.baseline !== null && Number.isFinite(result.summary.settleTimeSeconds.baseline) ? `${result.summary.settleTimeSeconds.baseline.toFixed(0)} s` : 'never'}</dd></div>
+                <div><dt>End SoC</dt><dd className="evidence-value"><strong>{fmtFig(result.summary.socAtEndPct.branch, 1)}%</strong> vs {fmtFig(result.summary.socAtEndPct.baseline, 1)}%</dd></div>
+              </dl>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="evidence-section-title">Timeline comparison</h3>
+                <label className="flex items-center gap-2 text-[13px] text-mcc-dim">
+                  <input type="checkbox" className="accent-mcc-info" checked={showBaseline} onChange={(e) => setShowBaseline(e.target.checked)} /> show baseline
+                </label>
+              </div>
+              <div className="evidence-plot">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
+                    <CartesianGrid stroke="var(--color-mcc-line)" strokeDasharray="3 3" />
+                    <XAxis dataKey="t" tick={{ fontSize: 12, fill: 'var(--color-mcc-dim)' }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
+                    <YAxis yAxisId="a" tick={{ fontSize: 12, fill: 'var(--color-mcc-dim)' }} width={44} label={{ value: 'A', position: 'insideLeft', fontSize: 12, fill: 'var(--color-mcc-faint)' }} />
+                    <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 12, fill: 'var(--color-mcc-dim)' }} width={56} label={{ value: '°/s', position: 'insideRight', fontSize: 12, fill: 'var(--color-mcc-faint)' }} />
+                    <Tooltip
+                      contentStyle={{ fontSize: 12 }}
+                      labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`}
+                      formatter={(v, n) => [typeof v === 'number' ? v.toFixed(3) : String(v), String(n)]}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <ReferenceLine yAxisId="a" x={result.fromMissionTimeSeconds} stroke="var(--color-mcc-faint)" strokeDasharray="4 4" label={{ value: 'fork', fontSize: 12, fill: 'var(--color-mcc-faint)' }} />
+                    {showBaseline && (
+                      <Line yAxisId="a" type="monotone" dataKey="baselineRw2" name="RW-2 A (real)" dot={false} stroke="var(--color-mcc-faint)" strokeWidth={2} />
+                    )}
+                    <Line yAxisId="a" type="monotone" dataKey="branchRw2" name="RW-2 A (branch)" dot={false} stroke="var(--color-mcc-info)" strokeWidth={2} />
+                    {showBaseline && (
+                      <Line yAxisId="r" type="monotone" dataKey="baselineRate" name="body rate °/s (real)" dot={false} stroke="var(--color-mcc-caution)" strokeWidth={1.5} strokeDasharray="5 3" />
+                    )}
+                    <Line yAxisId="r" type="monotone" dataKey="branchRate" name="body rate °/s (branch)" dot={false} stroke="var(--color-mcc-crew)" strokeWidth={1.5} strokeDasharray="5 3" />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+
+            </fieldset>
+          )}
         </div>
       </div>
     </div>

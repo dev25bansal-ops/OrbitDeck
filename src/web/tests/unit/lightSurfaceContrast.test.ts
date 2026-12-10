@@ -48,7 +48,7 @@ function allComponentFiles(): string[] {
  * 2.3-2.4:1 on slate-100 / emerald-50. A class string is treated as a
  * light-surface context when it carries one of those light background tokens.
  */
-const LIGHT_SURFACE = /bg-(white|slate-50|slate-100|emerald-50|sky-50|amber-50)/;
+const LIGHT_SURFACE = /bg-(white|slate-50|slate-100|emerald-50|sky-50|amber-50|brief-sheet|brief-paper|brief-tint)/;
 const LOW_CONTRAST_MUTED = /text-(slate-400|gray-400|slate-300)/;
 
 describe('small muted text is not placed on a light surface', () => {
@@ -106,8 +106,9 @@ describe('small muted text is not placed on a light surface', () => {
     for (const source of ['NOAA SWPC', 'GOES-18', 'NASA WIND RTSW', 'CelesTrak GP']) {
       expect(src, `attribution "${source}" disappeared`).toContain(source);
     }
-    // Dark-surface contract: the muted tier on mcc-panel is text-mcc-faint.
-    expect(src).toContain('text-[8px] text-mcc-faint');
+    // The actual source cells now inherit normal body size and use the dark-surface token.
+    expect(src).toMatch(/<dd className="[^"]*text-mcc-faint">\{source\}<\/dd>/);
+    expect(src).not.toMatch(/text-\[8px\][^"\n]*\{source\}/);
     expect(src).not.toContain('text-[8px] text-slate-400');
     expect(src).not.toContain('text-[8px] text-slate-600');
   });

@@ -130,8 +130,8 @@ export const FrameBudgetProbe: React.FC = () => {
 };
 
 /**
- * DOM chip rendered OUTSIDE the canvas (viewer overlay layer). Self-
- * subscribing (D-34): it re-renders itself at 2 Hz while the viewer parent
+ * Diagnostics readout rendered outside the canvas. Self-subscribing (D-34):
+ * it re-renders itself at 2 Hz while the viewer parent
  * stays render-free.
  */
 export const FrameBudgetChip: React.FC<{
@@ -142,7 +142,7 @@ export const FrameBudgetChip: React.FC<{
   if (!isPerfOverlayEnabled() || !stats) return null;
 
   const fpsColor =
-    stats.fps >= 50 ? 'text-emerald-400' : stats.fps >= 30 ? 'text-amber-400' : 'text-rose-400';
+    stats.fps >= 50 ? 'text-mcc-nominal' : stats.fps >= 30 ? 'text-mcc-caution' : 'text-mcc-critical';
 
   // C3D-04: the chip is the app's only frame-timing surface, so its numbers
   // must reach AT too. A polite live region whose label carries the SAME
@@ -154,10 +154,11 @@ export const FrameBudgetChip: React.FC<{
     `${stats.fps.toFixed(0)} frames per second, ` +
     `p50 ${stats.p50Ms.toFixed(1)} milliseconds, ` +
     `p95 ${stats.p95Ms.toFixed(1)} milliseconds, ` +
+    `maximum ${stats.maxMs.toFixed(0)} milliseconds, ` +
     `${stats.drawCalls} draw calls, ` +
     `${stats.triangles.toLocaleString('en-US')} triangles` +
     (stats.heapUsedMb !== null ? `, heap ${stats.heapUsedMb.toFixed(0)} megabytes` : '') +
-    `, tier ${tier}`;
+    (tier >= 0 ? `, tier ${tier}` : ', render capability pending');
 
   return (
     <div
@@ -165,21 +166,28 @@ export const FrameBudgetChip: React.FC<{
       role="status"
       aria-live="polite"
       aria-label={ariaLabel}
-      className="absolute bottom-12 left-2 z-20 pointer-events-none font-mono text-[10px] leading-tight bg-slate-950/85 text-slate-200 border border-slate-700 rounded-lg px-2 py-1.5 shadow-lg"
+      className="mcc-inset px-3 py-2 text-[13px] text-mcc-dim"
     >
-      <div className="font-bold text-slate-400 mb-0.5">
-        FRAME BUDGET · <span className="text-sky-400">{qualityLabel.toUpperCase()}</span> (tier {tier})
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="font-semibold text-mcc-text">Frame budget</span>
+        <span className="capitalize">{tier >= 0 ? `${qualityLabel} · Tier ${tier}` : 'Checking render capability…'}</span>
       </div>
-      <div>
-        <span className={fpsColor}>{stats.fps.toFixed(0)} fps</span>
-        <span className="text-slate-500"> · p50 {stats.p50Ms.toFixed(1)}ms</span>
-        <span className="text-slate-500"> · p95 {stats.p95Ms.toFixed(1)}ms</span>
-        <span className="text-slate-500"> · max {stats.maxMs.toFixed(0)}ms</span>
-      </div>
-      <div className="text-slate-500">
-        calls {stats.drawCalls} · tris {stats.triangles.toLocaleString()}
-        {stats.heapUsedMb !== null && <> · heap {stats.heapUsedMb.toFixed(0)}MB</>}
-      </div>
+      <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        {[
+          ['Rate', `${stats.fps.toFixed(0)} fps`],
+          ['p50', `${stats.p50Ms.toFixed(1)} ms`],
+          ['p95', `${stats.p95Ms.toFixed(1)} ms`],
+          ['Max', `${stats.maxMs.toFixed(0)} ms`],
+          ['Draw calls', String(stats.drawCalls)],
+          ['Triangles', stats.triangles.toLocaleString()],
+          ...(stats.heapUsedMb === null ? [] : [['Heap', `${stats.heapUsedMb.toFixed(0)} MB`]]),
+        ].map(([label, value]) => (
+          <div key={label} className="flex flex-wrap items-baseline gap-x-1.5">
+            <dt>{label}</dt>
+            <dd className={`font-mono tabular-nums ${label === 'Rate' ? fpsColor : 'text-mcc-text'}`}>{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 };

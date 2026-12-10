@@ -15,12 +15,12 @@
  *   score = round( clamp₀₁₀₀( 100 − max(0, 0.5×(elapsed − expert))
  *                 − 5×missedSteps − 10×rejectedCommands + 15×globalHealth/100 ) )
  *
- * RESIDUAL DIVERGENCE (reported for the store wave): twinStore.ts is frozen in this
- * wave, so handleScenarioComplete still INLINES the 'console' formula instead of
- * calling computeFdirScore('console', …). This module is now the canonical home of
- * BOTH formulas and scoring.test.ts pins them against the legacy expressions; when
- * the store wave unfreezes twinStore, replace the inline copy with the call and the
- * divergence disappears. Do not "fix" twinStore from a scenario-domain wave.
+ * RESIDUAL DIVERGENCE — CLOSED 2026-12-10 (hardening iter-3): twinStore's
+ * handleScenarioComplete now delegates to computeFdirScore('console', …)
+ * instead of inlining the formula. The inline copy was arithmetically
+ * identical for finite inputs but lacked clampScore's non-finite guard, so a
+ * NaN input would have produced an un-signable score. Both call sites now
+ * read the one formula; scoring.test.ts pins the legacy expressions.
  */
 
 export type FdirScoringModel = 'campaign' | 'console';

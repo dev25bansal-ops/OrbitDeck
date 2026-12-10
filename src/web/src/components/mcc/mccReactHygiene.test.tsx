@@ -488,8 +488,8 @@ describe('F5 — VideoWall: an unused memo keyed on an empty dependency array', 
 });
 
 describe('F6 — StackedStripPanel: the header lap figure contradicts the charts it heads', () => {
-it('SCAN SELF-TEST: the header lap and the per-channel override are both present', () => {
-    const header = locateAll('StackedStripPanel.tsx', '{channels.length} CH · {lapCaption(channels, windowS)}');
+  it('SCAN SELF-TEST: the header lap and the per-channel override are both present', () => {
+    const header = locateAll('StackedStripPanel.tsx', '{lapCaption(channels, windowS)}');
     expect(header.length, 'scan broken: the header lap figure moved').toBe(1);
     const override = locateAll('StackedStripPanel.tsx', 'windowS={ch.windowS ?? windowS}');
     expect(override.length, 'scan broken: the per-channel override moved').toBe(1);
@@ -500,10 +500,12 @@ it('SCAN SELF-TEST: the header lap and the per-channel override are both present
     // runs `ch.windowS ?? windowS`, so a single override made the panel
     // ADVERTISE a lap no chart in it was drawing — a fabricated reading on the
     // one number the panel states about itself. `lapCaption` now derives the
-    // figure from the channels themselves.
+    // figure from the channels themselves. The pure helper lives in the logic
+    // leaf (stackedStripPanelLogic.ts); the component imports it.
     const src = readSource('StackedStripPanel.tsx');
+    const logicSrc = readSource('stackedStripPanelLogic.ts');
     expect(
-      src.includes('function lapCaption('),
+      logicSrc.includes('export function lapCaption('),
       'scan broken: lapCaption is gone — the header would go back to printing a lap it does not render',
     ).toBe(true);
     // The bare figure must be gone from the JSX.
@@ -513,20 +515,25 @@ it('SCAN SELF-TEST: the header lap and the per-channel override are both present
     ).toEqual([]);
     // And the caption must consult the channels, with a mixed-bank answer.
     expect(
-      src.includes('channels.map((ch) => ch.windowS ?? windowS)'),
+      logicSrc.includes('channels.map((ch) => ch.windowS ?? windowS)'),
       'F6: lapCaption no longer reads the per-channel windows',
     ).toBe(true);
     expect(
-      src.includes("'MIXED LAP'"),
+      logicSrc.includes("'Mixed sweep durations'"),
       'F6: a bank with mixed laps has no single true figure — the caption must say so rather than pick one',
+    ).toBe(true);
+    // The component must still call the helper for its header figure.
+    expect(
+      src.includes('{lapCaption(channels, windowS)}'),
+      'F6: StackedStripPanel header no longer renders lapCaption(channels, windowS)',
     ).toBe(true);
   });
 });
 
 describe('F7 — VoiceLoop: the `callsigns` length chip', () => {
-  it('SCAN SELF-TEST: the STN chip is present exactly once', () => {
-    const hits = locateAll('VoiceLoop.tsx', 'STN</span>');
-    expect(hits.length, 'scan broken: the STN chip moved').toBe(1);
+  it('SCAN SELF-TEST: the station count uses the roster exactly once', () => {
+    const hits = locateAll('VoiceLoop.tsx', '{channel.callsigns.length} stations</span>');
+    expect(hits.length, 'scan broken: the roster-derived station count moved').toBe(1);
   });
 
   it('a roster channel always carries a callsigns array (guards the length chip)', () => {
@@ -622,49 +629,30 @@ describe('F8 — the strip-chart readout threshold is one shared constant, not t
     }
   });
 });
-// ── MCC F8 (senior MCC review, HEAD 27407bf0): reduced-motion contract ──────
-//
-// Dashboard and VoiceLoop pair every `animate-pulse` annunciator with
-// `motion-reduce:animate-none`; MasterAlarmPanel, GoNoGoPoll and
-// LaunchSequencer did not, so an operator who opted out of motion still got
-// flashing annunciators from exactly the panels that carry alarm state.
-//
-// The contract is pinned at the SOURCE (house style for class contracts): on
-// every CODE line of the mcc folder that carries `animate-pulse`, the same
-// class string must also carry `motion-reduce:animate-none`. Each conditional
-// fragment puts the pair in one string literal, so a whole-line scan is exact.
-describe('MCC F8 — every animated annunciator honours prefers-reduced-motion', () => {
+// Static annunciators replace pulse animation on the redesigned instruments.
+// Any future use of pulse in other MCC tools still needs a reduced-motion opt-out.
+describe('MCC F8 — annunciators do not flash against motion preferences', () => {
   const PULSE = 'animate-pulse';
   const REDUCE = 'motion-reduce:animate-none';
 
-  it('SCAN SELF-TEST: the pulse annunciators still exist (a zero-match scan cannot pass)', () => {
-    // If a refactor deletes animate-pulse wholesale, this scan would otherwise
-    // pass with nothing to check. Prove the needle is live per finding file.
-    for (const file of ['MasterAlarmPanel.tsx', 'GoNoGoPoll.tsx', 'LaunchSequencer.tsx', 'VoiceLoop.tsx']) {
-      expect(
-        findAll(file, PULSE).length,
-        `scan broken: ${file} has no animate-pulse line — the annunciator contract moved`,
-      ).toBeGreaterThan(0);
+  it('keeps the redesigned alarm, poll, sequence, voice and map annunciators static', () => {
+    for (const file of ['MasterAlarmPanel.tsx', 'GoNoGoPoll.tsx', 'LaunchSequencer.tsx', 'VoiceLoop.tsx', 'GroundTrackWall.tsx']) {
+      expect(readSource(file).length, `scan broken: ${file} had no source`).toBeGreaterThan(0);
+      expect(findAll(file, PULSE), `${file} must not use a pulsing annunciator`).toEqual([]);
     }
   });
 
-  it('no animate-pulse line omits motion-reduce:animate-none', () => {
-    const offenders: string[] = [];
-    let checked = 0;
-    for (const key of Object.keys(rawFiles)) {
-      if (!key.endsWith('.tsx') || key.includes('.test.')) continue;
-      for (const n of findAll(key, PULSE)) {
-        checked += 1;
-        const line = readSource(key).split('\n')[n - 1] ?? '';
-        if (!line.includes(REDUCE)) {
-          offenders.push(`${key}:${n}`);
-        }
-      }
-    }
-    expect(checked, 'scan broken: no animate-pulse occurrences scanned').toBeGreaterThan(0);
+  it('any other pulse animation includes motion-reduce:animate-none', () => {
+    const files = Object.keys(rawFiles).filter((key) => key.endsWith('.tsx') && !key.includes('.test.'));
+    expect(files.length, 'scan broken: no production MCC components scanned').toBeGreaterThan(0);
+    const offenders = files.flatMap((file) =>
+      numberedCodeLines(file)
+        .filter(({ text }) => text.includes(PULSE) && !text.includes(REDUCE))
+        .map(({ n }) => `${file}:${n}`),
+    );
     expect(
       offenders,
-      `MCC F8: these lines pulse without motion-reduce:animate-none — an operator with prefers-reduced-motion still sees flashing: ${offenders.join(', ')}`,
+      'MCC F8: a pulsing status indicator needs a reduced-motion opt-out',
     ).toEqual([]);
   });
 });

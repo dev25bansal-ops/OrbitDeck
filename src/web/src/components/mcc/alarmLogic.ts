@@ -280,17 +280,51 @@ export function missionEpochFor(alarms: AlarmItem[], previousEpochMs: number | n
 }
 
 /*
- * ── DOCUMENTED DEBT (A04 MAJOR-M6, 2026-09-19) ──────────────────────────────
- * Alarms never reach `cleared` after the underlying fault recovers: the
- * engine gap is in sim/physicsEngine.ts, which is FROZEN for this fleet round
- * (owned by another builder), so its FDIR latch has no recovery path — once
- * raised, an alarm stays active until the run resets. Consequences:
- *   - the STEADY → OFF (fault recovered) leg of the lamp state machine is
- *     only reachable via scenario reset today, not via live recovery;
- *   - the T+ epoch re-anchor above therefore fires on run reset, not on
- *     natural alarm-list drain.
- * This module is CORRECT AS WRITTEN (the `cleared` flag is honoured
- * everywhere); the fix belongs in the engine: clear an alarm once its fault
- * condition stays below threshold for N consecutive ticks. Deliberately NOT
- * worked around here — no behavior change; tracked for the next fleet round.
+ * ── A04 MAJOR-M6 — LANDED 2026-12-10 (was: documented debt; ticket fulfilled)
+ * Alarms never reached `cleared` after the underlying fault recovered, so an
+ * acknowledged alarm held the panel at STEADY forever. The latch trace that
+ * proved it (2026-09-19 audit, pre-fix line numbers):
+ *   - The only `cleared` writers were the two raisers, both initialising it
+ *     false: triggerAlarmIfNotExists and addAlarm — nothing set
+ *     cleared=true anywhere in the engine.
+ *   - clearFault flipped health/telemetry state but never touched the alarm
+ *     list; clearAllFaults only WIPED it. acknowledgeAlarm set
+ *     `acknowledged` only, and activeFaults had no getter, so alarmLogic
+ *     (AlarmItem[] in, panel out) could not observe recovery at all.
+ *   - The one store-side fault signal, twinStore.getActiveFaults(), is an
+ *     authorised-intent ledger (injectFault/clearAllFaults only) that
+ *     executeCommand never updates, yet command handlers call engine
+ *     clearFault directly — a clear keyed on ledger-absence would have
+ *     missed the flagship live recovery (RW-2 deselect) entirely. A
+ *     telemetry-rederived clear would duplicate the engine FDIR latch in
+ *     the UI; deliberately not done. That is why this module still takes
+ *     the `cleared` flag as given and needed no change for the fix.
+ * Landed (engine half, sim/physicsEngine.ts):
+ *   - FAULT_ALARM_IDS (:216) maps each fault to the alarm ids its FDIR arm
+ *     raises via triggerAlarmIfNotExists (defined :1767; addAlarm :1827).
+ *     Faultless addAlarm event alarms are deliberately unmapped and never
+ *     auto-clear: they record operator actions, not fault symptoms.
+ *   - clearFault (:647) and clearAllFaults (:687) set cleared=true on the
+ *     fault's mapped alarms — cleared ONLY, `acknowledged` never forced,
+ *     entries RETAINED (clearAllFaults no longer wipes the list). Run
+ *     boundaries still start empty: setSpacecraftModel (:451) and
+ *     restoreCheckpoint (:2005) reset the list themselves.
+ * Landed (consumer half, services/voiceIOService.ts):
+ *   - observeAlarms (:203) deletes a cleared sighting's id from
+ *     spokenAlarmIds (:210), so a same-run re-raise under the stable id is
+ *     announced again instead of being swallowed as already-spoken.
+ * Re-raise needs no special casing: the trigger dedupe guard (:1768) blocks
+ * only uncleared ids, so a re-raised fault unshifts a NEW entry under the
+ * same stable id beside the retained cleared one; the panel counts only
+ * uncleared entries, and history merges by id (second RAISED). The T+ epoch
+ * stays anchored at the run's first alarm while cleared entries are
+ * retained (sticky min in missionEpochFor above) and releases at the next
+ * empty snapshot / run-reset wipe — desired behaviour.
+ * Pinned by: sim/alarmClearOnFaultClear.test.ts (engine: per-fault clear,
+ * clearAll retention, command-handler clear, faultless never-clear,
+ * re-raise, run-reset emptiness); tests/unit/voiceIO.test.ts (observeAlarms:
+ * cleared sighting releases the id, re-raise re-announced); and the live
+ * MAJOR-M6 case in components/mcc/alarmLogic.test.ts (real twin: inject →
+ * raise → ACK STEADY → clearFault → panel OFF; the pre-fix pinned
+ * characterization was rewritten as this live case).
  */

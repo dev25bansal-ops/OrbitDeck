@@ -3,6 +3,7 @@ import type { FDIRScenario, ScenarioTelemetrySignature } from '../types/satellit
 
 import {
   compileInjectBlock,
+  inertFaultParameterProblem,
   unknownFaultParameterKeys,
   type SupportedFaultType,
 } from './faultRouting';
@@ -36,9 +37,18 @@ export function validateScenarioAgainstSchema(raw: unknown): string[] {
   return validateScenarioDocument(raw);
 }
 
+export interface ScenarioDiagnosticWarning {
+  readonly code: 'fault/inert-parameter';
+  readonly message: string;
+  readonly fault: SupportedFaultType;
+  readonly keys: readonly string[];
+}
+
 export interface ScenarioDiagnostic {
   source: string;
   errors: string[];
+  /** Additive warnings (e.g. `fault/inert-parameter`); absent on validation failures. */
+  warnings?: readonly ScenarioDiagnosticWarning[];
 }
 
 /**
@@ -63,10 +73,17 @@ function recordDiagnostic(diagnostic: ScenarioDiagnostic): void {
   // these once after eager import; logging here makes an invalid scenario
   // visible on EVERY compile path (pack sync, authoring modal, tests) as soon
   // as it fails.
-  console.warn(
-    `[scenarioLoader] ${diagnostic.source} failed validation:\n` +
-      diagnostic.errors.map((e) => `  - ${e}`).join('\n'),
-  );
+  if (diagnostic.errors.length > 0) {
+    console.warn(
+      `[scenarioLoader] ${diagnostic.source} failed validation:\n` +
+        diagnostic.errors.map((e) => `  - ${e}`).join('\n'),
+    );
+  }
+  for (const warning of diagnostic.warnings ?? []) {
+    console.warn(
+      `[scenarioLoader] ${diagnostic.source} warning (${warning.code}): ${warning.message}`,
+    );
+  }
 }
 
 /** Raw YAML sources keyed by filename — export/import payload for a future marketplace. */
@@ -484,6 +501,21 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
         ? 'is not a supported parameter of'
         : 'are not supported parameters of';
     return fail([`/inject/parameters: ${named} ${verb} ${compiledInject.faultType}`]);
+  }
+
+  // A4 warning (additive only): inert keys ARE declared for this fault, so they
+  // clear the K2-04 gate above and cross into the twin verbatim — but no engine
+  // arm reads them, so a pack that configures one looks configured and is not.
+  // Shipped packs declare inert keys by design, so this records a
+  // `fault/inert-parameter` WARNING diagnostic and compilation continues
+  // unchanged; rejecting here would break those packs and change load outcomes.
+  const inertProblem = inertFaultParameterProblem(compiledInject.faultType, declaredParams);
+  if (inertProblem) {
+    recordDiagnostic({
+      source: sourceName,
+      errors: [],
+      warnings: [inertProblem],
+    });
   }
 
   // D-28: flight-data templates (src/scenarios/**) list their checkout steps

@@ -257,6 +257,39 @@ describe('W59: failover replay must honour a logged clearAllFaults', () => {
     }
   });
 
+  it.each(['before', 'after'] as const)('keeps only faults for the new vehicle when the last snapshot was %s the swap', async (capture) => {
+    // Keep the real main-thread fallback synthetic: its initial weather poll
+    // must not reach the gateway (or the secondary public feeds).
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    const { twin, snap } = healthySnapshot();
+    const swapped = { ...snap.state.spacecraftModel, id: 'swap-target' };
+    const auto = new AutoTwinTransport(true);
+    try {
+      fakeWorker.onmessage?.({ data: snap });
+      auto.injectFault('RW2_BEARING_DEGRADATION', 1);
+      auto.injectFault('BATTERY_CELL2_THERMAL_RUNAWAY', 1);
+      auto.setSpacecraftModel(swapped);
+      if (capture === 'after') {
+        twin.injectFault('RW2_BEARING_DEGRADATION', 1);
+        twin.injectFault('BATTERY_CELL2_THERMAL_RUNAWAY', 1);
+        twin.setSpacecraftModel(swapped);
+        twin.update(3);
+        fakeWorker.onmessage?.({ data: {
+          ...snap, state: twin.getStateForRender(), alarms: twin.getAlarms(), checkpoint: twin.exportCheckpoint(),
+        } });
+      }
+      auto.injectFault('BATTERY_CELL2_THERMAL_RUNAWAY', 2);
+      const checkpoint = await (await failOver(auto)).exportCheckpoint();
+      expect(checkpoint.state.spacecraftModel.id).toBe(swapped.id);
+      expect(checkpoint.state.missionTimeSeconds).toBe(capture === 'after' ? 3 : 0);
+      expect(checkpoint.activeFaults.map(({ type, intensity }) => ({ type, intensity })))
+        .toEqual([{ type: 'BATTERY_CELL2_THERMAL_RUNAWAY', intensity: 2 }]);
+    } finally {
+      auto.dispose();
+      twin.destroy();
+    }
+  });
+
   it('a model swap is replayed ahead of any fault injection it would wipe', () => {
     // Ordering guarantee from K1-08, kept honest here because the planner is
     // the shared code path the clear fix also touched.

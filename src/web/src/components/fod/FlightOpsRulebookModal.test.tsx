@@ -200,8 +200,8 @@ describe('Rulebook behaviour (first coverage for an untested modal)', () => {
     }
 
     const activeFilter = screen.getByRole('button', { name: /Filter by ALL subsystem/i });
-    expect(activeFilter.className).toContain('bg-mcc-info');
-    expect(activeFilter.className).toContain('text-mcc-void');
+    expect(activeFilter.getAttribute('aria-pressed')).toBe('true');
+    expect(activeFilter.classList.contains('od-control-primary')).toBe(true);
     expect(activeFilter.className).toContain('focus-visible:ring-mcc-accent');
 
     const search = screen.getByPlaceholderText('Search malfunction rules...');

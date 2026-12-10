@@ -6,7 +6,7 @@
 - `jwks.json` — JWKS with `kid: orbitdeck-1`, `alg: RS256`, `use: sig`. Auto-generated from `jwt_public.pem` via `node crypto.createPublicKey().export({format:'jwk'})`.
 
 ## Rotation (monthly)
-`keys/rotate-keys.sh` generates `orbitdeck-2`, updates `jwks.json` to `{keys:[old,new]}` with dual-kid for 48h grace, then `orbitdeck-1` removed. Called via cron:
+`keys/rotate-keys.sh` mints a fresh RSA signing key under a monotonic kid (`orbitdeck-{N+1}`, never reused), publishes it in `jwks.json` together with the immediately previous kid (the next run prunes the older kid), and installs the new pair. There is NO overlapping-acceptance grace period: `src/server.ts` verifies with a single key loaded from `jwt_public.pem` (`getJwtVerifyKey()`), never through a JWKS lookup, so tokens signed by the previous kid stop validating the moment the service restarts on the new key — run the restart in the same maintenance window as the rotation. The previous kid is kept in `jwks.json` for cache hygiene only. Called via cron:
 
 ```crontab
 0 3 1 * * /opt/orbitdeck/keys/rotate-keys.sh >> /var/log/jwks-rotate.log 2>&1

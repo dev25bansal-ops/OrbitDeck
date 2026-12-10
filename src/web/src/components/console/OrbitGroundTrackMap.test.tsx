@@ -318,3 +318,63 @@ describe('OrbitGroundTrackMap — coordinate badge formatting', () => {
     ).not.toThrow();
   });
 });
+
+describe('OrbitGroundTrackMap — pass claims must follow geometry, not the rehearsal countdown (A2-Ticket-2)', () => {
+  // isInPass is a pure elapsed-time rehearsal countdown (groundStationSeed +
+  // physicsEngine tick). Elevation is recomputed honestly every tick and the RF
+  // linkUp gate already requires elevationDeg >= minElevationDeg. A countdown
+  // can therefore say "in pass" while the satellite is over the far side of
+  // Earth (elevation negative). The display must not claim IN PASS then.
+  const farSideStation = {
+    id: 'istrac-blr',
+    name: 'ISTRAC Bengaluru GS-1',
+    shortCode: 'BLR1',
+    country: 'India',
+    latitude: 12.97,
+    longitude: 77.59,
+    elevationM: 920,
+    frequencyBand: 'S-Band',
+    minElevationDeg: 5,
+    isInPass: true, // countdown says in-pass…
+    azimuthDeg: 142.4,
+    elevationDeg: -42.0, // …but geometry says below the horizon
+    slantRangeKm: 8900,
+    nextPassInSeconds: 0,
+    passDurationSeconds: 480,
+    maxElevationDeg: 78.4,
+  };
+
+  it('does not claim IN PASS for a countdown-in-pass station below its minimum elevation', () => {
+    const { container } = render(
+      <OrbitGroundTrackMap
+        state={
+          {
+            ...baseState,
+            groundStations: [farSideStation],
+            activeGroundStation: farSideStation,
+          } as unknown as SatelliteState
+        }
+      />,
+    );
+    const text = container.textContent ?? '';
+    // Non-vacuity: the station rendered, so the passes table mounted.
+    expect(text).toContain('BLR1');
+    expect(text).not.toContain('IN PASS');
+  });
+
+  it('still claims IN PASS when the countdown and the geometry agree', () => {
+    const overhead = { ...farSideStation, elevationDeg: 45 };
+    const { container } = render(
+      <OrbitGroundTrackMap
+        state={
+          {
+            ...baseState,
+            groundStations: [overhead],
+            activeGroundStation: overhead,
+          } as unknown as SatelliteState
+        }
+      />,
+    );
+    expect(container.textContent ?? '').toContain('IN PASS');
+  });
+});

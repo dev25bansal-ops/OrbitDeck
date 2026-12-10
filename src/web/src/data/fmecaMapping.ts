@@ -14,19 +14,17 @@
  * `mapped: false` is a first-class result, never a suppressed one.
  *
  * HOW A LINE IS MATCHED. Two independent routes, both traceable:
- *   1. Exact vocabulary: the line's text, upper-cased and underscored, is a
- *      key in `FAULT_TYPE_ALIASES` (the same table `normalizeFaultType` uses
- *      to validate scenario YAML). This is the authoritative path — a match
- *      here means a customer could literally write that string into a pack.
+ *   1. Exact vocabulary: the line, upper-cased and underscored, resolves via
+ *      the scenario loader's `normalizeFaultType`. The returned model name
+ *      is supported vocabulary; the input and model fit are not validated.
  *   2. Keyword inference: the line's prose contains the vocabulary a real
  *      FMECA row uses for this failure family. This is a *suggestion*, and the
  *      result labels it as such (`matchedBy: 'keyword'`), because inferring a
  *      fault from free text is not the same as the engine declaring it
  *      supported.
  *
- * Everything else is honestly unmapped. There is no fuzzy-scoring fallback
- * that could quietly turn "reaction wheel bearing wear" into a supported
- * fault — that is the failure mode this module is written to avoid.
+ * Everything else is reported as having no match from the wording. That is
+ * not proof that no model could be adapted to the failure mode.
  */
 import {
   SUPPORTED_FAULT_TYPES,
@@ -100,15 +98,14 @@ export interface FmecaMatch {
   readonly fault?: SupportedFaultType;
   /** Present iff mapped — how we got there, so the claim is auditable. */
   readonly matchedBy?: 'exact' | 'keyword';
-  /** Present iff mapped — the engine's own one-line description. */
+  /** Present iff mapped — a one-line description of the candidate model. */
   readonly rationale?: string;
 }
 
 /**
- * Normalize a line for exact-vocabulary comparison: trim, collapse spaces to
- * underscores, upper-case. This mirrors what `normalizeFaultType` does after
- * its own trim+upper, so a customer who typed `rw2 bearing degradation`
- * resolves the same way the scenario loader would.
+ * Normalize a line for exact-vocabulary comparison. The mapper translates
+ * whitespace and hyphens to underscores before the shared normalizer checks
+ * vocabulary, so copy the returned fault name rather than the input into YAML.
  */
 function toVocabularyKey(text: string): string {
   return text.trim().toUpperCase().replace(/[\s-]+/g, '_');
@@ -122,8 +119,7 @@ export function matchLine(text: string): FmecaMatch {
   const raw = text.trim();
   if (!raw) return { line: text, mapped: false };
 
-  // Route 1 — exact vocabulary. Reuse the REAL normalizer so this can never
-  // accept a string the scenario loader would reject.
+  // Route 1 — check the normalized key with the scenario loader's vocabulary.
   const exact = normalizeFaultType(toVocabularyKey(raw));
   if (exact) {
     return {
@@ -174,6 +170,23 @@ export function mapFmeca(lines: readonly string[]): FmecaReport {
     mapped,
     unmapped: matches.length - mapped,
   };
+}
+
+/** Export every reviewed line in order as plain text, not a claim of flight coverage. */
+export function formatFmecaCoverageNotes(report: FmecaReport): string {
+  return [
+    'OrbitDeck pilot — preliminary fault coverage',
+    `${report.total} lines reviewed: ${report.mapped} candidate matches, ${report.unmapped} with no match found.`,
+    'Exact vocabulary means the model name is supported, not that it reproduces your spacecraft. Confirm every match in a scenario.',
+    'These notes include the lines you entered. Share only approved, redacted copies.',
+    '',
+    ...report.matches.map(({ line, fault, matchedBy }) => {
+      if (!fault) return `${line} → no match found`;
+      const basis = matchedBy === 'exact' ? 'exact vocabulary' : 'suggested; confirm in a scenario';
+      return `${line} → ${fault} [${basis}]`;
+    }),
+    '',
+  ].join('\n');
 }
 
 /** Exposed for the UI's "which faults exist" legend. */

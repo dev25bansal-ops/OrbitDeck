@@ -134,10 +134,8 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
   className = '',
   compact = false,
 }) => {
-  const altitude =
-    altitudeKm !== undefined && Number.isFinite(altitudeKm) && altitudeKm > 0
-      ? altitudeKm
-      : WALL_DEFAULT_ALTITUDE_KM;
+  const hasAltitude = altitudeKm !== undefined && Number.isFinite(altitudeKm) && altitudeKm > 0;
+  const altitude = hasAltitude ? altitudeKm : WALL_DEFAULT_ALTITUDE_KM;
   // K3R-33: `[...GROUND_STATIONS]` allocated a brand-new array on every
   // render, which gave any memo keyed on the station set a new key every
   // pass (and so could never hold). GROUND_STATIONS is a module-level
@@ -248,15 +246,16 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
   return (
     <div
       data-testid="ground-track-wall"
-      className={`mcc-panel relative flex flex-col overflow-hidden bg-mcc-void ${className}`}
+      className={`mcc-panel flex min-h-0 min-w-0 flex-col overflow-hidden bg-mcc-void ${className}`}
     >
       {!compact && (
-        <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-mcc-line">
-          <span className="mcc-label text-mcc-info">Ground Track Wall</span>
-          <span className="mcc-label">
-            ALT {altitude.toFixed(0)} KM · FP-R {footprintRadiusDeg.toFixed(1)}°
-          </span>
-        </div>
+        <header className="mcc-tile-head flex shrink-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3">
+          <h2 className="text-base font-semibold text-mcc-text">Ground track</h2>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-mcc-dim">
+            <span>{hasAltitude ? 'Altitude ' : 'Reference altitude '}<span className="mcc-readout">{altitude.toFixed(0)} km</span></span>
+            <span>Footprint radius <span className="mcc-readout">{footprintRadiusDeg.toFixed(1)}°</span></span>
+          </div>
+        </header>
       )}
 
       {/* role="group", NOT role="img": an image role collapses the whole
@@ -264,7 +263,7 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
           track, the footprint and the terminator from the a11y tree. */}
       <svg
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        className="w-full flex-1"
+        className="min-h-0 w-full flex-1"
         role="group"
         aria-label="Mission-control ground track wall"
         preserveAspectRatio="xMidYMid meet"
@@ -462,21 +461,21 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
         )}
       </svg>
 
-      {/* C09 — Kp storm-watch corner badge (HTML layer, never covers the map) */}
+      {/* Keep storm-watch metadata off the plotting surface. */}
       {kpInfo && (
         <div
           data-testid="kp-storm-badge"
-          className={`absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-0.5 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] leading-tight pointer-events-none ${
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t px-4 py-2 text-[12px] leading-snug ${
             kpInfo.stale || kpInfo.noData
-              ? 'border-mcc-line bg-mcc-panel/85 text-mcc-dim'
+              ? 'border-mcc-line bg-mcc-panel text-mcc-dim'
               : kpInfo.band === 'SEVERE' || kpInfo.band === 'STORM'
                 // C09 fix: mcc-crit / mcc-warn were never declared in the @theme
                 // token layer, so Tailwind emitted no class and the badge lost
                 // ALL colour in exactly the storm bands it exists to signal.
-                ? 'border-mcc-critical/60 bg-mcc-panel/85 text-mcc-critical'
+                ? 'border-mcc-critical/60 bg-mcc-panel text-mcc-critical'
                 : kpInfo.band === 'UNSETTLED'
-                  ? 'border-mcc-caution/60 bg-mcc-panel/85 text-mcc-caution'
-                  : 'border-mcc-line bg-mcc-panel/85 text-mcc-nominal'
+                  ? 'border-mcc-caution/60 bg-mcc-panel text-mcc-caution'
+                  : 'border-mcc-line bg-mcc-panel text-mcc-nominal'
           }`}
         >
           <span data-testid="kp-band-label" className="flex items-center gap-1">
@@ -489,27 +488,27 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
                 kpInfo.stale || kpInfo.noData
                   ? kpInfo.noData ? 'bg-mcc-critical' : 'bg-mcc-caution'
                   : 'bg-mcc-nominal'
-              } ${!kpInfo.stale && !kpInfo.noData ? 'animate-pulse motion-reduce:animate-none' : ''}`}
+              }`}
             />
             {kpInfo.label}
           </span>
-          {kpStatus && <span data-testid="kp-status-line" className="opacity-80">{kpStatus}</span>}
+          {kpStatus && <span data-testid="kp-status-line" className="mcc-readout text-mcc-dim">{kpStatus}</span>}
         </div>
       )}
 
       {!compact && (
-        <div className="flex items-center gap-4 px-2.5 py-1.5 border-t border-mcc-line text-[10px] font-mono text-mcc-dim">
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-mcc-line px-4 py-3 text-[12px] text-mcc-dim">
           <span className="flex items-center gap-1.5">
-            <span className="inline-block w-4 h-0.5 bg-mcc-info" /> TRACK
+            <span className="inline-block w-4 h-0.5 bg-mcc-info" /> Track
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="inline-block w-3 h-3 rounded-full border border-mcc-info bg-mcc-info/10" /> FOOTPRINT
+            <span className="inline-block w-3 h-3 rounded-full border border-mcc-info bg-mcc-info/10" /> Footprint
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block w-0 h-0 border-l-[5px] border-r-[5px] border-b-[8px] border-l-transparent border-r-transparent border-b-mcc-nominal" />
-            GS IN VIEW
+            Station in view
           </span>
-          <span className="ml-auto">{stationSet.length} STATIONS</span>
+          <span className="sm:ml-auto">{stationSet.length} stations</span>
         </div>
       )}
     </div>

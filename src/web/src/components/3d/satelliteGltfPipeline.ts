@@ -61,6 +61,45 @@ export function isRw4Node(name: string): boolean {
 }
 
 /**
+ * A1(b) (2026-12-10): per-slot DISCOVERY predicates, used only as a FALLBACK
+ * when no exact-name `RW_1..RW_4` node exists for that slot (see
+ * `prepareGltfScene`).
+ *
+ * WHOLE-SEGMENT rule (modelled on `dishReflectorNodeRank` below): the name
+ * is split on `/`, `\`, `.` and each segment must be EXACTLY a rotor token
+ * `RW[_\-# ]?<slot>` — `RW1`, `RW-1`, `RW 1`, `RW#1`, `RW_1`, or that token
+ * as one path segment of `Bus/RW_1` / `RW_1.001`. Any extra `_SEGMENT`
+ * after the slot token disqualifies the name: the shipped GLBs carry, per
+ * slot, `RW_N_HOUSING`, `RW_N_FIN`, `RW_N_FIN_SPOKE_1..8`, `RW_N_HUB`,
+ * `RW_N_HUB_BOLT_1..6`, `RW_N_CONNECTOR`, `RW_N_ISOLATOR_1..3` around the
+ * rotor, and EVERY one of those is a non-stateful sub-part (the raw
+ * `isRw*Node` regexes match them all). Excluding only `_HOUSING` would
+ * silently make every other sub-part stateful — private material clones on
+ * the shipped asset — so the rule is "whole segment or nothing", not a
+ * suffix denylist.
+ *
+ * Why this is safe on the shipped asset: every shipped slot has its exact
+ * `RW_N` node, so the fallback never changes discovery there; and where it
+ * could fire (an asset without exact names), a sub-part can never be
+ * chosen — the worst case is "slot undiscovered", which is today's
+ * behaviour.
+ */
+function isRwFallbackNode(name: string, slot: 1 | 2 | 3 | 4): boolean {
+  const rotorToken = new RegExp(`^RW[_\\-# ]?${slot}$`, 'i');
+  for (const segment of name.split(/[./\\]+/)) {
+    const trimmed = segment.trim();
+    if (trimmed && rotorToken.test(trimmed)) return true;
+  }
+  return false;
+}
+
+/** A1(b): is `name` the stateful rotor for `slot`? Exact `RW_<slot>` always;
+ *  otherwise the whole-segment fallback predicate above. */
+function isStatefulRwNode(name: string, slot: 1 | 2 | 3 | 4): boolean {
+  return name === `RW_${slot}` || isRwFallbackNode(name, slot);
+}
+
+/**
  * D-30: the W102a dish sway must drive the antenna REFLECTOR, not one of the
  * ~20 nodes the old `/DISH/i` test also matched. In the shipped asset the
  * reflector is the contract node `DISH` (mesh "Cone", material DISH_MESH) and
@@ -152,6 +191,16 @@ export function hasPerMeshMaterialState(nodeName: string): boolean {
     name === 'BUS' ||
     name === 'RADIATOR' ||
     /^RW_[1-4]$/.test(name) ||
+    // A1(b): a whole-segment regex-fallback rotor node (no exact `RW_N` in
+    // its asset) is still stateful or its fault shader would bind to a
+    // shared clone. This arm only ADDS whole-segment rotor names the exact
+    // pin above rejects; every suffixed sub-part (`_HOUSING`, `_FIN`,
+    // `_HUB`, `_CONNECTOR`, `_ISOLATOR_*`, …) stays static because
+    // `isRwFallbackNode` requires a whole-segment match.
+    isStatefulRwNode(name, 1) ||
+    isStatefulRwNode(name, 2) ||
+    isStatefulRwNode(name, 3) ||
+    isStatefulRwNode(name, 4) ||
     /^ST_[12](_LENS)?$/.test(name) ||
     /^PANEL_(PORT|STARBOARD)_[123]$/.test(name) ||
     /LED_BEACON/.test(name)
@@ -259,6 +308,23 @@ export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled 
   // by preference rank, never by which candidate the traversal reached last.
   let dishReflectorRank = Number.POSITIVE_INFINITY;
 
+  // A1(b): regex-fallback RW candidates, held aside until the traversal
+  // ends. An exact `RW_<slot>` node ANYWHERE in the scene must win over a
+  // regex-only sibling traversed earlier, so a fallback can only be
+  // resolved once we know the slot has no exact node (per-slot, below).
+  const rwFallbackMesh: Record<1 | 2 | 3 | 4, THREE.Object3D | null> = {
+    1: null,
+    2: null,
+    3: null,
+    4: null,
+  };
+  const rwFallbackMat: Record<1 | 2 | 3 | 4, THREE.MeshStandardMaterial | null> = {
+    1: null,
+    2: null,
+    3: null,
+    4: null,
+  };
+
   // Audit 2.1(c): one prepared clone per SOURCE material, shared across all
   // static meshes that use it. Stateful contract nodes bypass this cache.
   const sharedCloneCache = new Map<THREE.Material, THREE.Material>();
@@ -282,6 +348,10 @@ export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled 
     else if (name === 'RW_2') parts.rw2Mesh = obj;
     else if (name === 'RW_3') parts.rw3Mesh = obj;
     else if (name === 'RW_4') parts.rw4Mesh = obj;
+    else if (isRwFallbackNode(name, 1)) rwFallbackMesh[1] = obj;
+    else if (isRwFallbackNode(name, 2)) rwFallbackMesh[2] = obj;
+    else if (isRwFallbackNode(name, 3)) rwFallbackMesh[3] = obj;
+    else if (isRwFallbackNode(name, 4)) rwFallbackMesh[4] = obj;
 
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -352,6 +422,10 @@ export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled 
     else if (name === 'RW_2') parts.rw2Mat = activeMat;
     else if (name === 'RW_3') parts.rw3Mat = activeMat;
     else if (name === 'RW_4') parts.rw4Mat = activeMat;
+    else if (isRwFallbackNode(name, 1)) rwFallbackMat[1] = activeMat;
+    else if (isRwFallbackNode(name, 2)) rwFallbackMat[2] = activeMat;
+    else if (isRwFallbackNode(name, 3)) rwFallbackMat[3] = activeMat;
+    else if (isRwFallbackNode(name, 4)) rwFallbackMat[4] = activeMat;
     else if (/ST_1_LENS/i.test(name) || name === 'ST_1') parts.st1Mat = activeMat;
     else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
     else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
@@ -360,6 +434,19 @@ export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled 
 
     mesh.castShadow = false;
   });
+
+  // A1(b): resolve held-back regex fallbacks — per slot, ONLY when no
+  // exact-name node was seen anywhere in the traversal. On the shipped
+  // asset every slot has its exact node, so this block assigns nothing and
+  // discovery is byte-identical to the exact-name-only behaviour.
+  if (parts.rw1Mesh === null) parts.rw1Mesh = rwFallbackMesh[1];
+  if (parts.rw2Mesh === null) parts.rw2Mesh = rwFallbackMesh[2];
+  if (parts.rw3Mesh === null) parts.rw3Mesh = rwFallbackMesh[3];
+  if (parts.rw4Mesh === null) parts.rw4Mesh = rwFallbackMesh[4];
+  if (parts.rw1Mat === null) parts.rw1Mat = rwFallbackMat[1];
+  if (parts.rw2Mat === null) parts.rw2Mat = rwFallbackMat[2];
+  if (parts.rw3Mat === null) parts.rw3Mat = rwFallbackMat[3];
+  if (parts.rw4Mat === null) parts.rw4Mat = rwFallbackMat[4];
 
   return parts;
 }

@@ -29,7 +29,13 @@
 import { describe, expect, it } from 'vitest';
 import engineSrc from '../sim/physicsEngine.ts?raw';
 import routingSrc from './faultRouting.ts?raw';
-import { SUPPORTED_FAULT_PARAMETERS } from './faultRouting';
+import {
+  SUPPORTED_FAULT_PARAMETERS,
+  INERT_FAULT_PARAMETERS,
+  inertFaultParameterKeys,
+  inertFaultParameterProblem,
+  type SupportedFaultType,
+} from './faultRouting';
 
 const engineLines = engineSrc.split(/\r?\n/);
 const routingLines = routingSrc.split(/\r?\n/);
@@ -175,5 +181,144 @@ describe('NEW-FROUTE-1: the false claim must not come back', () => {
     // Taking an argument is not consuming it; the copy onto the active fault is what makes
     // the four cited reads possible, so the doc claim rests on this line too.
     expect(engineSrc).toMatch(/params:\s*\{\s*\.\.\.params\s*\}/);
+  });
+});
+
+// A4 hardening wave: the 13 inert keys are now stated in code, not only in the
+// ENGINE CONSUMPTION comment. INERT_FAULT_PARAMETERS is the machine-readable
+// half of the partition the scraper tests above measure from engine text:
+// live keys are DERIVED in-test as SUPPORTED minus INERT, and must agree with
+// what the engine actually reads. Surfacing is read-only — compile and resolve
+// outputs keep carrying the inert keys exactly as before (pinned in
+// tests/unit/faultRouting.test.ts), so nothing here may change behaviour.
+describe('A4: INERT_FAULT_PARAMETERS partition invariant', () => {
+  const allInertKeys: ReadonlyArray<readonly [string, string]> = Object.entries(
+    INERT_FAULT_PARAMETERS,
+  ).flatMap(([fault, keys]) => keys.map((key) => [fault, key] as const));
+
+  it('states exactly the 13 inert keys, by fault', () => {
+    expect(allInertKeys).toHaveLength(13);
+    const byFault = (fault: SupportedFaultType): string[] =>
+      [...INERT_FAULT_PARAMETERS[fault]].sort();
+    expect(byFault('RW2_BEARING_DEGRADATION')).toEqual(
+      [
+        'current_ripple_amps',
+        'friction_coeff_initial',
+        'friction_coeff_terminal',
+        'motor_torque_constant_kt',
+        'noise_variance_rpm',
+        'thermal_coupling_c_per_amp',
+      ],
+    );
+    expect(byFault('BATTERY_CELL2_THERMAL_RUNAWAY')).toEqual(
+      [
+        'exothermic_heating_rate_c_per_sec',
+        'internal_short_resistance_ohm',
+        'terminal_temperature_c',
+        'voltage_decay_rate_v_per_sec',
+      ],
+    );
+    expect(byFault('STAR_TRACKER_LOCK_LOSS')).toEqual([
+      'corrupted_pattern_matching',
+      'quaternion_noise_sigma',
+    ]);
+    expect(byFault('PROPULSION_OVERPRESSURE')).toEqual(['burst_threshold_bar']);
+    expect(INERT_FAULT_PARAMETERS.COMMS_LINK_LOSS).toEqual([]);
+    expect(INERT_FAULT_PARAMETERS.POWER_RAIL_FAILURE).toEqual([]);
+    expect(INERT_FAULT_PARAMETERS.SENSOR_RAIL_DROPOUT).toEqual([]);
+  });
+
+  it('partitions every fault disjointly: SUPPORTED == live + inert', () => {
+    expect(Object.keys(INERT_FAULT_PARAMETERS).sort()).toEqual(
+      Object.keys(SUPPORTED_FAULT_PARAMETERS).sort(),
+    );
+    for (const fault of Object.keys(SUPPORTED_FAULT_PARAMETERS) as SupportedFaultType[]) {
+      const supported = new Set<string>(SUPPORTED_FAULT_PARAMETERS[fault]);
+      const inert = new Set<string>(INERT_FAULT_PARAMETERS[fault]);
+      const live = [...supported].filter((key) => !inert.has(key));
+      for (const key of inert) {
+        expect(supported.has(key), `${fault}: inert key ${key} must be allow-listed`).toBe(true);
+      }
+      expect(new Set([...live, ...inert]).size, `${fault}: live and inert must be disjoint`).toBe(
+        supported.size,
+      );
+      expect(live.length + inert.size, `${fault}: live + inert must cover SUPPORTED`).toBe(
+        supported.size,
+      );
+    }
+  });
+
+  it('agrees with the engine text: SUPPORTED minus INERT is exactly what the twin reads', () => {
+    const supportedSet = new Set<string>(allKeys.map(([, key]) => key));
+    const inertSet = new Set<string>(allInertKeys.map(([, key]) => key));
+    const derivedLive = [...supportedSet].filter((key) => !inertSet.has(key)).sort();
+    expect(derivedLive).toEqual(readKeys().sort());
+    expect(derivedLive).toHaveLength(10);
+    expect(inertSet.size).toBe(13);
+    expect(supportedSet.size).toBe(23);
+  });
+});
+
+describe('A4: inertFaultParameterKeys (declared-key diagnostic)', () => {
+  it('returns the declared inert keys, sorted, and ignores live keys', () => {
+    expect(
+      inertFaultParameterKeys('RW2_BEARING_DEGRADATION', {
+        noise_variance_rpm: 85,
+        friction_rate_per_sec: 0.01,
+        current_ripple_amps: 0.22,
+        friction_coeff_initial: 0.085,
+      }),
+    ).toEqual(['current_ripple_amps', 'friction_coeff_initial', 'noise_variance_rpm']);
+  });
+
+  it('returns [] when only live keys are declared', () => {
+    expect(
+      inertFaultParameterKeys('PROPULSION_OVERPRESSURE', {
+        pressure_ramp_rate_bar_per_sec: 0.42,
+        terminal_pressure_bar: 23.1,
+      }),
+    ).toEqual([]);
+    expect(inertFaultParameterKeys('COMMS_LINK_LOSS', { drop_rate_db_per_sec: 1 })).toEqual([]);
+  });
+
+  it('returns [] for an unresolved fault and for null/undefined params', () => {
+    expect(inertFaultParameterKeys('sensor_noise_injection', { burst_threshold_bar: 26 })).toEqual([]);
+    expect(inertFaultParameterKeys(undefined, { burst_threshold_bar: 26 })).toEqual([]);
+    expect(inertFaultParameterKeys('RW2_BEARING_DEGRADATION', null)).toEqual([]);
+    expect(inertFaultParameterKeys('RW2_BEARING_DEGRADATION', undefined)).toEqual([]);
+    expect(inertFaultParameterKeys('RW2_BEARING_DEGRADATION')).toEqual([]);
+  });
+
+  it('resolves aliases before classifying, like unknownFaultParameterKeys', () => {
+    expect(inertFaultParameterKeys('prop_tank_leak', { burst_threshold_bar: 26 })).toEqual([
+      'burst_threshold_bar',
+    ]);
+  });
+});
+
+describe('A4: inertFaultParameterProblem (structured diagnostic)', () => {
+  it('names the code, fault, keys and a human message when inert keys are declared', () => {
+    const problem = inertFaultParameterProblem('RW2_BEARING_DEGRADATION', {
+      friction_coeff_terminal: 0.085,
+      friction_rate_per_sec: 0.01,
+      friction_coeff_initial: 0.011,
+    });
+    expect(problem).not.toBeNull();
+    expect(problem?.code).toBe('fault/inert-parameter');
+    expect(problem?.fault).toBe('RW2_BEARING_DEGRADATION');
+    expect(problem?.keys).toEqual(['friction_coeff_initial', 'friction_coeff_terminal']);
+    expect(problem?.message).toContain('friction_coeff_initial');
+    expect(problem?.message).toContain('friction_coeff_terminal');
+    expect(problem?.message).toContain('RW2_BEARING_DEGRADATION');
+  });
+
+  it('returns null when no inert keys are declared', () => {
+    expect(
+      inertFaultParameterProblem('PROPULSION_OVERPRESSURE', { terminal_pressure_bar: 23.1 }),
+    ).toBeNull();
+    expect(inertFaultParameterProblem('COMMS_LINK_LOSS', { link_down_to_db: -90 })).toBeNull();
+    expect(inertFaultParameterProblem('sensor_noise_injection', { burst_threshold_bar: 26 })).toBeNull();
+    expect(inertFaultParameterProblem('RW2_BEARING_DEGRADATION', null)).toBeNull();
+    expect(inertFaultParameterProblem('RW2_BEARING_DEGRADATION', undefined)).toBeNull();
   });
 });

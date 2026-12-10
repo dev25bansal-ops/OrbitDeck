@@ -6,6 +6,7 @@
  * flight position.
  */
 import { StripChart, type StripLimits, type StripRange, type StripSample } from './StripChart';
+import { lapCaption } from './stackedStripPanelLogic';
 
 export interface StripChannel {
   /** Stable React key + empty-state id (e.g. "eps-bus-v"). */
@@ -31,26 +32,6 @@ export interface StackedStripPanelProps {
 
 const DEFAULT_WINDOW_S = 60;
 
-/**
- * CORRECTNESS (F6): what the header's lap figure may claim.
- *
- * The header printed the shared `{windowS}` while every chart below is rendered
- * with `ch.windowS ?? windowS` — so a single channel overriding its sweep made
- * the panel ADVERTISE a lap no chart in it was drawing. The operator reads that
- * figure to size the time span in front of them, so a wrong one is a fabricated
- * reading on the one number the panel states about itself.
- *
- * A mixed bank (some channels on `windowS`, some overriding) has no single true
- * figure, so it says `MIXED` rather than picking one and hoping. One lap across
- * the bank reports that lap.
- */
-function lapCaption(channels: readonly StripChannel[], windowS: number): string {
-  if (channels.length === 0) return `${windowS}s LAP`;
-  const laps = new Set(channels.map((ch) => ch.windowS ?? windowS));
-  if (laps.size > 1) return 'MIXED LAP';
-  return `${[...laps][0]}s LAP`;
-}
-
 export function StackedStripPanel({
   subsystem,
   channels,
@@ -60,23 +41,24 @@ export function StackedStripPanel({
   return (
     <section
       className={[
-        'bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2',
+        'mcc-panel min-w-0 flex flex-col divide-y divide-mcc-line',
         className ?? '',
       ]
         .filter(Boolean)
         .join(' ')}
       aria-label={`${subsystem} engineering strips`}
     >
-      <header className="flex items-baseline justify-between px-0.5">
-        <h3 className="text-[11px] font-mono font-bold tracking-[0.18em] text-mcc-dim uppercase">
-          {subsystem} STRIPS
-        </h3>
-        <span className="text-[9px] font-mono text-mcc-dim tabular-nums">
-          {channels.length} CH · {lapCaption(channels, windowS)}
+      <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2.5">
+        <h3 className="text-sm font-semibold text-mcc-text">{subsystem} strips</h3>
+        <span className="text-xs text-mcc-dim">
+          {channels.length} {channels.length === 1 ? 'channel' : 'channels'} · {lapCaption(channels, windowS)}
         </span>
       </header>
       {channels.length === 0 ? (
-        <div className="text-[10px] font-mono text-mcc-dim px-1 pb-1">NO CHANNELS DOCKED</div>
+        <div className="px-3 py-4">
+          <p className="text-sm font-semibold text-mcc-text">No channels docked</p>
+          <p className="mt-1 text-[13px] text-mcc-dim">This strip bank has no channels assigned.</p>
+        </div>
       ) : (
         channels.map((ch) => (
           <StripChart

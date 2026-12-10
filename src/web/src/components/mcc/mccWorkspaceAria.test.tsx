@@ -146,6 +146,32 @@ describe('MccWorkspace — tabpanel accessible name (aria-labelledby)', () => {
   });
 });
 
+describe('MccWorkspace — tab controls the live tabpanel', () => {
+  it('points every tab at its own tabpanel and exposes only the selected panel across a seat change', () => {
+    const onPosition = vi.fn();
+    const { rerender } = render(<MccWorkspace position="FLIGHT" onPosition={onPosition} />);
+
+    const assertActivePanel = (position: ConsolePositionId) => {
+      const panel = screen.getByRole('tabpanel');
+      for (const id of CONSOLE_POSITION_IDS) {
+        const tab = screen.getByTestId(`console-tab-${id}`);
+        const target = tab.getAttribute('aria-controls');
+        expect(target).toBeTruthy();
+        expect(document.querySelectorAll(`[id="${target}"]`)).toHaveLength(1);
+        const controlled = document.getElementById(target!)!;
+        expect(controlled.getAttribute('role')).toBe('tabpanel');
+        expect(controlled.getAttribute('aria-labelledby')).toBe(tab.id);
+        expect(controlled.hidden).toBe(id !== position);
+        if (id === position) expect(controlled).toBe(panel);
+      }
+    };
+
+    assertActivePanel('FLIGHT');
+    rerender(<MccWorkspace position="EPS" onPosition={onPosition} />);
+    assertActivePanel('EPS');
+  });
+});
+
 describe('MccWorkspace — the mcc-console-<id> id is unique (no duplicate DOM id)', () => {
   it('renders exactly one #mcc-console-<seat> for a docked seat', () => {
     for (const id of CONSOLE_POSITION_IDS) {
@@ -162,13 +188,13 @@ describe('MccWorkspace — the mcc-console-<id> id is unique (no duplicate DOM i
     }
   });
 
-  it('keeps the selected tab aria-controls pointing at the single surviving owner', () => {
+  it('keeps the controlled tabpanel distinct from the original console landmark', () => {
     mount('EPS');
     const tab = screen.getByTestId('console-tab-EPS');
     const controls = tab.getAttribute('aria-controls');
-    expect(controls).toBe('mcc-console-EPS');
-    // self-referential pin: the control target resolves to exactly one element
+    expect(controls).toBe('mcc-tabpanel-EPS');
     expect(document.querySelectorAll(`#${controls}`)).toHaveLength(1);
+    expect(document.getElementById(controls!)?.contains(document.getElementById('mcc-console-EPS'))).toBe(true);
   });
 });
 

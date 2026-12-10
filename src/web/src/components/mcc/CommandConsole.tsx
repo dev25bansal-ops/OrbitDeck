@@ -480,18 +480,18 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
     <section
       data-testid="cmd-console"
       aria-label="Telecommand console"
-      className={`flex flex-col gap-1.5 p-2 border border-mcc-line bg-mcc-panel font-mono ${className}`}
+      className={`mcc-panel flex min-w-0 flex-col gap-3 p-3 sm:p-4 ${className}`}
     >
       {!compact && (
-        <header className="flex items-center justify-between gap-2">
-          <h3 className="text-[12px] leading-tight font-bold tracking-widest text-mcc-text uppercase flex items-center gap-1.5">
+        <header className="flex flex-wrap items-start justify-between gap-2 border-b border-mcc-line pb-3">
+          <h3 className="text-base font-semibold text-mcc-text flex items-center gap-2">
             <Terminal className="w-3 h-3 text-mcc-info" aria-hidden="true" />
             Telecommand Console
           </h3>
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span
               data-testid="cmd-seat-badge"
-              className={`px-1.5 py-0.5 border text-[12px] leading-tight font-bold tracking-widest ${
+              className={`rounded-md px-2 py-1 border text-xs font-semibold normal-case ${
                 access.label === 'READ-ONLY' || access.label === 'SEAT PENDING'
                   ? 'border-mcc-caution/50 bg-mcc-caution/10 text-mcc-caution'
                   : access.label === 'SOLO'
@@ -503,7 +503,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             </span>
             <span
               data-testid="cmd-uplink-led"
-              className={`px-1.5 py-0.5 border text-[12px] leading-tight font-bold tracking-widest ${
+              className={`rounded-md px-2 py-1 border text-xs font-semibold normal-case ${
                 uplinkAvailable
                   ? 'border-mcc-nominal/50 bg-mcc-nominal/10 text-mcc-nominal'
                   : 'border-mcc-critical/50 bg-mcc-critical/10 text-mcc-critical'
@@ -519,10 +519,10 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         <div
           data-testid="cmd-unavailable-banner"
           role="status"
-          className="px-2 py-1 border border-mcc-critical bg-mcc-critical/10 text-mcc-critical text-[12px] leading-tight font-bold tracking-widest flex items-center gap-1.5"
+          className="px-3 py-2 border-s-2 border-mcc-critical bg-mcc-critical/10 text-mcc-critical text-sm flex items-center gap-2"
         >
           <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-          EXECUTE COMMAND PATH UNAVAILABLE — UPLINKS WILL NOT BE SENT
+          Command path unavailable. No uplinks will be sent.
         </div>
       )}
 
@@ -533,12 +533,12 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         <div
           data-testid="tcc-readonly-banner"
           role="status"
-          className="px-2 py-1 border border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-[12px] leading-tight font-bold tracking-widest flex items-center gap-1.5"
+          className="px-3 py-2 border-s-2 border-mcc-caution bg-mcc-caution/10 text-mcc-caution text-sm flex items-center gap-2"
         >
           <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
           {access.label === 'SEAT PENDING'
             ? 'SEAT PENDING — verifying…'
-            : 'SEAT: OBSERVER — UPLINK LOCKED (server RBAC is authoritative)'}
+            : 'Observer seat. Uplink locked by server permissions.'}
         </div>
       )}
 
@@ -548,13 +548,11 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         data-testid="cmd-log"
         role="log"
         aria-label="Command log"
-        className="mcc-inset overflow-y-auto flex-1 min-h-0 px-1.5 py-1 flex flex-col gap-0.5 bg-mcc-void"
+        className="mcc-inset overflow-auto flex-1 min-h-0 min-w-0 px-3 py-2 flex flex-col divide-y divide-mcc-line/60"
       >
         {log.length === 0 && (
-          /* A07 MINOR-3: slate-400 (#94a3b8) instead of text-mcc-dim —
-             9px italic hint text needs the extra contrast on mcc-void. */
-          <p className="text-[12px] leading-tight text-mcc-dim italic px-0.5">
-            Console clear — type a flight command (TAB completes, ↑/↓ recall).
+          <p className="text-sm text-mcc-dim py-3">
+            Console clear. Type a flight command; Tab completes it and ↑/↓ recall earlier commands.
           </p>
         )}
         {log.map((e) => (
@@ -567,7 +565,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
           <div
             key={e.id}
             data-testid="cmd-line"
-            className="text-[12px] leading-tight leading-snug px-0.5 py-0.5"
+            className="py-2 font-mono text-xs leading-relaxed"
           >
             <span className="text-mcc-dim tabular-nums">[{formatTplus(e.tMs)}]</span>{' '}
             <span className="text-mcc-dim">&gt;</span>{' '}
@@ -585,7 +583,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
         <div
           data-testid="cmd-vocab"
           aria-label="Flight command vocabulary"
-          className={`flex gap-1 overflow-x-auto pb-0.5 transition-opacity ${readOnly ? 'opacity-40' : ''}`}
+          className={`flex flex-wrap gap-2 transition-opacity ${readOnly ? 'opacity-40' : ''}`}
         >
           {vocabulary.map((c) => (
             <button
@@ -598,7 +596,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
                 setHistCursor(-1);
                 inputRef.current?.focus();
               }}
-              className="shrink-0 px-1.5 py-0.5 border border-mcc-line bg-mcc-panel2 text-[12px] leading-tight font-bold tracking-wider text-mcc-dim hover:text-mcc-info hover:border-mcc-info/50 transition-colors disabled:cursor-not-allowed disabled:hover:text-mcc-dim disabled:hover:border-mcc-line"
+              className="od-control min-w-0 break-all font-mono"
             >
               {c}
             </button>
@@ -615,7 +613,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             data-testid="cmd-completions"
             role="listbox"
             aria-label="Command completions"
-            className="absolute bottom-full left-0 mb-1 z-10 flex flex-col gap-0.5 p-1 border border-mcc-info/40 bg-mcc-panel2 shadow-lg max-h-32 overflow-y-auto"
+            className="absolute bottom-full left-0 mb-2 z-10 flex max-w-full flex-col gap-1 rounded-lg p-1 border border-mcc-line-strong bg-mcc-panel2 shadow-lg max-h-40 overflow-auto"
           >
             {completions.map((c, i) => (
               <button
@@ -641,7 +639,7 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
                    role/aria wiring while leaving focus where the combobox
                    contract requires it: on the input. */
                 tabIndex={-1}
-                className={`text-left px-1.5 py-0.5 text-[12px] leading-tight font-bold tracking-wider hover:bg-mcc-info/15 hover:text-mcc-info ${
+                className={`rounded-md text-left px-3 py-2 break-all font-mono text-[13px] hover:bg-mcc-info/15 hover:text-mcc-info ${
                   i === completionIndex ? 'bg-mcc-info/15 text-mcc-info' : 'text-mcc-text'
                 }`}
               >
@@ -650,8 +648,11 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             ))}
           </div>
         )}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[12px] leading-tight font-bold text-mcc-nominal select-none" aria-hidden="true">
+        <div className="mb-1 text-[13px] font-semibold text-mcc-dim" aria-hidden="true">
+          Flight command
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[13px] font-semibold text-mcc-dim select-none" aria-hidden="true">
             TCC&gt;
           </span>
           <input
@@ -691,20 +692,18 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
             }
             /* A07 MINOR-4: placeholder at full-opacity text-mcc-dim (the
                /60 alpha dropped it below readable contrast on mcc-void). */
-            className="flex-1 min-w-0 px-2 py-1.5 border border-mcc-line bg-mcc-void text-mcc-text text-[12px] leading-tight placeholder:text-mcc-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info disabled:opacity-60"
+            className="flex-1 min-w-0 rounded-md px-3 py-2 border border-mcc-line-strong bg-mcc-void font-mono text-mcc-text text-[13px] placeholder:text-mcc-dim focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info disabled:opacity-60"
           />
         </div>
       </div>
 
       {/* Status line: last command + T+ mission stamp */}
-      {/* A07 MINOR-3: slate-400 for the 8px status readout (mcc-dim failed
-          contrast at this size). */}
       <div
         data-testid="cmd-status"
-        className="mcc-readout flex items-center justify-between text-[12px] leading-tight tracking-wider text-mcc-dim px-0.5"
+        className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-mcc-line pt-2 text-[13px] text-mcc-dim"
       >
-        <span className="truncate min-w-0">{statusLine}</span>
-        <span className="shrink-0 tabular-nums text-mcc-info">{clock.metDisplay}</span>
+        <span className="min-w-0 break-all font-mono text-xs">{statusLine}</span>
+        <span className="shrink-0 font-mono text-base tabular-nums text-mcc-text">{clock.metDisplay}</span>
       </div>
     </section>
   );

@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, EsaAdbTaxonomy, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import {
@@ -23,7 +23,7 @@ interface EsaFrame {
  */
 function coveragePct(part: number, total: number): string {
   if (!Number.isFinite(total) || total <= 0) return '—';
-  return String(Math.round((part / total) * 100));
+  return `${Math.round((part / total) * 100)}%`;
 }
 
 interface DatasetSummary {
@@ -151,7 +151,7 @@ function liveHeaderBadge(
   if (liveStreams && !streamError) {
     return {
       text: 'Live External Ingest Active',
-      tone: 'bg-mcc-nominal/15 text-mcc-nominal border-mcc-nominal/40',
+      tone: 'bg-mcc-panel text-mcc-nominal border-mcc-line',
       title: 'NOAA SWPC / CelesTrak streams are updating on the 30 s poll.',
     };
   }
@@ -194,7 +194,7 @@ const ESA_INGEST_STATUS: Record<EsaIngestState, string> = {
 
 /** Absent dataset reads as a designed state; a failed request reads as a fault; nothing yet is pending. */
 function esaStreamTint(state: EsaIngestState, presence: DatasetPresence | null): string {
-  if (state === 'frame-received') return 'bg-mcc-nominal animate-pulse';
+  if (state === 'frame-received') return 'bg-mcc-nominal';
   if (presence?.probed && !presence.opssat) return 'bg-mcc-faint';
   if (state === 'no-rows' || state === 'request-failed') return 'bg-mcc-critical';
   return 'bg-mcc-caution';
@@ -222,22 +222,24 @@ const sameEsaFrame = (a: EsaFrame | null | undefined, b: EsaFrame | null | undef
 const sameAdbFrame = (a: { channel: string; timestamp: string; value: number } | null | undefined, b: { channel: string; timestamp: string; value: number } | null | undefined) =>
   a === b || (!!a && !!b && a.channel === b.channel && a.timestamp === b.timestamp && a.value === b.value);
 
-interface EsaFrameCardProps { feed: EsaFrame | null; ingest: EsaIngestState; frameCount: number; presence: DatasetPresence | null; isLoading: boolean; syncTs: string; channelLabel: string; liveFrame: EsaFrame | null; datasetRows?: string; }
+interface EsaFrameCardProps { feed: EsaFrame | null; ingest: EsaIngestState; frameCount: number; presence: DatasetPresence | null; syncTs: string; channelLabel: string; liveFrame: EsaFrame | null; datasetRows?: string; }
 
-const EsaFrameCard = React.memo(function EsaFrameCard({ feed, ingest, frameCount, presence, isLoading, syncTs, channelLabel, liveFrame, datasetRows }: EsaFrameCardProps) {
-  void isLoading;
+const EsaFrameCard = React.memo(function EsaFrameCard({ feed, ingest, frameCount, presence, syncTs, channelLabel, liveFrame, datasetRows }: EsaFrameCardProps) {
   return (
-    <div className="space-y-2">
-      <span className="font-bold text-mcc-text block text-xs">Live ESA OPS-SAT Telemetry De-commutator Stream (Zenodo DOI: 10.5281/zenodo.12588358)</span>
-      <div className="mcc-inset p-4 font-mono text-[10px] text-mcc-nominal space-y-1 overflow-x-auto">
-        <div>[ESA-INGEST-STREAM] Sync Timestamp: {syncTs}</div>
-        <div>[ESA-INGEST-STREAM] Spacecraft: ESA OPS-SAT (3U CubeSat In-Orbit Anomaly Lab)</div>
-        <div>[ESA-INGEST-STREAM] Transducer: Channel {channelLabel} | Engineering Value: {liveFrame ? liveFrame.value.toFixed(6) : '—'}</div>
-        <div>[ESA-INGEST-STREAM] Anomaly Label: {liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</div>
-        {datasetRows && <div>[ESA-INGEST-STREAM] Dataset: {datasetRows}</div>}
-        <div>[ESA-INGEST-STREAM] Status: {ESA_INGEST_STATUS[ingest]}{feed ? ` · frames:${frameCount}` : ''}{presence?.probed && !presence.opssat ? ' · dataset absent' : ''}</div>
+    <section className="space-y-3" aria-label="ESA OPS-SAT frame inspector">
+      <h3 className="text-base font-semibold text-mcc-text">ESA OPS-SAT frame inspector</h3>
+      <p>Archived 3U CubeSat telemetry. Zenodo DOI: <span className="font-mono text-mcc-text">10.5281/zenodo.12588358</span></p>
+      <div className="rounded-lg divide-y divide-mcc-line overflow-hidden border border-mcc-line bg-mcc-panel">
+        <div className="p-4 text-mcc-text"><strong>Status:</strong> {ESA_INGEST_STATUS[ingest]}{feed ? ` · frames:${frameCount}` : ''}{presence?.probed && !presence.opssat ? ' · dataset absent' : ''}</div>
+        <div className="grid sm:grid-cols-2 gap-3 px-4 py-3">
+          <div>Sync Timestamp: <span className="font-mono tabular-nums text-mcc-text">{syncTs}</span></div>
+          <div>Channel: <span className="font-mono text-mcc-text">{channelLabel}</span></div>
+          <div>Engineering Value: <span className="font-mono tabular-nums text-mcc-text">{liveFrame ? liveFrame.value.toFixed(6) : '—'}</span></div>
+          <div>Anomaly Label: <span className={liveFrame?.isAnomaly ? 'text-mcc-critical' : 'text-mcc-text'}>{liveFrame ? (liveFrame.isAnomaly ? 'ANOMALOUS (1)' : 'Nominal (0)') : '—'}</span></div>
+        </div>
+        {datasetRows && <div className="px-4 py-3">Dataset: {datasetRows}</div>}
       </div>
-    </div>
+    </section>
   );
 });
 
@@ -256,54 +258,63 @@ const AdbCard = React.memo(function AdbCard({ catalog, frame, labels, taxonomy }
     [labels, frame],
   );
   return (
-    <div className="space-y-2">
-      <span className="font-bold text-mcc-text block text-xs">ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)</span>
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
-        <div className="p-2.5 bg-mcc-panel border border-mcc-line text-center"><div className="text-[9px] text-mcc-dim font-bold">MISSION CHANNELS</div><div className="text-sm font-extrabold text-mcc-info">{catalog.totalChannels}</div></div>
-        <div className="p-2.5 bg-mcc-panel border border-mcc-line text-center"><div className="text-[9px] text-mcc-dim font-bold">TOTAL SAMPLES</div><div className="text-sm font-extrabold text-mcc-crew">{catalog.totalRows.toLocaleString()}</div></div>
-        <div className="p-2.5 bg-mcc-panel border border-mcc-line text-center"><div className="text-[9px] text-mcc-dim font-bold">LIVE CHANNEL</div><div className="text-sm font-extrabold text-mcc-nominal">{frame?.channel || '—'}</div></div>
-        <div className="p-2.5 bg-mcc-panel border border-mcc-line text-center"><div className="text-[9px] text-mcc-dim font-bold">ENGINEERING VALUE</div><div className="text-sm font-extrabold text-mcc-caution">{frame ? frame.value.toPrecision(6) : '—'}</div></div>
-      </div>
-      <div className="mcc-inset p-3 font-mono text-[9px] text-mcc-nominal space-y-0.5 overflow-x-auto">
-        <div>[ESA-ADB-STREAM] Mission 1 (2004) · License: {catalog.license}</div>
-        <div>[ESA-ADB-STREAM] Channel {frame?.channel || '—'} @ {frame?.timestamp || '—'} → value {frame ? frame.value : '—'}</div>
-        <div className="text-mcc-faint">Anomalous intervals: labels.csv · Channels stored: datasets/raw/esa_adb/csv/channels/</div>
+    <section className="space-y-3" aria-label="ESA Anomaly Dataset">
+      <h3 className="text-base font-semibold text-mcc-text">ESA Anomaly Dataset · Mission 1 replay</h3>
+      <p>Archived, annotated flight telemetry. Zenodo DOI: <span className="font-mono text-mcc-text">10.5281/zenodo.12528696</span></p>
+      <div className="rounded-lg border border-mcc-line bg-mcc-panel divide-y divide-mcc-line">
+        <dl className="grid grid-cols-2 md:grid-cols-4 gap-px overflow-hidden rounded-t-lg bg-mcc-line">
+          {[
+            ['Mission channels', catalog.totalChannels],
+            ['Total samples', catalog.totalRows.toLocaleString()],
+            ['Replay channel', frame?.channel || '—'],
+            ['Engineering value', frame?.value ?? '—'],
+          ].map(([label, value]) => (
+            <div key={label} className="min-w-0 bg-mcc-panel p-4">
+              <dt className="font-semibold text-mcc-dim">{label}</dt>
+              <dd className="mt-1 font-mono tabular-nums text-base text-mcc-text">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <dl className="grid sm:grid-cols-2 gap-3 p-4">
+          <div><dt className="font-semibold">Replay sample time</dt><dd className="font-mono text-mcc-text">{frame?.timestamp ?? '—'}</dd></div>
+          <div><dt className="font-semibold">Mission and license</dt><dd className="text-mcc-text">Mission 1 (2004) · {catalog.license}</dd></div>
+          <div><dt className="font-semibold">Dataset files</dt><dd className="text-mcc-text">Anomalous intervals: <code>labels.csv</code> · Channels: <code>datasets/raw/esa_adb/csv/channels/</code></dd></div>
+        </dl>
       </div>
       {/* Ground-truth annotations. Labelled as HISTORY, not training data:
           these record what happened on ESA's spacecraft, not a response an
           operator gave and not a fault injected for a drill. */}
-      <div className="border border-mcc-line bg-mcc-panel px-3 py-2" data-testid="esa-adb-labels">
+      <div className="rounded-lg border border-mcc-line bg-mcc-panel p-4 space-y-2" data-testid="esa-adb-labels">
         {labels ? (
           <>
-            <div className="text-[10px] font-bold text-mcc-text">
-              GROUND-TRUTH ANOMALY LABELS — {labels.totalLabels.toLocaleString()} intervals (Mission 1)
-            </div>
-            <div className="text-[10px] text-mcc-dim leading-snug mt-0.5">
+            <h4 className="font-semibold text-mcc-text">Ground-truth anomaly labels</h4>
+            <p>{labels.totalLabels.toLocaleString()} intervals (Mission 1)</p>
+            <div className="text-mcc-dim leading-snug mt-0.5">
               Real annotated events from ESA's spacecraft — history, not a rehearsal score.
             </div>
             {frame ? (
               channelLabels.length > 0 ? (
                 <ul className="mt-1.5 space-y-0.5">
                   {channelLabels.slice(0, 3).map((r, i) => (
-                    <li key={`${r.ID}-${i}`} className="text-[10px] text-mcc-caution font-mono">
+                    <li key={`${r.ID}-${i}`} className="text-mcc-caution font-mono">
                       {r.ID} · {r.StartTime.slice(0, 10)} → {r.EndTime.slice(0, 10)}
                     </li>
                   ))}
                   {channelLabels.length > 3 && (
-                    <li className="text-[10px] text-mcc-dim">+{channelLabels.length - 3} more on {frame.channel}</li>
+                    <li className="text-mcc-dim">+{channelLabels.length - 3} more on {frame.channel}</li>
                   )}
                 </ul>
               ) : (
-                <div className="mt-1 text-[10px] text-mcc-dim">
+                <div className="mt-1 text-mcc-dim">
                   No annotated intervals on {frame.channel}.
                 </div>
               )
             ) : (
-              <div className="mt-1 text-[10px] text-mcc-dim">Waiting for the channel walk to select a channel…</div>
+              <div className="mt-1 text-mcc-dim">Waiting for the channel walk to select a channel…</div>
             )}
           </>
         ) : (
-          <div className="text-[10px] text-mcc-dim">Anomaly labels unavailable from the backend.</div>
+          <div className="text-mcc-dim">Anomaly labels unavailable from the backend.</div>
         )}
       </div>
       {/* THE MODELLING GAP, MEASURED. Until now the adoption guide stated in
@@ -312,74 +323,82 @@ const AdbCard = React.memo(function AdbCard({ catalog, frame, labels, taxonomy }
           anomaly_types.csv, so it cannot drift from the dataset, and it sits
           next to the seven faults an operator can actually rehearse — which is
           the honest answer to "how much of what really went wrong can I drill". */}
-      <div className="border border-mcc-line bg-mcc-panel px-3 py-2" data-testid="esa-adb-coverage">
+      <div className="rounded-lg border border-mcc-line bg-mcc-panel p-4 space-y-2" data-testid="esa-adb-coverage">
         {taxonomy ? (
           <>
-            <div className="text-[10px] font-bold text-mcc-text">
-              WHAT ACTUALLY FAILED vs WHAT YOU CAN REHEARSE
-            </div>
-            <div className="text-[10px] text-mcc-dim leading-snug mt-0.5">
+            <h4 className="font-semibold text-mcc-text">Published anomalies and rehearsal coverage</h4>
+            <div className="text-mcc-dim leading-snug mt-0.5">
               {taxonomy.totalTypes} published anomaly types ({taxonomy.source}). The twin rehearses{' '}
               <span className="font-bold text-mcc-text">{SUPPORTED_FAULT_TYPES.length} single-component faults</span>.
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 mt-1.5">
-              <div className="mcc-inset px-2 py-1">
-                <div className="text-[9px] text-mcc-dim font-bold">MULTIVARIATE SUBSEQUENCE</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div className="mcc-inset p-3">
+                <div className="text-mcc-dim font-bold">Multivariate subsequence</div>
                 <div className="flex items-baseline gap-1">
-                  <span className="text-sm font-extrabold text-mcc-critical">
-                    {coveragePct(taxonomy.shape.multivariateSubsequence, taxonomy.fullyTagged)}%
+                  <span className="font-mono tabular-nums text-lg font-semibold text-mcc-critical">
+                    {coveragePct(taxonomy.shape.multivariateSubsequence, taxonomy.fullyTagged)}
                   </span>
-                  <span className="text-[9px] text-mcc-dim">
+                  <span className="text-mcc-dim">
                     ({taxonomy.shape.multivariateSubsequence} of {taxonomy.fullyTagged})
                   </span>
                 </div>
               </div>
-              <div className="mcc-inset px-2 py-1">
-                <div className="text-[9px] text-mcc-dim font-bold">UNIVARIATE SUBSEQUENCE</div>
+              <div className="mcc-inset p-3">
+                <div className="text-mcc-dim font-bold">Univariate subsequence</div>
                 <div className="flex items-baseline gap-1">
-                  <span className="text-sm font-extrabold text-mcc-caution">
-                    {coveragePct(taxonomy.shape.univariateSubsequence, taxonomy.fullyTagged)}%
+                  <span className="font-mono tabular-nums text-lg font-semibold text-mcc-text">
+                    {coveragePct(taxonomy.shape.univariateSubsequence, taxonomy.fullyTagged)}
                   </span>
-                  <span className="text-[9px] text-mcc-dim">
+                  <span className="text-mcc-dim">
                     ({taxonomy.shape.univariateSubsequence} of {taxonomy.fullyTagged})
                   </span>
                 </div>
               </div>
             </div>
-            <div className="text-[10px] text-mcc-dim leading-snug mt-1.5">
-              <span className="text-mcc-critical font-bold">The rose share is the gap.</span>{' '}
+            <div className="text-mcc-dim leading-relaxed mt-3">
+              <span className="text-mcc-text font-semibold">Multivariate events are a coverage gap.</span>{' '}
               Those events span several channels over time; each shipped fault drives one
               component. Stating it here is the point — a rehearsal plan that assumes
               coverage is the expensive mistake.
             </div>
           </>
         ) : (
-          <div className="text-[10px] text-mcc-dim">Anomaly taxonomy unavailable from the backend.</div>
+          <div className="text-mcc-dim">Anomaly taxonomy unavailable from the backend.</div>
         )}
       </div>
-    </div>
+    </section>
   );
 });
 
 interface StreamCardsProps { liveStreams: LiveStreamData | null; fleetTles: FleetTle[] | null; }
 
 const StreamCards = React.memo(function StreamCards({ liveStreams, fleetTles }: StreamCardsProps) {
+  const observations = [
+    { label: 'Geomagnetic Kp', value: liveStreams?.kp?.latest?.kp?.toFixed(2), source: 'NOAA SWPC', time: liveStreams?.kp?.latest?.timestamp, icon: Activity },
+    { label: 'Solar X-ray', value: liveStreams?.xray?.latest?.fluxClass, source: 'GOES-18 · 1–8 Å', icon: SunMedium },
+    { label: 'Solar wind', value: liveStreams?.solarWind?.latest?.speed?.toFixed(0), unit: 'km/s', source: 'NASA WIND RTSW', icon: Wind },
+    { label: 'F10.7 flux', value: liveStreams?.f107?.latest?.flux?.toFixed(0), unit: 'sfu', source: 'NOAA SWPC', icon: Radio },
+    { label: 'Fleet TLEs', value: fleetTles?.length, source: 'CelesTrak GP', icon: Satellite },
+  ];
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
-      <div className={`p-2.5 border text-center ${liveStreams?.kp ? 'bg-mcc-nominal/15 border-mcc-nominal/40' : 'bg-mcc-panel border-mcc-line'}`}><Activity className={`w-4 h-4 mx-auto ${liveStreams?.kp ? 'text-mcc-nominal' : 'text-mcc-faint'}`} /><div className="text-[9px] text-mcc-dim font-bold mt-1">GEOMAG Kp</div><div className="text-sm font-extrabold text-mcc-info">{liveStreams?.kp?.latest?.kp?.toFixed(2) ?? '—'}</div><div className="text-[8px] text-mcc-faint">NOAA SWPC</div></div>
-      <div className={`p-2.5 border text-center ${liveStreams?.xray ? 'bg-mcc-nominal/15 border-mcc-nominal/40' : 'bg-mcc-panel border-mcc-line'}`}><SunMedium className={`w-4 h-4 mx-auto ${liveStreams?.xray ? 'text-mcc-nominal' : 'text-mcc-faint'}`} /><div className="text-[9px] text-mcc-dim font-bold mt-1">SOLAR X-RAY</div><div className="text-sm font-extrabold text-mcc-caution">{liveStreams?.xray?.latest?.fluxClass ?? '—'}</div><div className="text-[8px] text-mcc-faint">GOES-18 1-8Å</div></div>
-      <div className={`p-2.5 border text-center ${liveStreams?.solarWind ? 'bg-mcc-nominal/15 border-mcc-nominal/40' : 'bg-mcc-panel border-mcc-line'}`}><Wind className={`w-4 h-4 mx-auto ${liveStreams?.solarWind ? 'text-mcc-nominal' : 'text-mcc-faint'}`} /><div className="text-[9px] text-mcc-dim font-bold mt-1">SOLAR WIND</div><div className="text-sm font-extrabold text-mcc-nominal">{liveStreams?.solarWind?.latest?.speed?.toFixed(0) ?? '—'} <span className="text-[9px]">km/s</span></div><div className="text-[8px] text-mcc-faint">NASA WIND RTSW</div></div>
-      <div className={`p-2.5 border text-center ${liveStreams?.f107 ? 'bg-mcc-nominal/15 border-mcc-nominal/40' : 'bg-mcc-panel border-mcc-line'}`}><Radio className={`w-4 h-4 mx-auto ${liveStreams?.f107 ? 'text-mcc-nominal' : 'text-mcc-faint'}`} /><div className="text-[9px] text-mcc-dim font-bold mt-1">F10.7 FLUX</div><div className="text-sm font-extrabold text-mcc-crew">{liveStreams?.f107?.latest?.flux?.toFixed(0) ?? '—'} <span className="text-[9px]">sfu</span></div><div className="text-[8px] text-mcc-faint">NOAA SWPC</div></div>
-      <div className={`p-2.5 border text-center ${fleetTles ? 'bg-mcc-nominal/15 border-mcc-nominal/40' : 'bg-mcc-panel border-mcc-line'}`}><Satellite className={`w-4 h-4 mx-auto ${fleetTles ? 'text-mcc-nominal' : 'text-mcc-faint'}`} /><div className="text-[9px] text-mcc-dim font-bold mt-1">FLEET TLEs</div><div className="text-sm font-extrabold text-mcc-text">{fleetTles?.length ?? '—'}</div><div className="text-[8px] text-mcc-faint">CelesTrak GP</div></div>
-    </div>
+    <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden rounded-lg border border-mcc-line bg-mcc-line">
+      {observations.map(({ label, value, unit, source, time, icon: Icon }) => (
+        <div key={label} className="min-w-0 bg-mcc-panel p-4">
+          <dt className="flex items-center gap-2 font-semibold text-mcc-dim"><Icon className="size-4 shrink-0" aria-hidden="true" /> {label}</dt>
+          <dd className="mt-2 text-xl font-mono tabular-nums font-semibold text-mcc-text">
+            {value ?? '—'}{value != null && unit && <span className="ml-1 text-[12px] font-normal text-mcc-faint">{unit}</span>}
+          </dd>
+          <dd className="mt-1 text-mcc-faint">{source}</dd>
+          {time && <dd className="mt-1 font-mono text-[12px] text-mcc-faint">{time}</dd>}
+        </div>
+      ))}
+    </dl>
   );
 });
-
 
 export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   onClose,
 }) => {
-  const headingId = useId();
   const [esaFeed, setEsaFeed] = useState<EsaFrame | null>(null);
   const [datasetSummary, setDatasetSummary] = useState<DatasetSummary | null>(null);
   const [telemanomSummary, setTelemanomSummary] = useState<TelemanomSummary | null>(null);
@@ -610,49 +629,25 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled, esaCacheStale);
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel border border-mcc-line-strong max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-6 py-4 border-b border-mcc-line flex items-center justify-between flex-wrap gap-2 shrink-0">
-          <div className="flex items-center space-x-3 min-w-0">
-            <div className="p-2.5 bg-mcc-nominal/15 border border-mcc-nominal/40 text-mcc-nominal shrink-0">
-              <Database className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center flex-wrap gap-2">
-                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
-                  REAL-TIME TELEMETRY FEEDS & PUBLIC ON-ORBIT DATA ASSETS
-                </h2>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-                    liveHeader.tone
-                  }`}
-                  title={liveHeader.title}
-                >
-                  {liveHeader.text}
-                </span>
-              </div>
-              <p className="text-[11px] text-mcc-dim mt-0.5">
-                Direct Ingestion: NOAA Space Weather Prediction Center · ESA OPS-SAT Ground Truth · NASA JPL Telemanom
-              </p>
-            </div>
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface w-full max-w-5xl h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
+        <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
+          <div>
+            <p className="flex items-center gap-2 font-medium text-mcc-dim"><Database className="size-4" aria-hidden="true" /> Source monitor</p>
+            <h2 className="mt-1 text-xl sm:text-2xl font-semibold">Telemetry feeds and archives</h2>
+            <p className="mt-1 text-mcc-dim">Live external observations and public mission data for replay.</p>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={CLOSE_LABEL}
-            title={CLOSE_LABEL}
-            className="text-mcc-dim hover:text-mcc-text p-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent shrink-0"
-          >
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label={CLOSE_LABEL} title={CLOSE_LABEL} className="od-icon-button">
+            <X className="size-5" aria-hidden="true" />
           </button>
-        </div>
-
-        {/* Content Body */}
-        <div className="p-6 flex-1 min-h-0 overflow-y-auto space-y-4 bg-mcc-void text-mcc-dim">
+        </header>
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 bg-mcc-void text-mcc-dim [overflow-wrap:anywhere]">
+          <section className="space-y-2" aria-label="Ingest status">
+            <span className={`inline-block rounded-md px-2 py-1 font-semibold border ${liveHeader.tone}`} title={liveHeader.title} role="status">{liveHeader.text}</span>
+            <p>{liveHeader.title}</p>
+          </section>
           {streamError && (
-            <div role="alert" className="p-3 bg-mcc-caution/15 border border-mcc-caution/40 text-mcc-caution text-[11px] flex items-start space-x-2">
+            <div role="alert" className="p-4 rounded-lg border border-mcc-line border-l-2 border-l-mcc-caution bg-mcc-panel text-mcc-caution flex items-start gap-2">
               <Activity className="w-4 h-4 text-mcc-caution shrink-0 mt-0.5" />
               <div><strong>Data source status:</strong> {streamError}</div>
             </div>
@@ -660,7 +655,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
           {/* K4-47: request-level faults are persistent and per source — a successful 30 s poll
               no longer wipes a probe/catalog failure, and nothing is shown while unseen. */}
           {feedDiagnostics.length > 0 && (
-            <div role="alert" className="p-3 bg-mcc-critical/15 border border-mcc-critical/40 text-mcc-critical text-[11px] space-y-1">
+            <div role="alert" className="p-4 rounded-lg border border-mcc-line border-l-2 border-l-mcc-critical bg-mcc-panel text-mcc-critical space-y-1">
               <div className="flex items-center space-x-2">
                 <Activity className="w-4 h-4 text-mcc-critical shrink-0" />
                 <strong>Feed request faults this session:</strong>
@@ -676,12 +671,12 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               The probe ran (server answered), so this is a known environment:
               show the exact install command instead of a broken table. */}
           {presence?.probed && (!presence.opssat || !presence.telemanom || !presence.esaadb) && (
-            <div className="p-3.5 bg-mcc-info/15 border border-mcc-info/40 space-y-2.5">
-              <div className="flex items-center space-x-2 text-mcc-info font-bold text-[11px]">
+            <div className="p-4 rounded-lg bg-mcc-panel border border-mcc-line space-y-3">
+              <div className="flex items-center space-x-2 text-mcc-text font-bold">
                 <HardDriveDownload className="w-4 h-4 text-mcc-info shrink-0" />
-                <span>DATASETS NOT INSTALLED — this environment is missing archived telemetry corpora</span>
+                <span>Archived datasets not installed</span>
               </div>
-              <p className="text-[10px] text-mcc-dim">
+              <p className="text-mcc-dim">
                 {[
                   !presence.opssat ? 'ESA OPS-SAT segments' : null,
                   !presence.telemanom ? 'NASA JPL Telemanom' : null,
@@ -689,98 +684,87 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 ].filter(Boolean).join(', ')}{' '}
                 will show no data. Install per <span className="font-mono font-bold text-mcc-text">docs/installation.md §5</span>:
               </p>
-              <pre className="p-2.5 mcc-inset text-mcc-nominal text-[10px] overflow-x-auto whitespace-pre-wrap">python tools/convert_esaadb.py --download</pre>
-              <p className="text-[10px] text-mcc-nominal font-bold">
-                Live space-weather feeds (NOAA Kp / X-ray / solar wind / F10.7 / CelesTrak TLEs) need no datasets and stay fully live below.
+              <pre className="p-2.5 mcc-inset text-mcc-nominal overflow-x-auto whitespace-pre-wrap">python tools/convert_esaadb.py --download</pre>
+              <p className="text-mcc-nominal font-bold">
+                NOAA and CelesTrak feeds do not require these archives.
               </p>
             </div>
           )}
           {/* ENH-09: probe couldn't run (server down) — the generic error path stays honest. */}
           {presence && !presence.probed && !isLoading && !streamError && (
-            <div role="alert" className="p-3 bg-mcc-caution/15 border border-mcc-caution/40 text-mcc-caution text-[11px] flex items-start space-x-2">
+            <div role="alert" className="p-4 rounded-lg border border-mcc-line border-l-2 border-l-mcc-caution bg-mcc-panel text-mcc-caution flex items-start gap-2">
               <Activity className="w-4 h-4 text-mcc-caution shrink-0 mt-0.5" />
               <div><strong>Dataset probe unavailable:</strong> the session service did not answer, so dataset presence is unknown. Start the backend on port 4000.</div>
             </div>
           )}
-          {/* Stream Health Status — ENH-09: indicators reflect the presence probe,
-              not just backend reachability, so absent datasets read as a designed state. */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            <div className="p-3 bg-mcc-panel border border-mcc-line space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-mcc-info font-bold text-[11px] flex items-center space-x-1.5">
-                  <Activity className="w-3.5 h-3.5 text-mcc-nominal" />
-                  <span>OPS-SAT Stream</span>
-                </span>
-                <span className={`w-2 h-2 rounded-full ${esaStreamTint(esaIngest, presence)}`} />
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                Frames received: <strong className="text-mcc-text">{presence && !presence.opssat ? '— (not installed)' : esaFrameCount}</strong>
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                {/* K4-47: 'Connecting...' used to be permanent once metadata resolved and no
-                    frame ever arrived; it is now bounded by the mount-time request window. */}
-                Channel: <strong className="text-mcc-info">{esaFeed?.channel || (presence?.probed && !presence.opssat ? 'dataset absent' : esaChannelStateLabel)}</strong>
-              </div>
-            </div>
-
-            <div className="p-3 bg-mcc-panel border border-mcc-line space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-mcc-crew font-bold text-[11px] flex items-center space-x-1.5">
-                  <Database className="w-3.5 h-3.5 text-mcc-crew" />
-                  <span>NASA Telemanom</span>
-                </span>
-                <span className={`w-2 h-2 rounded-full ${telemanomSummary ? 'bg-mcc-nominal animate-pulse' : presence?.probed ? 'bg-mcc-faint' : 'bg-mcc-caution'}`} />
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                Channels: <strong className="text-mcc-text">{telemanomSummary?.totalChannels ?? (presence?.probed ? '— (not installed)' : '—')}</strong>
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                Anomaly sequences: <strong className="text-mcc-critical">{telemanomSummary?.totalAnomalySequences ?? '—'}</strong>
-              </div>
-            </div>
-
-            <div className="p-3 bg-mcc-panel border border-mcc-line space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-mcc-caution font-bold text-[11px] flex items-center space-x-1.5">
-                  <SunMedium className="w-3.5 h-3.5 text-mcc-caution" />
-                  <span>NOAA Live (Kp / X-Ray)</span>
-                </span>
-                <span className={`w-2 h-2 rounded-full ${liveStreams?.kp ? 'bg-mcc-nominal animate-pulse' : 'bg-mcc-caution'}`} />
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                Kp Index: <strong className="text-mcc-info">{liveStreams?.kp?.latest?.kp?.toFixed(1) ?? '—'}</strong>
-                <span className="text-mcc-dim ml-1">({liveStreams?.kp?.latest?.timestamp?.slice(11, 16) || '—'}Z)</span>
-              </div>
-              <div className="text-[10px] text-mcc-dim">
-                X-Ray: <strong className="text-mcc-caution">{liveStreams?.xray?.latest?.fluxClass ?? '—'}-Class</strong>
-                <span className="text-mcc-dim ml-1">GOES-18</span>
-              </div>
-            </div>
-          </div>
-
-          {/* All 5 Agency Live Streams Grid */}
-          <StreamCards liveStreams={liveStreams} fleetTles={fleetTles} />
+          <section aria-label="External observations" className="space-y-3">
+            <h3 className="text-base font-semibold text-mcc-text">External observations</h3>
+            <p>Latest readings reported by NOAA and CelesTrak. Cached values can remain visible if a refresh fails.</p>
+            <StreamCards liveStreams={liveStreams} fleetTles={fleetTles} />
+          </section>
 
           {/* Fleet TLE Registry */}
           {fleetTles && fleetTles.length > 0 && (
-            <div className="space-y-2">
-              <span className="font-bold text-mcc-text block text-xs">
-                Live CelesTrak NORAD Two-Line Element Registry (SGP4-Ready)
-              </span>
-              <div className="mcc-inset p-3.5 font-mono text-[9px] text-mcc-nominal space-y-1.5 overflow-x-auto">
+            <details className="rounded-lg bg-mcc-panel border border-mcc-line [&[open]>summary]:border-b">
+              <summary tabIndex={0} className="cursor-pointer px-4 py-3 border-mcc-line font-semibold text-mcc-text">CelesTrak two-line elements</summary>
+              <div className="px-4 py-3 font-mono tabular-nums text-[12px] text-mcc-text divide-y divide-mcc-line overflow-x-auto" role="region" aria-label="Raw two-line element records" tabIndex={0}>
                 {fleetTles.slice(0, 3).map(sat => (
-                  <div key={sat.noradId}>
-                    <div className="text-mcc-info font-bold">{sat.name} <span className="text-mcc-faint">(NORAD #{sat.noradId})</span></div>
+                  <div key={sat.noradId} className="py-2 whitespace-nowrap">
+                    <div className="text-mcc-text font-semibold">{sat.name} <span className="text-mcc-faint">(NORAD #{sat.noradId})</span></div>
                     <div>{sat.line1}</div>
                     <div>{sat.line2}</div>
                   </div>
                 ))}
-                <div className="text-mcc-faint">Epoch fetched: {fleetTles[0]?.fetchedAt} · {fleetTles.length} satellites tracked</div>
+                <div className="text-mcc-faint pt-2">Epoch fetched: {fleetTles[0]?.fetchedAt} · {fleetTles.length} satellites tracked</div>
               </div>
-            </div>
+            </details>
           )}
 
-          {/* ESA-ADB Mission 1 Live Stream */}
+          {/* Stream Health Status — ENH-09: indicators reflect the presence probe,
+              not just backend reachability, so absent datasets read as a designed state. */}
+          <section aria-label="Archive status" className="space-y-3">
+            <h3 className="text-base font-semibold text-mcc-text">Archive status</h3>
+            <div className="grid sm:grid-cols-2 rounded-lg overflow-hidden border border-mcc-line bg-mcc-panel divide-y sm:divide-y-0 sm:divide-x divide-mcc-line">
+              <div className="p-4 min-w-0 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-mcc-text font-semibold flex items-center gap-2">
+                    <Activity className="w-3.5 h-3.5 text-mcc-nominal" />
+                    <span>OPS-SAT replay</span>
+                  </span>
+                  <span className={`w-2 h-2 rounded-full ${esaStreamTint(esaIngest, presence)}`} />
+                </div>
+                <div className="text-mcc-dim">
+                  Frames received: <strong className="text-mcc-text">{presence && !presence.opssat ? '— (not installed)' : esaFrameCount}</strong>
+                </div>
+                <div className="text-mcc-dim">
+                  {/* K4-47: 'Connecting...' used to be permanent once metadata resolved and no
+                      frame ever arrived; it is now bounded by the mount-time request window. */}
+                  Channel: <strong className="text-mcc-info">{esaFeed?.channel || (presence?.probed && !presence.opssat ? 'dataset absent' : esaChannelStateLabel)}</strong>
+                </div>
+              </div>
+
+              <div className="p-4 min-w-0 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-mcc-text font-semibold flex items-center gap-2">
+                    <Database className="w-3.5 h-3.5 text-mcc-dim" />
+                    <span>NASA Telemanom</span>
+                  </span>
+                  <span className={`shrink-0 font-semibold ${telemanomSummary ? 'text-mcc-nominal' : 'text-mcc-faint'}`}>
+                    {telemanomSummary ? 'Catalog loaded' : presence?.probed && !presence.telemanom ? 'Not installed' : 'Catalog pending'}
+                  </span>
+                </div>
+                <div className="text-mcc-dim">
+                  Channels: <strong className="text-mcc-text">{telemanomSummary?.totalChannels ?? (presence?.probed ? '— (not installed)' : '—')}</strong>
+                </div>
+                <div className="text-mcc-dim">
+                  Anomaly sequences: <strong className="text-mcc-critical">{telemanomSummary?.totalAnomalySequences ?? '—'}</strong>
+                </div>
+              </div>
+
+            </div>
+          </section>
+
+          {/* ESA-ADB Mission 1 archival replay */}
           {esaAdbCatalog ? (
             <AdbCard catalog={esaAdbCatalog} frame={esaAdbFrame} labels={esaAdbLabels} taxonomy={esaAdbTaxonomy} />
           ) : (
@@ -793,36 +777,30 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                (CC BY 3.0 IGO); what is missing is a local conversion that is
                deliberately gated behind sandboxed unpickling — see
                docs/competitive-research-2026-11-29.md round 17. */
-            <div className="space-y-2" data-testid="esa-adb-not-installed">
-              <span className="font-bold text-mcc-text block text-xs">
-                ESA Anomaly Dataset — Mission 1 Telemetry Stream (Zenodo DOI: 10.5281/zenodo.12528696)
-              </span>
-              <div className="border border-mcc-caution/40 bg-mcc-caution/15 px-3 py-2.5 space-y-1">
-                <div className="text-[11px] font-bold text-mcc-caution">Dataset not installed on this deployment</div>
-                <p className="text-[10.5px] leading-snug text-mcc-text">
+            <section className="space-y-3" data-testid="esa-adb-not-installed" aria-label="ESA Anomaly Dataset">
+              <h3 className="text-base font-semibold text-mcc-text">ESA Anomaly Dataset · Mission 1 replay</h3>
+              <p>Zenodo DOI: <span className="font-mono text-mcc-text">10.5281/zenodo.12528696</span></p>
+              <div className="rounded-lg border border-mcc-line border-l-2 border-l-mcc-caution bg-mcc-panel p-4 space-y-2">
+                <div className="font-bold text-mcc-caution">Dataset not installed on this deployment</div>
+                <p className="leading-snug text-mcc-text">
                   This panel replays annotated real flight telemetry from an ESA mission
-                  (CC&nbsp;BY&nbsp;3.0&nbsp;IGO, three missions, 11.6&nbsp;GB). Nothing is wrong with it —
-                  the archive simply has not been converted on this machine.
+                  when the archive is installed and converted (CC&nbsp;BY&nbsp;3.0&nbsp;IGO, three missions, 11.6&nbsp;GB).
                 </p>
-                <p className="text-[10.5px] leading-snug text-mcc-dim">
-                  The live OPS-SAT, NASA Telemanom, NOAA and CelesTrak feeds above are real and
-                  working now. This one is a separate, larger dataset.
+                <p className="leading-snug text-mcc-dim">
+                  This is separate from the OPS-SAT and Telemanom archives. Check external observations above for NOAA and CelesTrak availability.
                 </p>
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Live ESA OPS-SAT Frame Inspector */}
-          <EsaFrameCard feed={esaFeed} ingest={esaIngest} frameCount={esaFrameCount} presence={presence} isLoading={isLoading} syncTs={esaSyncTimestamp(esaFeed)} channelLabel={esaChannelLabel} liveFrame={liveFrame} datasetRows={datasetSummary?.opssat ? `${datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: ${datasetSummary.opssat.license || '—'}` : undefined} />
+          {/* ESA OPS-SAT Frame Inspector */}
+          <EsaFrameCard feed={esaFeed} ingest={esaIngest} frameCount={esaFrameCount} presence={presence} syncTs={esaSyncTimestamp(esaFeed)} channelLabel={esaChannelLabel} liveFrame={liveFrame} datasetRows={datasetSummary?.opssat ? `${datasetSummary.opssat.totalRows?.toLocaleString() ?? '?'} total rows | License: ${datasetSummary.opssat.license || '—'}` : undefined} />
 
           {/* Verified Public Datasets Table */}
-          <div className="space-y-2">
-            <span className="font-bold text-mcc-text block text-xs">
-              Verified Public Datasets & Ground Truth Telemetry Corpus
-            </span>
-
-            <div className="bg-mcc-panel border border-mcc-line overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
+          <section className="space-y-3" aria-label="Public data catalog">
+            <h3 className="text-base font-semibold text-mcc-text">Public data catalog</h3>
+            <div className="rounded-lg bg-mcc-panel border border-mcc-line overflow-x-auto" role="region" aria-label="Public data catalog table" tabIndex={0}>
+              <table className="w-full min-w-[39rem] text-left text-[13px] [overflow-wrap:normal]">
                 <thead className="bg-mcc-panel2 text-mcc-dim border-b border-mcc-line">
                   <tr>
                     <th className="p-3">Dataset Name</th>
@@ -876,14 +854,14 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 </tbody>
               </table>
             </div>
-          </div>
+          </section>
 
           {/* Dataset Detail Cards */}
           {datasetSummary && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
-                <span className="font-bold text-mcc-info block text-xs">ESA OPS-SAT Detail</span>
-                <div className="text-[10px] text-mcc-dim space-y-1">
+              <div className="p-4 rounded-lg bg-mcc-panel border border-mcc-line space-y-2">
+                <h3 className="text-base font-semibold text-mcc-text">ESA OPS-SAT details</h3>
+                <div className="text-mcc-dim space-y-1">
                   <div>Source: <strong className="text-mcc-text">{datasetSummary.opssat?.source || 'Unavailable'}</strong></div>
                   <div>Total segments: <strong className="text-mcc-text">{datasetSummary.opssat?.totalRows?.toLocaleString() ?? 'Unavailable'}</strong></div>
                   <div>License: <strong className="text-mcc-nominal">{datasetSummary.opssat?.license || '—'}</strong></div>
@@ -891,9 +869,9 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                 </div>
               </div>
               {telemanomSummary && (
-                <div className="p-4 bg-mcc-panel border border-mcc-line space-y-2">
-                  <span className="font-bold text-mcc-crew block text-xs">NASA Telemanom Detail</span>
-                  <div className="text-[10px] text-mcc-dim space-y-1">
+                <div className="p-4 rounded-lg bg-mcc-panel border border-mcc-line space-y-2">
+                  <h3 className="text-base font-semibold text-mcc-text">NASA Telemanom details</h3>
+                  <div className="text-mcc-dim space-y-1">
                     <div>Spacecraft: <strong className="text-mcc-text">{telemanomSummary.spacecrafts?.length ? telemanomSummary.spacecrafts.join(', ') : '— (none reported)'}</strong></div>
                     <div>Channels: <strong className="text-mcc-text">{telemanomSummary.totalChannels}</strong></div>
                     <div>Anomaly sequences: <strong className="text-mcc-critical">{telemanomSummary.totalAnomalySequences}</strong></div>
@@ -903,24 +881,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
               )}
             </div>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="bg-mcc-panel2 px-6 py-3.5 border-t border-mcc-line flex items-center justify-between flex-wrap gap-2 text-[10px] text-mcc-dim shrink-0">
-          {/* W59: was "Compliant with Creative Commons Attribution 4.0 (CC-BY-4.0) Open Data
-              Mandate". No artifact in this repo establishes compliance with any open-data
-              mandate, and the licences displayed immediately above are per-dataset fields
-              echoed from the backend (they default to a hardcoded 'CC-BY-4.0' when the feed
-              omits them, at the OPS-SAT detail card and the dataset-summary line) — so the
-              footer asserted a blanket claim over values the code itself is willing to invent.
-              Same disposition K4-14 applied to the rulebook badge: state the provenance the
-              repo can support instead. The right-hand span's "No Synthetic Interpolation" IS
-              supported and is kept. */}
-          <span>Dataset licences as reported by the source feeds · see each dataset card for terms</span>
-          <div className="flex items-center space-x-2">
-            <CheckCircle2 className="w-4 h-4 text-mcc-nominal" />
-            <span className="text-mcc-text font-bold">Live Agency Feeds · No Synthetic Interpolation</span>
-          </div>
+          <p className="border-t border-mcc-line pt-4 text-mcc-dim">Dataset licences are reported by the source feeds. No Synthetic Interpolation.</p>
         </div>
       </div>
     </div>

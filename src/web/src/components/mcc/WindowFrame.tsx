@@ -58,14 +58,14 @@ export interface WindowFrameProps {
 const FALLBACK_MIN: { w: number; h: number } = { w: 280, h: 160 };
 
 const RESIZE_HANDLES: ReadonlyArray<{ edge: ResizeEdge; className: string; label: string }> = [
-  { edge: 'n', className: 'absolute top-0 left-2 right-2 h-1 cursor-ns-resize', label: 'Resize north' },
-  { edge: 's', className: 'absolute bottom-0 left-2 right-2 h-1 cursor-ns-resize', label: 'Resize south' },
-  { edge: 'e', className: 'absolute right-0 top-2 bottom-2 w-1 cursor-ew-resize', label: 'Resize east' },
-  { edge: 'w', className: 'absolute left-0 top-2 bottom-2 w-1 cursor-ew-resize', label: 'Resize west' },
-  { edge: 'ne', className: 'absolute top-0 right-0 h-3 w-3 cursor-ne-resize', label: 'Resize north-east' },
-  { edge: 'nw', className: 'absolute top-0 left-0 h-3 w-3 cursor-nw-resize', label: 'Resize north-west' },
-  { edge: 'se', className: 'absolute bottom-0 right-0 h-3 w-3 cursor-se-resize', label: 'Resize south-east' },
-  { edge: 'sw', className: 'absolute bottom-0 left-0 h-3 w-3 cursor-sw-resize', label: 'Resize south-west' },
+  { edge: 'n', className: 'top-0 inset-x-3 h-1.5 cursor-ns-resize', label: 'Resize north' },
+  { edge: 's', className: 'bottom-0 inset-x-3 h-1.5 cursor-ns-resize', label: 'Resize south' },
+  { edge: 'e', className: 'right-0 inset-y-3 w-1.5 cursor-ew-resize', label: 'Resize east' },
+  { edge: 'w', className: 'left-0 inset-y-3 w-1.5 cursor-ew-resize', label: 'Resize west' },
+  { edge: 'ne', className: 'top-0 right-0 size-3 cursor-ne-resize rounded-tr-lg border-t-2 border-r-2', label: 'Resize north-east' },
+  { edge: 'nw', className: 'top-0 left-0 size-3 cursor-nw-resize rounded-tl-lg border-t-2 border-l-2', label: 'Resize north-west' },
+  { edge: 'se', className: 'bottom-0 right-0 size-3 cursor-se-resize rounded-br-lg border-b-2 border-r-2', label: 'Resize south-east' },
+  { edge: 'sw', className: 'bottom-0 left-0 size-3 cursor-sw-resize rounded-bl-lg border-b-2 border-l-2', label: 'Resize south-west' },
 ];
 
 /** Keyboard step sizes: plain arrows nudge 4 px, Shift+arrows 16 px. */
@@ -122,7 +122,7 @@ const SplitThumb: React.FC<{
     aria-label={`Snap ${winZoneLabel(zone)}`}
     title={`SPLIT → ${zone.toUpperCase()}`}
     onClick={() => onPick(zone)}
-    className="grid h-7 w-10 shrink-0 grid-cols-2 grid-rows-2 gap-px rounded-sm border border-mcc-line bg-mcc-void p-0.5 transition-colors hover:border-mcc-info/70"
+    className="od-control grid h-9 w-10 shrink-0 grid-cols-2 grid-rows-2 gap-0.5 p-1"
   >
     {[0, 1, 2, 3].map((cell) => (
       <span
@@ -130,8 +130,8 @@ const SplitThumb: React.FC<{
         aria-hidden
         className={
           SPLIT_ZONE_CELLS[zone].includes(cell)
-            ? 'rounded-[1px] bg-mcc-info/60'
-            : 'rounded-[1px] bg-mcc-panel2/60'
+            ? 'h-full rounded-[1px] bg-mcc-info/70'
+            : 'h-full rounded-[1px] bg-mcc-line'
         }
       />
     ))}
@@ -161,10 +161,7 @@ interface DragSession {
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info';
 
-const TITLE_BTN =
-  'h-4 w-4 shrink-0 rounded-sm border font-mono text-[10px] leading-none transition-colors ' +
-  'border-mcc-line text-mcc-dim hover:border-mcc-info/70 hover:text-mcc-text ' +
-  FOCUS_RING;
+const TITLE_BTN = 'od-icon-button size-7 shrink-0 text-base leading-none @xs:size-8';
 
 export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active }) => {
   const dragRef = useRef<DragSession | null>(null);
@@ -456,10 +453,10 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       data-active={active ? '1' : '0'}
       role="group"
       aria-label={win.title}
-      className={`absolute flex flex-col border bg-mcc-panel ${
+      className={`@container absolute flex min-w-0 flex-col rounded-lg border bg-mcc-panel ${
         active
-          ? 'border-mcc-info/70 shadow-[0_12px_40px_rgba(0,0,0,0.65)]'
-          : 'border-mcc-line shadow-[0_4px_16px_rgba(0,0,0,0.45)]'
+          ? 'border-mcc-info/70 shadow-lg'
+          : 'border-mcc-line shadow-sm'
       }`}
       style={{
         left: win.rect.x,
@@ -500,7 +497,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         aria-label={`Move ${win.title}`}
         aria-valuetext={`x ${Math.round(win.rect.x)}, y ${Math.round(win.rect.y)}`}
         aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
-        className={`flex h-7 shrink-0 select-none items-center gap-2 border-b border-mcc-line px-2 ${FOCUS_RING} ${
+        className={`flex min-h-11 shrink-0 select-none items-center gap-2 rounded-t-lg border-b border-mcc-line px-2 ${FOCUS_RING} ${win.maximized ? '' : 'cursor-move'} ${
           active ? 'bg-mcc-panel2' : 'bg-mcc-panel'
         }`}
         onKeyDown={onTitleBarKeyDown}
@@ -520,15 +517,18 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
         }}
         title="DRAG MOVE · DBLCLICK MAXIMIZE / UNSNAP"
       >
+        <svg aria-hidden="true" width="12" height="16" viewBox="0 0 12 16" className={`shrink-0 ${active ? 'text-mcc-info' : 'text-mcc-faint'}`}>
+          <path d="M4 3h.01M8 3h.01M4 8h.01M8 8h.01M4 13h.01M8 13h.01" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
         <span
-          className={`min-w-0 flex-1 truncate font-mono text-[10px] font-bold uppercase tracking-[0.18em] ${
+          className={`min-w-0 flex-1 truncate text-[13px] font-semibold ${
             active ? 'text-mcc-text' : 'text-mcc-dim'
           }`}
         >
           {win.title}
         </span>
         <div
-          className="relative flex shrink-0 items-center gap-1"
+          className="relative flex shrink-0 items-center gap-0.5 @xs:gap-1"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {/* W5: SPLIT — snap-layout picker (halves + quarters + maximize) */}
@@ -550,15 +550,15 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
               ref={splitFlyoutRef}
               id={flyoutId}
               data-testid="wm-split-flyout"
-              className="mcc-panel absolute right-0 top-full z-50 mt-1 flex flex-col gap-1 p-1.5"
+              className="mcc-panel absolute right-0 top-full z-50 mt-2 grid gap-2 p-2"
             >
-              <span className="mcc-label px-0.5">SPLIT:</span>
+              <span className="px-0.5 text-[13px] font-semibold">Snap window</span>
               <div className="flex gap-1">
                 {SPLIT_HALVES.map((zone) => (
                   <SplitThumb key={zone} zone={zone} onPick={pickSplit} />
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-1">
+              <div className="grid grid-cols-2 justify-items-start gap-1">
                 {SPLIT_QUARTERS.map((zone) => (
                   <SplitThumb key={zone} zone={zone} onPick={pickSplit} />
                 ))}
@@ -593,9 +593,9 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
       </header>
 
       {/* ── panel body (lazy, Suspense) ─────────────────────────────────── */}
-      <div className="min-h-0 flex-1 overflow-auto bg-mcc-void/60">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto rounded-b-lg bg-mcc-void">
         {PanelComponent ? (
-          <Suspense fallback={<div className="mcc-label p-2">LOADING PANEL…</div>}>
+          <Suspense fallback={<div className="p-3 text-sm text-mcc-dim">Loading panel…</div>}>
             {/* W59: JSX form only. `getPanelComponent` returns a
                 LazyExoticComponent (see panelRegistry's lazyCache) — it must be
                 RENDERED as an element, never invoked. See PanelComponent above.
@@ -621,7 +621,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             <PanelComponent className="h-full w-full" />
           </Suspense>
         ) : (
-          <div className="mcc-label p-2 text-mcc-caution">UNKNOWN PANEL: {win.panel}</div>
+          <div className="p-3 text-sm text-mcc-caution">Unknown panel: {win.panel}</div>
         )}
       </div>
 
@@ -636,7 +636,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
             aria-valuetext={`width ${Math.round(win.rect.w)}, height ${Math.round(win.rect.h)}`}
             aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
             data-resize-edge={edge}
-            className={`${className} ${FOCUS_RING}`}
+            className={`absolute border-mcc-line-strong hover:border-mcc-info hover:bg-mcc-info/20 focus-visible:border-mcc-info ${className} ${FOCUS_RING}`}
             onPointerDown={beginDrag('resize', edge)}
             onKeyDown={onResizeKeyDown(edge)}
           />

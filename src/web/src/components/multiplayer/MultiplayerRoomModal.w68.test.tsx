@@ -3,7 +3,7 @@
  * command the server's RBAC gate would refuse.
  *
  * THE DEFECT. The joined-phase command `<select>` (MultiplayerRoomModal.tsx)
- * rendered `SUPPORTED_COMMANDS` (= the full `FLIGHT_COMMANDS`, 9 entries) to
+ * rendered `SUPPORTED_COMMANDS` (= the full `FLIGHT_COMMANDS`, 12 entries) to
  * EVERY role. But the server's `authorizeCommandAction` (src/server/src/
  * server.ts) does not let every role uplink every command:
  *   - a trainee may uplink ONLY `TRAINEE_ALLOWED_COMMANDS`

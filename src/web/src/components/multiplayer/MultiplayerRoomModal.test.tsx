@@ -32,7 +32,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { MultiplayerRoomModal } from './MultiplayerRoomModal';
 
@@ -363,19 +363,19 @@ describe('MultiplayerRoomModal — the unmount effect is not re-created per rend
 describe('MultiplayerRoomModal — dark MCC theme, contrast, focus rings, and responsive layout', () => {
   it('renders on the dark MCC palette with zero light-mode utility classes and responsive grids', async () => {
     await driveToJoined(true);
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.className).toContain('bg-black/70');
+    const dialog = screen.getByRole('dialog', { name: 'Multiplayer training room' });
+    expect(dialog).toHaveClass('od-dialog-backdrop');
     const html = dialog.innerHTML;
     expect(html).not.toMatch(/\b(bg-white|bg-slate-50|bg-slate-100|bg-slate-200|rounded-2xl)\b/);
-    expect(dialog.querySelector('.bg-mcc-panel')).toBeTruthy();
+    expect(dialog.querySelector('.od-dialog-surface')).toBeTruthy();
+    expect(within(dialog).getByRole('region', { name: 'Physics ownership' })).toBeTruthy();
+    expect(within(dialog).getByRole('region', { name: 'Remote simulation controls' })).toBeTruthy();
 
     const leaveBtn = screen.getByRole('button', { name: /leave room/i });
-    expect(leaveBtn.className).toContain('focus-visible:ring-2');
-    expect(leaveBtn.className).toContain('focus-visible:ring-mcc-accent');
+    expect(leaveBtn).toHaveClass('od-control');
 
     const closeBtn = screen.getByRole('button', { name: /close multiplayer training room/i });
-    expect(closeBtn.className).toContain('focus-visible:ring-2');
-    expect(closeBtn.className).toContain('focus-visible:ring-mcc-accent');
+    expect(closeBtn).toHaveClass('od-icon-button');
 
     const hostBtn = screen.getByRole('button', { name: /^host physics$/i });
     expect(hostBtn.parentElement?.className).toContain('grid-cols-1');
@@ -384,9 +384,7 @@ describe('MultiplayerRoomModal — dark MCC theme, contrast, focus rings, and re
   it('uses high-contrast void text on saturated CTA buttons', () => {
     renderModal();
     const connectBtn = screen.getByRole('button', { name: /^connect as trainee$/i });
-    expect(connectBtn.className).toContain('bg-mcc-info');
-    expect(connectBtn.className).toContain('text-mcc-void');
-    expect(connectBtn.className).toContain('focus-visible:ring-mcc-accent');
+    expect(connectBtn).toHaveClass('od-control', 'od-control-primary');
   });
 });
 

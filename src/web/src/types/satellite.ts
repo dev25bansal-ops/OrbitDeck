@@ -186,6 +186,35 @@ export interface GroundStation {
   maxElevationDeg: number;
 }
 
+/**
+ * Display-pass predicate (A2 Ticket-2): true only when the rehearsal
+ * countdown says the station is in pass AND the recomputed geometry clears
+ * the station minimum THIS tick — the same conjunction the engine uses for
+ * RF linkUp (physicsEngine.ts:1328). Display surfaces must use this instead
+ * of `isInPass` alone: the countdown can claim a pass over the far side of
+ * Earth (negative elevation) while the RF carrier is correctly down.
+ * This does NOT replace `isInPass` semantics: active-station selection, the
+ * COMMS fault arm, and the AAR verdict still read the raw rehearsal clock.
+ */
+export function isStationInPassByGeometry(gs: GroundStation): boolean {
+  return (
+    gs.isInPass === true &&
+    Number.isFinite(gs.elevationDeg) &&
+    Number.isFinite(gs.minElevationDeg) &&
+    gs.elevationDeg >= gs.minElevationDeg
+  );
+}
+
+/**
+ * Finite countdown seconds or null (A2 Ticket-2). Returns the raw finite
+ * value; each renderer keeps its own Math.ceil/Math.floor. Non-finite
+ * input (e.g. a NaN countdown from an overrideState-only frame) yields null
+ * so surfaces can omit the suffix instead of printing "NaNs".
+ */
+export function finiteCountdownSeconds(value: number | undefined | null): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 export interface SatelliteState {
   timestamp: number;
   missionTimeSeconds: number;

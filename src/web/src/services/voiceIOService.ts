@@ -205,9 +205,15 @@ class VoiceIOService {
     if (!this.isTtsAvailable()) return;
     // Oldest first so simultaneous alarms are read in mission order.
     for (const alarm of [...alarms].reverse()) {
+      // A cleared sighting releases the id (and is not re-added): the same
+      // stable id re-raised later in this run must announce again.
+      if (alarm.cleared) {
+        this.spokenAlarmIds.delete(alarm.id);
+        continue;
+      }
       if (this.spokenAlarmIds.has(alarm.id)) continue;
       this.spokenAlarmIds.add(alarm.id);
-      if (alarm.acknowledged || alarm.cleared) continue;
+      if (alarm.acknowledged) continue;
       this.speakAlarm(alarm);
     }
     // Bound the seen-set. ADV-03 fix: the old code filtered to live ids and

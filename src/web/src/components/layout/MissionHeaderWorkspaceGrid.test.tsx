@@ -78,6 +78,8 @@ const satelliteState = {
   activeGroundStation: {
     name: 'ISTRAC Bengaluru GS-1',
     isInPass: true,
+    elevationDeg: 45,
+    minElevationDeg: 5,
     passDurationSeconds: 42,
     nextPassInSeconds: -3,
   },
@@ -237,6 +239,8 @@ describe('MissionHeader — the pass/link readout is honest (N8)', () => {
     activeGroundStation: {
       name: 'ISTRAC Bengaluru GS-1',
       isInPass: true,
+      elevationDeg: 45,
+      minElevationDeg: 5,
       passDurationSeconds: 192,
       nextPassInSeconds: -3,
     },
@@ -252,34 +256,94 @@ describe('MissionHeader — the pass/link readout is honest (N8)', () => {
     expect(text).not.toMatch(/\(PASS 192s\)/);
   });
 
-  it('carries a text link state so colour and pulse are not the sole carrier', () => {
+  it('carries a text link state so colour is not the sole carrier', () => {
     const { container } = renderHeader({ satelliteState: inPassState });
     const text = container.textContent ?? '';
     expect(text).toContain('LINK LIVE');
   });
 
-  it('the live-link pulse honours prefers-reduced-motion (F8 family)', () => {
-    const { container } = renderHeader({ satelliteState: inPassState });
+  it('uses a static pass indicator and switches to a neutral state outside the pass', () => {
+    const { container, rerender } = renderHeader({ satelliteState: inPassState });
     const icon = container.querySelector('[data-testid="link-state-icon"]');
-    // Non-vacuity: the link icon rendered and really carries animate-pulse
-    // before the companion-class contract is asserted (querySelectorAll over
-    // `.animate-pulse` would silently see nothing: the icon is an SVG, whose
-    // className is an SVGAnimatedString, not a string).
-    expect(icon).not.toBeNull();
-    expect(icon!.getAttribute('class')).toContain('animate-pulse');
-    expect(icon!.getAttribute('class')).toContain('motion-reduce:animate-none');
+    expect(icon?.getAttribute('class')).toContain('text-mcc-nominal');
+    expect(icon?.getAttribute('class')).not.toMatch(/animate-/);
+    const state = { ...inPassState as SatelliteState, activeGroundStation: { name: 'ISTRAC Bengaluru GS-1', isInPass: false, elevationDeg: 0, minElevationDeg: 5, nextPassInSeconds: 42 } } as SatelliteState;
+    rerender(<MissionHeader satelliteState={state} viewMode="groundtrack" setViewMode={vi.fn()} isAudioMuted={true} onToggleAudio={vi.fn()} onSelectSpacecraft={vi.fn()} />);
+    expect(container.querySelector('[data-testid="link-state-icon"]')?.getAttribute('class')).toContain('text-mcc-faint');
+    expect(container.textContent).toContain('NO LINK');
+    expect(container.textContent).toContain('(AOS 42s)');
+  });
+});
+
+describe('MissionHeader — link claims must follow geometry, not the rehearsal countdown (A2-Ticket-2)', () => {
+  // Same defect as the ground-track map: isInPass is countdown-driven, so the
+  // header can announce LINK LIVE + "PASS …s LEFT" (+ green icon) while the
+  // recomputed elevation is below the station minimum — the exact condition
+  // under which the engine's RF carrierLock is (correctly) down.
+  const farSideState = {
+    ...(satelliteState as Partial<SatelliteState>),
+    activeGroundStation: {
+      name: 'ISTRAC Bengaluru GS-1',
+      isInPass: true, // countdown says in-pass…
+      elevationDeg: -42, // …but geometry is below the horizon
+      minElevationDeg: 5,
+      passDurationSeconds: 192,
+      nextPassInSeconds: 0,
+    },
+  } as never;
+
+  it('does not announce LINK LIVE below the station minimum elevation', () => {
+    const { container } = renderHeader({ satelliteState: farSideState });
+    const text = container.textContent ?? '';
+    // Non-vacuity: the readout cluster mounted.
+    expect(text).toContain('ISTRAC Bengaluru GS-1');
+    expect(text).not.toContain('LINK LIVE');
+    expect(container.querySelector('[data-testid="link-state-icon"]')?.getAttribute('class')).toContain('text-mcc-faint');
+  });
+
+  it('still announces LINK LIVE when elevation clears the minimum', () => {
+    const overheadState = {
+      ...(satelliteState as Partial<SatelliteState>),
+      activeGroundStation: {
+        name: 'ISTRAC Bengaluru GS-1',
+        isInPass: true,
+        elevationDeg: 45,
+        minElevationDeg: 5,
+        passDurationSeconds: 192,
+        nextPassInSeconds: 0,
+      },
+    } as never;
+    const { container } = renderHeader({ satelliteState: overheadState });
+    expect(container.textContent ?? '').toContain('LINK LIVE');
+  });
+
+  it('never renders a NaN-second AOS countdown', () => {
+    const nanState = {
+      ...(satelliteState as Partial<SatelliteState>),
+      activeGroundStation: {
+        name: 'ISTRAC Bengaluru GS-1',
+        isInPass: false,
+        nextPassInSeconds: Number.NaN, // overrideState-only frame
+        passDurationSeconds: 0,
+      },
+    } as never;
+    const { container } = renderHeader({ satelliteState: nanState });
+    const text = container.textContent ?? '';
+    expect(text).toContain('ISTRAC Bengaluru GS-1');
+    expect(text).not.toContain('NaNs');
+    expect(text).not.toContain('NaN');
   });
 });
 
 describe('MissionHeader — wall clock only ticks where it can be seen (I7)', () => {
-  /** Install a matchMedia stub reporting the given min-width:1536px answer. */
+  /** Install a matchMedia stub reporting the given min-width:1440px answer. */
   function stubMatchMediaWide(wide: boolean): void {
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
       value: (query: string) => ({
         // Only the 2xl gate query matters to the header; anything else is false.
-        matches: query.includes('1536px') ? wide : false,
+        matches: query.includes('1440px') ? wide : false,
         media: query,
         onchange: null,
         addListener: () => undefined,
@@ -300,7 +364,7 @@ describe('MissionHeader — wall clock only ticks where it can be seen (I7)', ()
 
   it('arms NO 1 Hz interval while the clock cluster is display-hidden (narrow viewport)', () => {
     // The defect: the UTC/IST interval ran unconditionally while the cluster
-    // is `hidden 2xl:flex` — a wake-up every second for spans no one can see
+    // is `hidden min-[1440px]:flex` — a wake-up every second for spans no one can see
     // (and that the browser never paints). Under a narrow viewport the
     // interval must not be armed at all.
     stubMatchMediaWide(false);
@@ -348,13 +412,28 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
   // flight surfaces: `pricing` and `fmeca` are deliberately not in NAV_HEADER (the
   // registry comments say so) — front-door entries live on the landing page itself —
   // so the whole Tools trigger hides on landing. Console views keep the menu
-  // byte-identical; that half is pinned below and by the registry-nav suites above.
+  // accessible; that half is pinned below and by the registry-nav suites above.
   it('renders no Tools trigger on the landing view', () => {
     renderHeader({ viewMode: 'landing' });
     // Non-vacuity: the header itself rendered and the front-door nav is still there.
     expect(screen.getByRole('button', { name: 'OrbitDeck home' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Switch to MCC console workspace/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open tools menu' })).toBeNull();
+  });
+
+  it('keeps the public Ground Track route and restores focus into the operational bar', () => {
+    function Harness() {
+      const [viewMode, setViewMode] = React.useState<React.ComponentProps<typeof MissionHeader>['viewMode']>('landing');
+      return <MissionHeader satelliteState={satelliteState} viewMode={viewMode} setViewMode={setViewMode} isAudioMuted={false} onToggleAudio={vi.fn()} onSelectSpacecraft={vi.fn()} />;
+    }
+    render(<Harness />);
+    const name = 'Switch to ground-track map view';
+    const initial = screen.getByRole('button', { name });
+    fireEvent.click(initial);
+    const selected = screen.getByRole('button', { name });
+    expect(selected).not.toBe(initial);
+    expect(selected.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(selected);
   });
 
   it('renders no flight-only Tools items on the landing view', () => {
@@ -381,13 +460,15 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
     }
   });
 
-  it('still renders the Tools menu on a console view, byte-identical', () => {
+  it('links the operational Tools trigger to the labelled menu it opens', () => {
     renderHeader({ viewMode: 'mcc' });
     const trigger = screen.getByRole('button', { name: 'Open tools menu' });
-    // The console trigger keeps its full presentation contract.
-    expect(trigger.className).toContain('mcc-tool-trigger');
-    expect(trigger.className).toContain('focus-visible:ring-mcc-accent');
+    expect(trigger.classList.contains('od-control')).toBe(true);
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-controls')).toBe(screen.getByRole('menu', { name: 'Tools' }).id);
     // …and the full flight menu opens, pilot report included.
     expect(screen.getByRole('menuitem', { name: 'Open pilot report' })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: 'Open flight operations rulebook' })).toBeTruthy();

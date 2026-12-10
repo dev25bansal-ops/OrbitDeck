@@ -1,4 +1,5 @@
 import React from 'react';
+import { CircleAlert, Orbit } from 'lucide-react';
 
 interface Props {
   children: React.ReactNode;
@@ -33,53 +34,49 @@ export class ErrorBoundary extends React.Component<Props, State> {
   private handleRetry = () => {
     // BUG-10 fix: this really is a hard reload — the twin, ring buffer, replay
     // history and AAR all live in JS memory and are lost. The old comment claimed
-    // a "soft reload keeps ring buffer in memory", which was never true. Dismiss
-    // (below) is the state-preserving path: it re-renders children in place.
+    // a "soft reload keeps ring buffer in memory", which was never true. Retry In Place
+    // (below) avoids a full reload: it re-renders children in place.
     window.location.reload();
   };
 
   render() {
     if (this.state.hasError) {
       if (this.props.fallback) return this.props.fallback;
-      // Architecture pass: the fallback used to be a light-theme card
-      // dropped into a dark console — jarring exactly when an operator is
-      // stressed. Now tokenised onto the MCC flight-rule palette.
       return (
-        <div role="alert" className="h-screen w-screen flex items-center justify-center bg-mcc-void p-8 font-mono">
-          <div className="max-w-lg w-full bg-mcc-panel border border-mcc-critical/60 rounded-xl p-6 shadow-lg text-center">
-            <div className="w-12 h-12 bg-mcc-critical/15 rounded-full flex items-center justify-center mx-auto mb-4">
-              <span className="text-mcc-critical font-bold text-xl">!</span>
+        <main role="alert" className="grid h-dvh w-full place-items-center overflow-y-auto bg-mcc-void p-4 text-mcc-text sm:p-8">
+          <div className="mcc-panel w-full max-w-xl">
+            <div className="flex items-center gap-2.5 border-b border-mcc-line px-5 py-4 text-base font-semibold sm:px-7">
+              <Orbit className="size-5 text-mcc-dim" aria-hidden="true" /> OrbitDeck
             </div>
-            <h1 className="text-lg font-bold text-mcc-text mb-2">OrbitDeck — Anomaly Contained</h1>
-            <p className="text-sm text-mcc-dim mb-3">
-              A subsystem error was intercepted before it could propagate to the console.
-              Dismiss re-renders the subsystem in place, preserving the live twin, telemetry
-              ring buffer and AAR in memory. Reload Console performs a full restart.
-            </p>
-            {this.state.error && (
-              <pre className="text-xs text-left bg-mcc-void border border-mcc-line rounded p-2 mb-4 overflow-auto max-h-32 text-mcc-caution">
-                {this.state.error.message}
-              </pre>
-            )}
-            <div className="flex gap-2 justify-center">
-              <button
-                onClick={this.handleRetry}
-                className="px-4 py-2 bg-mcc-panel2 border border-mcc-line text-mcc-text rounded-lg text-sm hover:bg-mcc-line cursor-pointer transition-colors"
-              >
-                Hard Reload
-              </button>
-              <button
-                onClick={() => this.setState({ hasError: false, error: null })}
-                className="px-4 py-2 bg-mcc-accent hover:bg-mcc-info text-mcc-void rounded-lg text-sm font-bold cursor-pointer transition-colors"
-              >
-                Retry In Place
-              </button>
+            <div className="space-y-4 px-5 py-5 sm:px-7 sm:py-6">
+              <div className="flex items-center gap-3">
+                <CircleAlert className="size-6 shrink-0 text-mcc-critical" aria-hidden="true" />
+                <h1 className="text-xl font-semibold">The workspace stopped</h1>
+              </div>
+              <p className="text-sm leading-relaxed text-mcc-dim">
+                Try reopening the workspace in place first. A hard reload restarts the console and clears the current twin, telemetry history and any in-memory after-action record.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => this.setState({ hasError: false, error: null })}
+                  className="od-control od-control-primary"
+                >
+                  Retry In Place
+                </button>
+                <button type="button" onClick={this.handleRetry} className="od-control">
+                  Hard Reload
+                </button>
+              </div>
+              {this.state.error && (
+                <details className="mcc-inset rounded-md px-3 py-2 text-[13px] text-mcc-dim">
+                  <summary className="w-fit cursor-pointer font-semibold">Technical details</summary>
+                  <pre className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs">{this.state.error.message}</pre>
+                </details>
+              )}
             </div>
-            <p className="text-[10px] text-mcc-dim mt-3 font-mono">
-              ErrorBoundary H-7 • FDIR: Isolate → Recover → Verify
-            </p>
           </div>
-        </div>
+        </main>
       );
     }
     return this.props.children;

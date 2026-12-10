@@ -1,9 +1,14 @@
 import React from 'react';
+import { TriangleAlert } from 'lucide-react';
 
 interface Props {
   children: React.ReactNode;
   /** Human-readable label used in the fallback panel header. */
   routeName: string;
+  /** Use the public paper treatment when the surrounding view is a brief. */
+  brief?: boolean;
+  /** A failed dialog still needs its own visible surface within the focus trap. */
+  dialogTitle?: string;
   /** Optional custom fallback element. If omitted, a default panel is rendered. */
   fallback?: React.ReactNode;
   /** Optional retry callback (defaults to clearing local state). */
@@ -68,50 +73,48 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
   render() {
     if (this.state.hasError) {
       if (this.props.fallback) return this.props.fallback;
-      return (
+      const { brief, dialogTitle, routeName } = this.props;
+      const needsReload = this.state.retryCount >= MAX_RETRIES;
+      const panel = (
         <div
           role="alert"
-          data-route-error={this.props.routeName}
-          className="m-2 p-4 bg-mcc-panel border border-mcc-caution/60 rounded-lg text-mcc-text font-mono"
+          data-route-error={routeName}
+          className={dialogTitle
+            ? 'od-dialog-surface flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col overflow-y-auto sm:max-h-[calc(100dvh-3rem)]'
+            : `m-4 min-w-0 rounded-lg border ${brief ? 'border-brief-line bg-brief-sheet text-brief-ink' : 'border-mcc-line bg-mcc-panel text-mcc-text'}`}
         >
-          <div className="flex items-start gap-3">
-            <div className="w-8 h-8 bg-mcc-caution/15 rounded-full flex items-center justify-center flex-shrink-0">
-              <span className="text-mcc-caution font-bold text-sm">!</span>
+          <div className={`flex items-center gap-3 px-4 py-3 sm:px-5 ${dialogTitle ? 'od-dialog-header' : brief ? 'border-b border-brief-line' : 'border-b border-mcc-line'}`}>
+            <TriangleAlert className={`size-5 shrink-0 ${brief ? 'text-brief-mark' : 'text-mcc-caution'}`} aria-hidden="true" />
+            <h2 className="min-w-0 break-words text-base font-semibold">
+              {dialogTitle ? `Could not open: ${dialogTitle}` : 'This section could not load'}
+            </h2>
+          </div>
+          <div className="space-y-3 px-4 py-4 sm:px-5">
+            <p className={`max-w-prose text-sm leading-relaxed ${brief ? 'text-brief-muted' : 'text-mcc-dim'}`}>
+              {needsReload
+                ? 'This section still could not load. Reloading restarts the console and clears any in-memory telemetry or after-action record.'
+                : 'The error is isolated to this section. Other views and any in-memory telemetry or after-action record are unaffected.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={this.handleRetry} className={brief ? 'od-public-button od-public-primary' : 'od-control od-control-primary'}>
+                {needsReload ? 'Reload console' : `Retry ${routeName}`}
+              </button>
+              <button type="button" onClick={this.handleDismiss} className={brief ? 'od-public-button' : 'od-control'}>
+                Dismiss
+              </button>
             </div>
-            <div className="flex-1 min-w-0">
-              <h2 className="text-sm font-bold mb-1">
-                {this.props.routeName} — Subsystem Isolated
-              </h2>
-              <p className="text-xs text-mcc-dim mb-2">
-                An error in this subsystem was contained. Other routes remain operational.
-                Telemetry history and AAR are preserved in memory.
-              </p>
-              {this.state.error && (
-                <pre className="text-[11px] text-left bg-mcc-void border border-mcc-line rounded p-2 mb-2 overflow-auto max-h-24 text-mcc-caution">
-                  {this.state.error.message}
-                </pre>
-              )}
-              <div className="flex gap-2">
-                <button
-                  onClick={this.handleRetry}
-                  className="px-3 py-1 bg-mcc-caution hover:bg-mcc-critical text-black rounded text-xs font-bold cursor-pointer transition-colors"
-                >
-                  Retry {this.props.routeName}
-                </button>
-                <button
-                  onClick={this.handleDismiss}
-                  className="px-3 py-1 bg-mcc-panel2 border border-mcc-line text-mcc-dim hover:text-mcc-text rounded text-xs cursor-pointer transition-colors"
-                >
-                  Dismiss
-                </button>
-              </div>
-              <p className="text-[10px] text-mcc-dim mt-2 font-mono">
-                RouteErrorBoundary Q-04 • route={this.props.routeName}
-              </p>
-            </div>
+            {this.state.error && (
+              <details className={`rounded-md px-3 py-2 text-[13px] ${brief ? 'bg-brief-tint text-brief-muted' : 'bg-mcc-void text-mcc-dim'}`}>
+                <summary tabIndex={0} className="w-fit cursor-pointer font-semibold">Technical details</summary>
+                <pre className="mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs">{this.state.error.message}</pre>
+              </details>
+            )}
           </div>
         </div>
       );
+      return dialogTitle ? (
+        <div className="od-dialog-backdrop fixed inset-0 z-50 grid place-items-center p-4 sm:p-6">{panel}</div>
+      ) : panel;
     }
     return this.props.children;
   }

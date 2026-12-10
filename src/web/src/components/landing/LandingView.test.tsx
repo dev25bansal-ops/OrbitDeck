@@ -42,6 +42,7 @@ const renderLanding = (overrides: Partial<Parameters<typeof LandingView>[0]> = {
   render(
     <LandingView
       onOpenConsole={noop}
+      onStartSampleDrill={noop}
       onOpenAdoption={noop}
       onOpenPricing={noop}
       onOpenFmeca={noop}
@@ -69,8 +70,8 @@ function stubMatchMedia(reducedMotion: boolean): void {
 
 /**
  * jsdom's HTMLMediaElement does not implement play()/pause() — they throw
- * "Not implemented". The component calls them inside a setTimeout; stub them so
- * the toggle tests exercise the click path rather than the jsdom gap. Recorded
+ * "Not implemented". Stub them so the toggle tests exercise the click path
+ * rather than the jsdom gap. The play attempt is recorded
  * on the element so a test can assert play() was actually attempted.
  */
 function stubMediaPlayback(): void {
@@ -131,6 +132,7 @@ function stubIntersectionObserver(): { fire: () => void; observed: Element[] } {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   // Remove the stub so later suites see jsdom's default (no matchMedia → the
   // component's try/catch treats it as "no preference", same as the AAR guard).
   delete (window as { matchMedia?: unknown }).matchMedia;
@@ -167,6 +169,7 @@ describe('LandingView', () => {
       const { container } = render(
         <mod.LandingView
           onOpenConsole={noop}
+          onStartSampleDrill={noop}
           onOpenAdoption={noop}
           onOpenPricing={noop}
           onOpenFmeca={noop}
@@ -179,6 +182,31 @@ describe('LandingView', () => {
       vi.doUnmock('@shared/faultNames');
       vi.doUnmock('../../scenarios/scenarioLibrary');
     }
+  });
+
+  it('tells a first-time visitor what OrbitDeck is, who it is for, and what happens first', () => {
+    renderLanding();
+    const text = screen.getByTestId('landing-view').textContent ?? '';
+    // Non-empty corpus first — the exact-string assertions below are vacuous on an empty render.
+    expect(text.length).toBeGreaterThan(200);
+
+    // WHAT + WHO on the first screen: the H1 states the activity; the line
+    // after the lede names the audience (strategy: university CubeSat labs
+    // and smallsat builders). The lede traces the drill path to the physics
+    // engine (`src/sim/physicsEngine.ts` — "JS propagation below is the only
+    // physics path"), so "physics-based model" is a traced claim, not a slogan.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Practice satellite faults safely, before launch.');
+    expect(text).toContain('For university CubeSat labs and teams building small satellites.');
+    expect(text).toContain(
+      'Run a simulated fault in a physics-based model of the satellite, work the recovery checklist, and review how the team responded.',
+    );
+
+    // Jargon glossed out of the flow step, with the computed count preserved
+    // (the two count tests above pin the numbers; this pins the gloss).
+    expect(text).not.toContain('spacecraft twin');
+    expect(text).toContain(
+      `one of ${SUPPORTED_FAULT_TYPES.length} modelled fault types in a physics-based model of the satellite`,
+    );
   });
 
   it('credits NASA visibly for both clips', () => {
@@ -218,16 +246,21 @@ describe('LandingView', () => {
     expect(text).not.toContain('%');
   });
 
-  it('fires each door callback exactly once', () => {
+  it('fires each door callback exactly once and starts the bundled reaction-wheel drill', () => {
     const onOpenConsole = vi.fn();
+    const onStartSampleDrill = vi.fn();
     const onOpenAdoption = vi.fn();
     const onOpenPricing = vi.fn();
     const onOpenFmeca = vi.fn();
-    renderLanding({ onOpenConsole, onOpenAdoption, onOpenPricing, onOpenFmeca });
+    renderLanding({ onOpenConsole, onStartSampleDrill, onOpenAdoption, onOpenPricing, onOpenFmeca });
 
     fireEvent.click(screen.getByRole('button', { name: /Open the console/i }));
     expect(onOpenConsole).toHaveBeenCalledTimes(1);
     expect(onOpenAdoption).toHaveBeenCalledTimes(0);
+    expect(onStartSampleDrill).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run a sample drill' }));
+    expect(onStartSampleDrill).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'SCN-ADCS-01' }));
 
     fireEvent.click(screen.getByRole('button', { name: /How a team adopts it/i }));
     expect(onOpenAdoption).toHaveBeenCalledTimes(1);
@@ -235,8 +268,36 @@ describe('LandingView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Plans & pricing/i }));
     expect(onOpenPricing).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: /Map your FMECA/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check fault coverage' }));
     expect(onOpenFmeca).toHaveBeenCalledTimes(1);
+  });
+
+  it('links the pilot CTA to the named pilot section', () => {
+    renderLanding();
+    const pilot = screen.getByRole('region', { name: 'Start with one spacecraft.' });
+    expect(screen.getByRole('link', { name: 'Scope a pilot' }).getAttribute('href')).toBe(`#${pilot.id}`);
+  });
+
+  it.each(['', 'pilot@example.invalid?cc=other@example.invalid', 'pilot@example.invalid\nother@example.invalid'])(
+    'does not offer a pilot email with unconfigured or invalid input (%j)', (value) => {
+      vi.stubEnv('VITE_PILOT_CONTACT_EMAIL', value);
+      renderLanding();
+      expect(screen.getByText(/No pilot contact is configured/)).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Email about a pilot' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Check fault coverage' })).toBeTruthy();
+    },
+  );
+
+  it('opens a draft to the configured pilot mailbox without attaching coverage input', () => {
+    vi.stubEnv('VITE_PILOT_CONTACT_EMAIL', ' pilot+lab@example.invalid ');
+    renderLanding();
+    const link = screen.getByRole('link', { name: 'Email about a pilot' });
+    const draft = new URL((link as HTMLAnchorElement).href);
+    expect(draft.protocol).toBe('mailto:');
+    expect(draft.pathname).toBe('pilot+lab@example.invalid');
+    expect([...draft.searchParams.keys()]).toEqual(['subject', 'body']);
+    expect(draft.searchParams.get('body')).toContain('Could we schedule a short pilot fit call?');
+    expect(draft.searchParams.get('body')).not.toContain('POWER_RAIL_FAILURE');
   });
 
   // ── N6: the signed-export claim is conditional on a configured key pair ──
@@ -402,6 +463,25 @@ describe('LandingView', () => {
     expect(clip.querySelectorAll('source').length).toBe(1);
   });
 
+  it('honors explicit playback before the video enters the viewport', async () => {
+    stubMatchMedia(true);
+    stubIntersectionObserver();
+    stubMediaPlayback();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    expect(clip.querySelector('source')).toBeNull();
+
+    // The control sits above the observed video, so it can be activated while
+    // the video is still below the fold. No observer event is needed to play.
+    fireEvent.click(screen.getByRole('button', { name: 'Play background footage' }));
+
+    expect(clip.querySelector('source')?.getAttribute('src')).toBe(ACT_TWO_MEDIA.src);
+    expect(clip.autoplay).toBe(false);
+    await waitFor(() => {
+      expect((clip as HTMLVideoElement & { __played?: boolean }).__played).toBe(true);
+    });
+  });
+
   // ── I6: under reduced motion the control must tell the truth ──
   it('under reduced motion the toggle reads "Play" and its press PLAYS (I6)', async () => {
     stubMatchMedia(true);
@@ -419,8 +499,8 @@ describe('LandingView', () => {
 
     fireEvent.click(resting);
 
-    // THE OUTCOME: a deliberate press is an opt-in PLAY. The component defers
-    // play() by one tick (setTimeout 0), so wait for the element to record it.
+    // THE OUTCOME: a deliberate press is an opt-in PLAY. Wait for the
+    // playback effect to run after the video is ready.
     await waitFor(() => {
       expect((clip as HTMLVideoElement & { __played?: boolean }).__played).toBe(true);
     });

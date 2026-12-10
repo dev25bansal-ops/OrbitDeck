@@ -301,180 +301,119 @@ export const FDIRChecklistPanel: React.FC<FDIRChecklistPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [satelliteState, currentStepIndex, currentStep, currentBand, isScenarioRunning]);
 
-  return (
-    <div className="flex flex-col h-full bg-mcc-panel border border-mcc-line overflow-hidden shadow-lg">
-      {/* Header with Scenario Code & Timer */}
-      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between gap-2">
-        {/* min-w-0: at 375 px the title block could not shrink below its
-            content (the 200 px-capped title plus the code chip), so it pushed
-            the timer cluster 15 px past the card's right edge and clipped the
-            reset button. With min-w-0 the title truncates and the timer stays. */}
-        <div className="min-w-0">
-          <div className="flex items-center space-x-2">
-            <span className={`font-mono text-[10px] font-bold px-1.5 py-0.5 shadow-sm shrink-0 ${currentBand !== 'nominal' ? 'bg-mcc-critical text-white' : 'bg-mcc-panel text-mcc-dim border border-mcc-line'}`}>
-              {scenario.code}
-            </span>
-            <span className="text-xs font-mono font-bold text-mcc-text truncate">
-              {scenario.title}
-            </span>
-          </div>
-          <div className="text-[10px] font-mono text-mcc-dim mt-0.5 truncate">
-            Analog: {scenario.historicalAnalog}
-          </div>
-        </div>
+  const completedCount = checklistSteps.filter(step => step.completed).length;
+  const activeStep = isScenarioRunning ? currentStep : undefined;
 
-        <div className="flex items-center space-x-2 shrink-0">
-          <div className="flex items-center space-x-1.5 bg-mcc-void px-2.5 py-1 border border-mcc-line font-mono text-xs text-mcc-info font-bold shadow-sm">
-            <Clock className="w-3.5 h-3.5" />
-            <span>{Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}</span>
-          </div>
+  return (
+    <div className="mcc-panel flex max-h-full flex-1 flex-col overflow-y-auto [&>*]:shrink-0">
+      <header className="px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold">Recovery checklist</h2>
           <button
+            type="button"
             onClick={onRestartScenario}
-            // W59 (A11Y-6): this control is an icon with NO text of its own, and its only
-            // name was `title` — a tooltip, which is not reliably exposed as the accessible
-            // name and is announced late (often on hover, something a keyboard user never
-            // performs). A screen-reader user tabbing the checklist header reached an
-            // UNNAMED button that restarts the scenario and discards the run in progress.
-            // `title` is KEPT below for the sighted mouse user; this is the addition that
-            // makes the name programmatic. Same remedy as the MUTE control in
-            // TelemetryDashboard, which cites the same reason.
             aria-label="Reset Scenario"
-            className="p-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-dim border border-mcc-line transition shadow-sm"
+            className="od-icon-button"
             title="Reset Scenario"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw className="size-4" aria-hidden="true" />
           </button>
         </div>
-      </div>
-
-      {/* Interactive Step Timeline */}
-      <div className="p-3.5 flex-1 overflow-y-auto space-y-3 bg-mcc-panel2/50">
-        <div className="space-y-2.5">
-          {checklistSteps.map((step, idx) => {
-            const isCurrent = idx === currentStepIndex && isScenarioRunning;
-            const isDone = step.completed;
-            // §3.A: live cross-reference of this row's subsystem to twin health.
-            // The current row shows the real-time band; completed rows show the
-            // band FROZEN at their completion (A07 NIT-5 — healthAtCompletion
-            // recorded by handleStepComplete; legacy rows without the field
-            // fall back to 'nominal').
-            //
-            // W59: rowBand / bandStyles / wasAutoVerified were all computed here and
-            // then dropped on the floor — this block rendered nothing, so the row has
-            // carried no health cross-reference at all since it was written. Rendering
-            // them is a VISUAL CHANGE (new badge + new row tint) that wave-59 lint scope
-            // explicitly does not cover, so the dead bindings are deleted and the gap is
-            // recorded here rather than silently shipped inside a lint fix.
-            //
-            // W59-FDIR-BAND-TO-DO: wire rowBand/bandStyles/wasAutoVerified into this
-            // row's JSX (health-band badge, "AUTO-VERIFIED" marker for the §3.A debounce
-            // path, band-derived row tint). The backing data is all live and correct —
-            // getSubsystemHealth() reads real satelliteState and healthAtCompletion is
-            // frozen at completion by handleStepComplete. Blocked on a visual/e2e pass,
-            // not on the data.
-
-            return (
-              <div
-                key={step.id}
-                className={`p-3.5 border transition shadow-sm ${
-                  isDone
-                    ? 'bg-mcc-nominal/10 border-mcc-nominal/40 text-mcc-dim'
-                    : isCurrent
-                    ? 'bg-mcc-panel border-mcc-info text-mcc-text ring-2 ring-mcc-info/20'
-                    : 'bg-mcc-panel/60 border-mcc-line text-mcc-dim'
-                }`}
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start space-x-2.5">
-                    {isDone ? (
-                      <CheckCircle className="w-4 h-4 text-mcc-nominal shrink-0 mt-0.5" />
-                    ) : (
-                      <Circle className={`w-4 h-4 shrink-0 mt-0.5 ${isCurrent ? 'text-mcc-info animate-pulse' : 'text-mcc-dim'}`} />
-                    )}
-                    <div>
-                      <div className="text-xs font-mono font-bold flex items-center space-x-2">
-                        <span className={isCurrent ? 'text-mcc-info' : isDone ? 'text-mcc-nominal' : 'text-mcc-dim'}>
-                          {step.label}
-                        </span>
-                        <span className={`text-[9px] uppercase px-1.5 py-0.2 rounded font-mono font-bold ${
-                          // F7: phase chips use the mcc token ladder —
-                          // amber→caution, rose→critical, cyan→crew, emerald→nominal.
-                          step.phase === 'detect' ? 'bg-mcc-caution/15 text-mcc-caution border border-mcc-caution/50' :
-                          step.phase === 'isolate' ? 'bg-mcc-critical/15 text-mcc-critical border border-mcc-critical/50' :
-                          step.phase === 'recover' ? 'bg-mcc-info/15 text-mcc-crew border border-mcc-info/50' :
-                          'bg-mcc-nominal/15 text-mcc-nominal border border-mcc-nominal/50'
-                        }`}>
-                          {step.phase}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-mcc-dim mt-1 leading-relaxed">
-                        {step.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  {step.completedAt !== undefined && (
-                    <span className="text-[10px] font-mono text-mcc-nominal font-bold shrink-0">
-                      T+{step.completedAt}s
-                    </span>
-                  )}
-                </div>
-
-                {/* Current Active Step Actions */}
-                {isCurrent && (
-                  <div className="mt-3 pt-2.5 border-t border-mcc-line flex flex-col space-y-2">
-                    <div className="text-[11px] font-mono text-mcc-caution bg-mcc-caution/10 p-2 border border-mcc-caution/50 flex items-center space-x-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-mcc-caution" />
-                      <span>{step.consequencesIfSkipped}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[10px] font-mono text-mcc-dim">
-                        Target Time: &lt; {step.timeLimitSeconds}s
-                      </span>
-                      <button
-                        onClick={() => handleStepComplete(idx)}
-                        className="px-3.5 py-1.5 bg-mcc-accent hover:bg-white text-mcc-void font-mono text-xs font-bold shadow-md flex items-center space-x-1.5 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-                      >
-                        <span>{step.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <p className="mt-2 break-words font-mono text-xs tabular-nums text-mcc-faint">{scenario.code}</p>
+        <h3 className="mt-1 break-words text-base font-semibold leading-snug">{scenario.title}</h3>
+        <p className="mt-2 text-sm text-mcc-dim">Analog: {scenario.historicalAnalog}</p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span className={isScenarioRunning ? 'text-mcc-dim' : 'text-mcc-nominal'}>
+            {completedCount} of {checklistSteps.length} steps complete
+          </span>
+          <span className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-mcc-text" title="Scenario elapsed time">
+            <Clock className="size-4 text-mcc-faint" aria-hidden="true" />
+            {Math.floor(elapsedScenarioSeconds / 60)}:{(elapsedScenarioSeconds % 60).toString().padStart(2, '0')}
+          </span>
         </div>
-
-        {/* Command Feedback Banner */}
-        {executionMessage && (
-          <div className={`p-3 font-mono text-xs flex items-center space-x-2 shadow-sm border ${
-            executionMessage.success
-              ? 'bg-mcc-nominal/15 border-mcc-nominal/50 text-mcc-nominal'
-              : 'bg-mcc-critical/15 border-mcc-critical/50 text-mcc-critical'
-          }`}>
-            <Zap className={`w-4 h-4 shrink-0 ${executionMessage.success ? 'text-mcc-nominal' : 'text-mcc-critical'}`} />
-            <span className="font-bold">{executionMessage.text}</span>
-          </div>
+        {checklistSteps.length > 0 && (
+          <progress
+            aria-label="Recovery checklist progress"
+            value={completedCount}
+            max={checklistSteps.length}
+            className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-mcc-void [&::-moz-progress-bar]:bg-mcc-info [&::-webkit-progress-bar]:bg-mcc-void [&::-webkit-progress-value]:bg-mcc-info"
+          />
         )}
-      </div>
+      </header>
 
-      {/* Success Metrics Footer */}
-      <div className="bg-mcc-panel2 p-3 border-t border-mcc-line">
-        <div className="text-[10px] font-mono font-bold text-mcc-dim mb-1 flex items-center space-x-1">
-          <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
-          <span>FDIR RECOVERY ACCEPTANCE CRITERIA:</span>
+      {activeStep && (
+        <div className="border-y border-mcc-line bg-mcc-panel2 px-4 py-4 sm:px-5" aria-current="step">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <p className="font-semibold text-mcc-info">Current step</p>
+            <span className="capitalize text-mcc-dim">{activeStep.phase}</span>
+            <span className="ml-auto font-mono text-xs tabular-nums text-mcc-dim">Target: &lt; {activeStep.timeLimitSeconds}s</span>
+          </div>
+          <h4 className="mt-2 text-base font-semibold leading-snug">{activeStep.label}</h4>
+          <p className="mt-2 text-sm leading-relaxed text-mcc-dim">{activeStep.description}</p>
+          <div className="my-3 flex items-start gap-2 text-sm leading-snug text-mcc-caution">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>{activeStep.consequencesIfSkipped}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleStepComplete(currentStepIndex)}
+            className="od-control od-control-primary w-full justify-between"
+          >
+            <span>{activeStep.commandSnippet ? 'Uplink Recovery CMD' : 'Confirm & Proceed'}</span>
+            <ArrowRight className="size-4 shrink-0" aria-hidden="true" />
+          </button>
         </div>
-        <div className="space-y-0.5">
-          {scenario.successCriteria.map((crit, idx) => (
-            <div key={idx} className="text-[10px] font-mono text-mcc-dim flex items-center space-x-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-mcc-dim" />
-              <span>{crit}</span>
-            </div>
-          ))}
+      )}
+
+      {executionMessage && (
+        <div role="status" className={`flex items-start gap-2 border-b border-mcc-line px-4 py-3 text-sm leading-snug sm:px-5 ${
+          executionMessage.success ? 'text-mcc-nominal' : 'text-mcc-critical'
+        }`}>
+          <Zap className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">{executionMessage.text}</span>
         </div>
-      </div>
+      )}
+
+      {checklistSteps.length > (activeStep ? 1 : 0) && (
+        <div className="px-4 py-4 sm:px-5">
+          <h3 className="text-sm font-semibold">Other checklist steps</h3>
+          <ol className="mt-1 divide-y divide-mcc-line">
+            {checklistSteps.map((step, idx) => {
+              if (activeStep && idx === currentStepIndex) return null;
+              return (
+                <li key={step.id} value={idx + 1} className="flex items-start gap-2.5 py-3">
+                  {step.completed
+                    ? <CheckCircle className="mt-0.5 size-4 shrink-0 text-mcc-nominal" aria-hidden="true" />
+                    : <Circle className="mt-0.5 size-4 shrink-0 text-mcc-faint" aria-hidden="true" />}
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="font-medium leading-snug text-mcc-text">{step.label}</p>
+                    <p className="mt-1 leading-relaxed text-mcc-dim">{step.description}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <span className="capitalize text-mcc-faint">{step.phase}</span>
+                      <span className={step.completed ? 'text-mcc-nominal' : 'text-mcc-dim'}>
+                        {step.completed ? 'Complete' : 'Pending'}
+                      </span>
+                      {step.completedAt !== undefined && (
+                        <span className="font-mono tabular-nums text-mcc-nominal">T+{step.completedAt}s</span>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+
+      <footer className="mt-auto border-t border-mcc-line px-4 py-4 sm:px-5">
+        <h3 className="flex items-start gap-2 text-sm font-semibold leading-snug">
+          <ShieldCheck className="size-4 shrink-0 text-mcc-nominal" aria-hidden="true" />
+          <span>FDIR <span className="lowercase">RECOVERY ACCEPTANCE CRITERIA</span></span>
+        </h3>
+        <ul className="mt-2 list-disc space-y-1 pl-6 text-sm leading-snug text-mcc-dim">
+          {scenario.successCriteria.map((crit, idx) => <li key={idx}>{crit}</li>)}
+        </ul>
+      </footer>
     </div>
   );
 };

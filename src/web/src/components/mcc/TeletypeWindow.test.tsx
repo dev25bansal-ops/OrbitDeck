@@ -8,7 +8,7 @@
  * CLEAR button both wrote/cleared through a *different* handle —
  * `ringRef.current` — which nothing ever assigned, so it was permanently
  * `null`. Effects could therefore never reach the buffer they were printing
- * into: the paper stayed on its `AWAITING FIRST FRAME` placeholder forever,
+ * into: the paper stayed on its `Waiting for the first telemetry frame.` placeholder forever,
  * PRINT PDF stayed disabled, and CLEAR was a no-op. The one 1 Hz
  * housekeeping line an operator's hardcopy exists to record never printed.
  *
@@ -136,7 +136,7 @@ const paper = (): HTMLElement => {
 };
 
 /** Visible text of the roll, with the empty-state placeholder normalised out. */
-const paperText = (): string => paper().textContent?.replace('AWAITING FIRST FRAME', '').trim() ?? '';
+const paperText = (): string => paper().textContent?.replace('Waiting for the first telemetry frame.', '').trim() ?? '';
 
 /**
  * The real slice hook folds store notifications into ONE requestAnimationFrame
@@ -204,7 +204,16 @@ describe('TeletypeWindow hardcopy roll', () => {
   it('leaves the honest empty state when the store has no frame yet', () => {
     render(<TeletypeWindow />);
 
-    expect(paper().textContent).toContain('AWAITING FIRST FRAME');
+    expect(paper().textContent).toContain('Waiting for the first telemetry frame.');
+  });
+
+  it('makes the full-width printout reachable for keyboard scrolling', () => {
+    render(<TeletypeWindow />);
+    const roll = screen.getByRole('region', { name: 'Hardcopy printout' });
+    expect(roll.tabIndex).toBe(0);
+    expect(roll.classList.contains('overflow-auto')).toBe(true);
+    roll.focus();
+    expect(document.activeElement).toBe(roll);
   });
 
   it('prints one HK line per new frame, not one per store notification', async () => {
@@ -238,7 +247,7 @@ describe('TeletypeWindow hardcopy roll', () => {
     await clickAndFlush('tty-clear');
 
     expect(paperText()).toBe('');
-    expect(paper().textContent).toContain('AWAITING FIRST FRAME');
+    expect(paper().textContent).toContain('Waiting for the first telemetry frame.');
     expect(printBtn.hasAttribute('disabled')).toBe(true);
   });
 
@@ -357,7 +366,7 @@ describe('TeletypeWindow PRINT PDF', () => {
     expect(toast.calls).toHaveLength(1);
     expect(toast.calls[0].variant).toBe('error');
     expect(toast.calls[0].message).toContain('TTY PDF export failed');
-    expect(screen.getByTestId('tty-print').textContent).toBe('PRINT PDF');
+    expect(screen.getByTestId('tty-print').textContent).toBe('Print PDF');
     expect(screen.getByTestId('tty-print').hasAttribute('disabled')).toBe(false);
   });
 
@@ -372,7 +381,7 @@ describe('TeletypeWindow PRINT PDF', () => {
       });
     });
 
-    expect(screen.getByTestId('tty-print').textContent).toBe('PRINT PDF');
+    expect(screen.getByTestId('tty-print').textContent).toBe('Print PDF');
     expect(screen.getByTestId('tty-print').hasAttribute('disabled')).toBe(false);
   });
 });

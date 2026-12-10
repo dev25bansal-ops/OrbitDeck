@@ -6,11 +6,12 @@
  * the sine fallback model) and the static M05a station registry, compute
  * visibility windows (passes) per station.
  *
- * Elevation geometry is aligned with utils/groundPassPlanner.ts
- * computeElevation() (spherical Earth R=6378.137 km, slant-range law of
- * cosines) so both code paths agree for the same inputs. AOS/LOS window
- * detection mirrors groundPassPlanner's state machine (elevation strictly
- * above the station's minElevationDeg).
+ * Elevation/azimuth geometry DELEGATES to the canonical spherical-Earth
+ * implementation in utils/orbitalGeometry.ts (lookAngles, R=6378.137 km,
+ * slant-range law of cosines) — computeElevationDeg/computeAzimuthDeg are
+ * thin wrappers, so planner, LUT, and engine agree bit-for-bit by
+ * construction. AOS/LOS window detection mirrors groundPassPlanner's
+ * state machine (elevation strictly above the station's minElevationDeg).
  *
  * No timers, no DOM, no imports from sim/ — safe for worker + test use.
  */
@@ -63,17 +64,16 @@ export interface PassLutOptions {
  *  re-exported here for the MCC consumers' single import site. (A06 T4:
  *  6378.137 is the EQUATORIAL radius; the mean radius is 6371.0 km.) */
 export { EARTH_RADIUS_KM } from './orbitalGeometry';
-import { EARTH_RADIUS_KM } from './orbitalGeometry';
+import { lookAngles } from './orbitalGeometry';
 
 /** Default LEO altitude used by the mission-control twin (km). */
 export const DEFAULT_LEO_ALTITUDE_KM = 550;
 
-const DEG = Math.PI / 180;
-
 /**
  * Topocentric elevation of the spacecraft as seen from a station, from the
- * sub-satellite point only (slant geometry on a spherical Earth).
- * Identical math to groundPassPlanner.ts computeElevation().
+ * sub-satellite point only. Delegates to orbitalGeometry.lookAngles (the
+ * canonical spherical-Earth implementation) — identical math to
+ * groundPassPlanner.ts computeElevation() by construction.
  */
 export function computeElevationDeg(
   trackLatDeg: number,
@@ -81,39 +81,29 @@ export function computeElevationDeg(
   station: Pick<GroundStation, 'latDeg' | 'lonDeg' | 'altM'>,
   altitudeKm: number = DEFAULT_LEO_ALTITUDE_KM,
 ): number {
-  const satLat = trackLatDeg * DEG;
-  const gsLat = station.latDeg * DEG;
-  const dLng = (trackLonDeg - station.lonDeg) * DEG;
-  const cosCentral =
-    Math.sin(gsLat) * Math.sin(satLat) +
-    Math.cos(gsLat) * Math.cos(satLat) * Math.cos(dLng);
-  const central = Math.acos(Math.max(-1, Math.min(1, cosCentral)));
-  const satR = EARTH_RADIUS_KM + altitudeKm;
-  const gsR = EARTH_RADIUS_KM + station.altM / 1000;
-  const slant = Math.sqrt(
-    satR * satR + gsR * gsR - 2 * satR * gsR * Math.cos(central),
-  );
-  const sinEl = (satR * Math.cos(central) - gsR) / Math.max(1e-6, slant);
-  return Math.asin(Math.max(-1, Math.min(1, sinEl))) / DEG;
+  return lookAngles(
+    trackLatDeg,
+    trackLonDeg,
+    altitudeKm,
+    station.latDeg,
+    station.lonDeg,
+    station.altM,
+  ).elevationDeg;
 }
 
 /**
  * Azimuth (clockwise from true north, 0..360 deg) from the station to the
- * sub-satellite point. Standard great-circle initial-bearing formula.
+ * sub-satellite point. Delegates to orbitalGeometry.lookAngles; azimuth is
+ * altitude-independent, so a fixed 0 km altitude is passed (only
+ * .azimuthDeg is read).
  */
 export function computeAzimuthDeg(
   trackLatDeg: number,
   trackLonDeg: number,
   station: Pick<GroundStation, 'latDeg' | 'lonDeg'>,
 ): number {
-  const gsLat = station.latDeg * DEG;
-  const satLat = trackLatDeg * DEG;
-  const dLng = (trackLonDeg - station.lonDeg) * DEG;
-  const y = Math.sin(dLng) * Math.cos(satLat);
-  const x =
-    Math.cos(gsLat) * Math.sin(satLat) -
-    Math.sin(gsLat) * Math.cos(satLat) * Math.cos(dLng);
-  return (Math.atan2(y, x) / DEG + 360) % 360;
+  return lookAngles(trackLatDeg, trackLonDeg, 0, station.latDeg, station.lonDeg, 0)
+    .azimuthDeg;
 }
 
 function isValidSample(s: GroundTrackSample): boolean {

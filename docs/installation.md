@@ -71,6 +71,23 @@ npm run dev          # Vite dev server on http://localhost:5173
 Open http://localhost:5173. Optional Vite flag: `VITE_CAMPAIGN_REALTIME=true`
 runs the campaign timeline in real time instead of compressed (12 h → ~120 s).
 
+To enable the optional pilot email link, set `VITE_PILOT_CONTACT_EMAIL` to an
+approved public inbox when starting Vite or building the static site. From
+`src/web`, use a reserved example address for local testing:
+
+```bash
+VITE_PILOT_CONTACT_EMAIL=pilot@example.org npm run dev
+VITE_PILOT_CONTACT_EMAIL=pilot@example.org npm run build
+```
+
+These are separate commands; stop the dev server before building. Vite reads
+the value at startup for dev and embeds it in the static bundle at build time.
+Restart Vite or rebuild and republish the static bundle after a change. This
+address is public, not a credential or server setting. If it is unset, empty,
+or invalid, the pilot section shows no email link and the coverage check still
+works locally. When configured, the link only opens a draft on click; the app
+does not send email or add coverage inputs or exports to the draft.
+
 ### 1.4 Datasets (optional)
 
 Live telemetry endpoints stream from public datasets under `datasets/raw/`
@@ -133,11 +150,11 @@ document claimed otherwise; `README.md` and the compose file's own comment were
 already correct.) Only
 `TOKEN_REGISTRATION_SECRET` is compose-mandatory (`:?` in `docker-compose.yml`)
 so privileged token issuance can never ship silently disabled. `JWT_SECRET` is
-optional (`:-`) because an RS256 PEM keypair may be supplied instead; the
-server itself fail-closes at boot in production when neither form of JWT
-secret is configured, so the insecure dev fallback cannot silently ship
-either. Accuracy note: an earlier draft claimed both secrets were mandatory
-at the compose level — contradicted by `docker-compose.yml:63`.
+optional (`:-`) because an RS256 PEM keypair may be supplied instead. For
+RS256, explicitly pass `JWT_PRIVATE_KEY` and `JWT_PUBLIC_KEY` to the server
+container (their Compose environment mappings are commented out by default).
+The server refuses to boot in production when neither form of JWT secret is
+configured.
 
 Optional Redis-backed sessions (survive server restarts):
 
@@ -146,11 +163,53 @@ JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
   docker compose --profile full up
 ```
 
-Honest limitations (also documented in `docker-compose.yml`): no volumes are
-mounted, so nothing persists; datasets are not baked into the images, so live
-telemetry endpoints return 503 inside containers unless a dataset volume is
-added; the healthcheck allows a generous start period because the stream cache
-warms up over the first seconds after boot.
+Honest limitations (also documented in `docker-compose.yml`): the server has
+a named data volume, but Redis sessions are ephemeral and in-memory state is
+lost on server restart. Verify writes and restart persistence before relying on
+the volume. Datasets are not baked into the images, and `/api/health` checks
+liveness only, not data or feature readiness. The default port mappings and
+self-signed certificate are for demos, not public deployment; use trusted TLS,
+do not expose the plaintext port, and set `ALLOWED_ORIGINS` to the actual web
+origin before staging for public use.
+
+### Pilot contact: build, smoke test, and rollback
+
+For an existing Compose stack, keep its server configuration (including the
+required `TOKEN_REGISTRATION_SECRET`) in the shell or project `.env`. Set the
+approved public inbox as `VITE_PILOT_CONTACT_EMAIL` in the project `.env` or pass
+it as a build argument when building the **web** image. For a local smoke
+test:
+
+```bash
+docker compose build --build-arg VITE_PILOT_CONTACT_EMAIL=pilot@example.org web
+docker compose up -d --no-deps web
+```
+
+The argument is consumed only during the Vite build. Changing the environment
+of a running container, or restarting it without rebuilding, will not change
+the link. On a new stack use `docker compose up --build` with the build input and
+the server settings described above.
+
+Open `/#pilot` in the rebuilt app in a fresh tab. Check that **Email about a
+pilot** targets the expected inbox and opens a draft only on click. Review the
+draft without sending it: it should contain no coverage entries or export.
+Check that **Check fault coverage** still works using sample faults only. With
+an invalid value, repeat the build and confirm that the email link is absent and
+the coverage check still works.
+
+To disable email, remove the setting from the project `.env` and any launch
+configuration, then rebuild and recreate only the web service. Pass an
+explicitly empty build argument for this rebuild:
+
+```bash
+docker compose build --build-arg VITE_PILOT_CONTACT_EMAIL= web
+docker compose up -d --no-deps web
+```
+
+Refresh `/#pilot` and verify the link is gone and coverage still works. For a
+non-container static deployment, rebuild with an empty value
+(`VITE_PILOT_CONTACT_EMAIL= npm run build` in `src/web`), republish the bundle,
+and repeat the same checks.
 
 ## 4. ML retraining (optional)
 

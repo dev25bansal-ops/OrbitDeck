@@ -1,15 +1,6 @@
-/**
- * Shared dialog-semantics regression for the eight bare-overlay modals fixed
- * in this task (mathworks, ml, live, spaceweather, scenarios,
- * multiplayer, campaign).
- *
- * Host contract (D-43 / layout/Modal.tsx): the shared <Modal> primitive owns
- * role/aria/focus-trap when the modal is rendered inside ModalSlot (registry
- * path). These eight components additionally declare role="dialog" +
- * aria-modal="true" + aria-labelledby on their own overlay root so a standalone
- * render (tests, deep links) is still a named modal dialog.
- *
- * Gate policy: ZERO jest-dom matchers, plain DOM assertions only.
+/** A tool displayed as a dialog must expose exactly one named modal boundary.
+ * Registry-only views get that boundary from <Modal>. Standalone-capable
+ * tools keep their own names if the registry does not supply one.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -20,6 +11,7 @@ import { SpaceWeatherHUDModal } from './spaceweather/SpaceWeatherHUDModal';
 import { ScenarioAuthoringModal } from './scenarios/ScenarioAuthoringModal';
 import { MultiplayerRoomModal } from './multiplayer/MultiplayerRoomModal';
 import { CampaignRunner } from './campaign/CampaignRunner';
+import { Modal } from './layout/Modal';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
 import type { SatelliteState } from '../types/satellite';
 
@@ -156,7 +148,7 @@ const noop = () => {};
 
 function expectDialog(container: HTMLElement, titleFragment: string) {
   const dialogs = container.querySelectorAll('[role="dialog"]');
-  expect(dialogs.length).toBeGreaterThan(0);
+  expect(dialogs).toHaveLength(1);
   const d = dialogs[0];
   expect(d.getAttribute('aria-modal')).toBe('true');
   const labelId = d.getAttribute('aria-labelledby');
@@ -191,39 +183,44 @@ const minimalState = {
 } as unknown as SatelliteState;
 
 describe('shared dialog semantics (bare-overlay modals)', () => {
-  it('SimulinkModelViewerModal exposes role=dialog aria-modal + labelledby', () => {
-    const { container } = render(<SimulinkModelViewerModal onClose={noop} />);
-    expectDialog(container, 'MATLAB / SIMULINK');
+  it('SimulinkModelViewerModal has one named dialog in the shared host', () => {
+    const title = 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture';
+    const { container } = render(<Modal title={title}><SimulinkModelViewerModal onClose={noop} /></Modal>);
+    expectDialog(container, title);
+    expect(screen.getByRole('dialog', { name: title })).toBeTruthy();
   });
 
-  it('MLAnomalyMonitorModal exposes role=dialog aria-modal + labelledby', () => {
+  it('MLAnomalyMonitorModal has one named dialog in the shared host', () => {
+    const title = 'NASA Flight Data Trained Machine Learning Anomaly Detector';
     const ringBufferRef = { current: new TelemetryRingBuffer(600, 32) };
     const { container } = render(
-      <MLAnomalyMonitorModal state={minimalState} ringBufferRef={ringBufferRef} onClose={noop} />,
+      <Modal title={title}><MLAnomalyMonitorModal state={minimalState} ringBufferRef={ringBufferRef} onClose={noop} /></Modal>,
     );
-    expectDialog(container, 'MACHINE LEARNING ANOMALY DETECTOR');
+    expectDialog(container, title);
   });
 
-  it('RealDataStreamingModal exposes role=dialog aria-modal + labelledby', () => {
-    const { container } = render(<RealDataStreamingModal onClose={noop} />);
-    expectDialog(container, 'REAL-TIME TELEMETRY FEEDS');
+  it('RealDataStreamingModal has one named dialog in the shared host', () => {
+    const title = 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets';
+    const { container } = render(<Modal title={title}><RealDataStreamingModal onClose={noop} /></Modal>);
+    expectDialog(container, title);
   });
 
-  it('SpaceWeatherHUDModal exposes role=dialog aria-modal + labelledby', () => {
-    const { container } = render(<SpaceWeatherHUDModal state={minimalState} onClose={noop} />);
-    expectDialog(container, 'SPACE WEATHER');
+  it('SpaceWeatherHUDModal has one named dialog in the shared host', () => {
+    const title = 'Space Weather & Orbital Radiation Environment (SWPC Feed)';
+    const { container } = render(<Modal title={title}><SpaceWeatherHUDModal state={minimalState} onClose={noop} /></Modal>);
+    expectDialog(container, title);
   });
 
   it('ScenarioAuthoringModal exposes role=dialog aria-modal + labelledby', () => {
     const { container } = render(
       <ScenarioAuthoringModal onAddCustomScenario={noop} onClose={noop} />,
     );
-    expectDialog(container, 'SCENARIO AUTHORING STUDIO');
+    expectDialog(container, 'Scenario Authoring Studio');
   });
 
   it('MultiplayerRoomModal exposes role=dialog aria-modal + labelledby', () => {
     const { container } = render(<MultiplayerRoomModal onClose={noop} />);
-    expectDialog(container, 'room:');
+    expectDialog(container, 'Multiplayer training room');
   });
 
   it('MultiplayerRoomModal invokes onClose from its own named close control', () => {
@@ -250,8 +247,18 @@ describe('shared dialog semantics (bare-overlay modals)', () => {
     expectDialog(container, 'PSLV-C59');
   });
 
-  it('dialogs are discoverable by role via getByRole', () => {
-    render(<SimulinkModelViewerModal onClose={noop} />);
-    expect(screen.getByRole('dialog')).toBeTruthy();
+  it('the hosted standalone tools do not announce nested dialogs', () => {
+    const twinRef = { current: { injectFault: vi.fn(), clearAllFaults: vi.fn(), getAlarms: () => [] } };
+    const hosted = [
+      <CampaignRunner hostedByModal twinRef={twinRef} onAAR={noop} onClose={noop} />,
+      <MultiplayerRoomModal hostedByModal onClose={noop} />,
+      <ScenarioAuthoringModal hostedByModal onAddCustomScenario={noop} onClose={noop} />,
+    ];
+    for (const node of hosted) {
+      const view = render(<Modal title="Hosted tool">{node}</Modal>);
+      expectDialog(view.container, 'Hosted tool');
+      expect(screen.getByRole('dialog', { name: 'Hosted tool' })).toBeTruthy();
+      view.unmount();
+    }
   });
 });

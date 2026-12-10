@@ -1,372 +1,207 @@
 # OrbitDeck — Startup Strategy: Satellite Builders as Customers
 
-**Date**: 2026-11-25 · **Owner decision**: reposition OrbitDeck from "FDIR
-training tool for operators" to "the rehearsal and verification layer that
-satellite-building teams (academic and commercial) adopt for their own
-spacecraft".
+**Origin:** 2026-11-25 repositioning from operator training to rehearsal for the
+teams building the spacecraft. **Readiness review:** 2026-12-02.
 
-This document is the strategy spine. It follows the repo's own evidence
-discipline (`docs/pricing.md` §9): every claim either cites a file, or is
-labelled a **company planning assumption**. A strategy document that promises
-capabilities the product lacks is the failure mode this file exists to
-prevent.
-
----
+The [concept note](../OrbitDeck_Concept_Note.pdf) records the broader ambition;
+this document scopes what OrbitDeck can put in front of a design partner now.
+OrbitDeck is a **pre-launch project**, not a claim of incorporation, sales,
+customer results, institutional affiliation or production readiness. Product
+claims below refer to the repository; buyer and budget claims are hypotheses.
 
 ## 1. The repositioning in one paragraph
 
-Today OrbitDeck is packaged and priced as **operator training**: a named
-trainee seat rehearses FDIR drills in a browser, and an organisation buys an
-annual roster. That is a real product with a shipped commercial layer
-(`src/server/src/routes/commercial.ts`), but it sells to the *operator* of a
-satellite, after the spacecraft exists. The pivot is one step upstream in the
-customer's lifecycle: the **team that is building** the satellite — a
-university CubeSat lab, a smallsat startup, a mission integrator — adopts
-OrbitDeck during AIT (assembly, integration, test) and Phase B/C design, uses
-it to rehearse the procedures they are about to fly, and keeps it as the
-training and evidence layer through launch and operations. Same product, sold
-earlier in the lifecycle, to a customer who has a budget line for *risk
-reduction before launch* rather than *training after launch*.
+OrbitDeck is a browser-based fault-response rehearsal console for **university
+CubeSat labs and smallsat builders, India-first**. Before flight, a team can
+choose a modeled fault, run a procedure, and review what the operator did. The
+initial wedge is one relevant procedure during design or assembly, integration
+and test (AIT), not flight control, a digital replica of an arbitrary spacecraft,
+or verification and validation (V&V) sign-off. Operator training remains a use
+case; the hypothesis is that builders will find value earlier, when they can still
+change a procedure or decide what needs a flatsat or software-in-the-loop test.
 
-The strategic claim, stated so it can be wrong: **the buyer with the strongest
-motivation is a first-time or small satellite builder who cannot afford a
-flatsat campaign for every procedure and cannot hire a 20-person mission
-control team.** The product's own honest limits (four supported faults, no
-telemetry ingest, no flight control) mean it sells to that builder **only if**
-the configuration gaps in §4 are closed. This document does not pretend
-otherwise.
+## 2. What already exists in the repository
 
-## 2. What already exists (and does not need building)
+| Capability | Evidence and boundary |
+|---|---|
+| Adoption guide and evidence-cited limits | [`?view=adopt` content](../src/web/src/data/adoption/content/) covers channels, authoring, AAR, and integration boundaries. |
+| Configurable spacecraft profile | [`profileLoader.ts`](../src/web/src/data/profileLoader.ts) loads a static YAML at boot, selected via `?profile=<name>`, with default/bundled fallback. [`spacecraftProfile.ts`](../src/web/src/data/spacecraftProfile.ts) configures channels, limits and supported fault selection over existing extractors/physics, not new physics, a per-account profile store, or a private asset upload. |
+| Seven fault models and preliminary line mapping | [`faultNames.ts`](../src/shared/faultNames.ts) lists reaction-wheel bearing degradation, battery-cell thermal runaway, star-tracker lock loss, propulsion overpressure, comms link loss, power-rail failure and sensor-rail dropout. The [browser mapper](../src/web/src/data/fmecaMapping.ts) distinguishes exact vocabulary from keyword suggestions and preserves unmatched lines. Neither kind of match is proof of coverage; exercise it in a scenario. |
+| Recorded telemetry playback | The [browser file import](../src/web/src/components/replay/RecordingImportButton.tsx) parses `time,<channel>…` CSV (25 MiB UI limit). The [channel resolver](../src/web/src/data/channelResolver.ts) reads imported history rather than the twin for panel values. Missing data is not filled by the simulator. This is not live ingest, raw CCSDS decoding, or hardware-in-the-loop. |
+| Scenario authoring, procedure execution and facilitator controls | [Scenario schema](../src/shared/scenarioSchema.ts), [publish-time flight test](../src/web/src/sim/packFlightTest.ts), and [instructor UI](../src/web/src/components/instructor/InstructorControlPanel.tsx). “Flight test” here means running the pack in the simulator, not testing flight hardware. Multiplayer room scenario IDs are limited to the compiled library. |
+| Scored after-action review (AAR), best-effort persistence, and optional signed export | The [completion path](../src/web/src/state/twinStore.ts) attempts a [gateway write](../src/web/src/services/aarPersist.ts). The debrief distinguishes a stored ID from an offline or failed save. Reads and unsigned hash verification are owner-scoped; signed export and retention have conditions below. |
+| Accounts, named seats and billing-event ingestion | [`routes/commercial.ts`](../src/server/src/routes/commercial.ts) is mounted on the gateway. Provisioned seats can sign in with stable `seat-*` operator IDs; anonymous trial is a separate identity path. The project does not have self-service paid checkout or proven tenant isolation. |
+| Other implementation assets | [README](../README.md) describes deterministic counterfactual branching (ADV-01); [`src/models/twin/`](../src/models/twin/) contains the embeddable C++ twin (parity caveat in §4); [Compose](../docker-compose.yml) supplies a self-host deployment path, not a no-egress or enterprise delivery guarantee. |
 
-The pivot is viable because most of the adoption machinery is shipped, not
-planned:
-
-| Capability | Where it lives | State |
-|---|---|---|
-| In-product adoption guide for teams, 16 sections (telemetry mapping, FMECA→scenario, CCSDS, LEOP, AAR, federated ML, MCS integration) | `src/web/src/data/adoption/content/` (`?view=adopt`), manifest groups `teams` | **shipped** |
-| Evidence-cited "honest limits" register shown to every adopter | `?view=adopt&section=__limits__`, generated by `scripts/build-limits-register.mjs` | **shipped** |
-| Per-organisation commercial layer: accounts, named seats, entitlements, billing webhook | `src/server/src/routes/commercial.ts`, `commercial/accounts.ts`, `commercial/entitlements.ts` | **shipped** (§8.4 of pricing.md) |
-| Verifiable after-action certificate chain (tamper-evident, **owner-scoped**) | `src/shared/aarCanonicalization.ts`, `GET /api/aar/:id/verify` | **shipped**, with a boundary — see note below |
-| Deterministic counterfactual "what-if" branching (design-trade evidence) | ADV-01, README | **shipped** |
-| Embeddable C++ dynamics library with a flat C API | `src/models/twin` (TWIN-01 wave hardening it now) | **shipped**, parity caveat |
-| YAML scenario DSL with a publish-time flight test | `src/shared/scenarioSchema.ts`, `src/web/src/sim/packFlightTest.ts` | **shipped** |
-| Docker Compose two-service deployment, on-prem capable | `docker-compose.yml` | **shipped** |
-
-What this means practically: a satellite builder can already (a) run the stack
-on their own hardware with no data leaving their network, (b) map their FMECA
-lines onto the four supported faults, (c) author and flight-test packs, (d)
-rehearse with their team, and (e) produce a certificate whose hash the
-**issuing operator's own seat** can re-verify. That is a sellable pilot
-**today**, with the caveats in §4 stated up front.
-
-> **The certificate boundary (corrected 2026-11-29, then closed the same day).**
-> An earlier version called the certificate chain a "procurement-checkable
-> artefact". It is now, with a precise meaning. `GET /api/aar/:id/verify` is
-> owner-scoped (404 for any record the caller does not own,
-> `src/server/src/server.ts:3029-3031`), so that route alone could not serve a
-> review board. The cross-party path was built: the owner exports a bundle
-> (`POST /api/aar/:id/export-signed`) carrying the canonical record hash and an
-> **RS256 signature** over it, and a public endpoint
-> (`GET /api/aar/verify-signed`) verifies the pair **with no mission token**. A
-> tampered hash fails. Two limits stand and must be stated to a buyer: the
-> signature proves **integrity and issuance, not the truth of the claims** (a
-> review board checks the record was not altered, not that the operator did
-> well), and it requires an RSA key pair — an HS256 deployment returns
-> `501 NO_RS256_KEYS` rather than issue an unverifiable signature. Tests:
-> `src/server/tests/aarSignedExport.test.ts`.
+**Certificate boundary (recorded 2026-11-29).** Owning a stored record gives a
+seat access to `GET /api/aar/:id/verify`; other seats do not get access by
+being on the roster. An RS256-configured deployment can issue a signed bundle
+to the owner via `POST /api/aar/:id/export-signed`. A reviewer can call public
+`GET /api/aar/verify-signed` with the hash/signature pair and no mission token.
+That endpoint checks the pair **not the record contents**. To check that a
+shared record matches the signed hash, the reviewer must also recompute the
+hash from its [canonical fields](../src/shared/aarCanonicalization.ts). The
+signature establishes integrity of those fields and issuance under the
+trusted key, not truth of client-submitted metrics, mission safety, operator
+qualification or compliance. HS256 deployments cannot sign or verify bundles
+via those routes. Test export, independent verification and key handling before
+promising a reviewer workflow (`src/server/tests/aarSignedExport.test.ts`).
 
 ## 3. The buyer and the wedge
 
-**Buyer profiles, in order of accessible budget:**
+1. **University CubeSat / smallsat lab:** the likely first design partner is a
+   lab with a near-term review or integration milestone and a team that writes
+   or rehearses procedures. Ask who would champion the trial (team lead or
+   faculty adviser), approve data use, and control the budget. A grant or lab
+   budget is a hypothesis, not a purchase commitment.
+2. **Pre-launch smallsat startup:** look for a systems/AIT or mission-ops lead
+   who can name a procedure they would rehearse and explain their current
+   alternative. Ask whether the work shares a test budget or has no buyer.
+3. **Mission integrator / institution:** later discovery, not a current
+   Enterprise pipeline. Confirm a procurement path, data rules and acceptance
+   criteria before treating it as addressable.
 
-1. **University CubeSat / smallsat lab** — has a spacecraft, an FMECA, students
-   who will be the operators, and a design-review gate (PDR/CDR) that rewards
-   demonstrated procedure competence. Budget: grant line, ₹2,00,000/yr
-   (University tier) is defensible against a single flatsat week.
-2. **Early-stage smallsat startup (pre-launch)** — first or second spacecraft,
-   small ops team, investor pressure to show risk retirement. Budget:
-   ₹6–18 lakh/yr (Starter/Pro) against the cost of a launch-delay incident.
-3. **Mission integrator / prime with sub-teams** — must train multiple
-   payload teams on a shared procedure standard. Budget: Enterprise, quote.
-4. **Government / institutional training programme** — the NITE-STAR-adjacent
-   buyer, long sales cycle, procurement-driven; the certificate chain and
-   named-seat audit trail are the entry artefacts.
+The value proposition is **repeatable subsystem-fault rehearsal, procedure
+execution and structured debrief**. Test whether that changes a decision or
+helps a team prepare for a higher-fidelity test. There is no measured savings,
+onboarding-compression number, evidence of willingness to pay, or basis for
+claiming exclusivity. See §10 for adjacent tools.
 
-**Why they adopt (the value case):** you cannot fault flying hardware on
-demand, and a flatsat campaign costs weeks the team does not have. OrbitDeck
-compresses "rehearse the procedure safely, get a scored record" into a browser
-session. **What the repo does not have — and what the strategy must not fake
-— is a measured onboarding-compression number.** `docs/pricing.md` §10.3 is
-explicit: no published figure exists for how long commercial operators take to
-console competence; the company's own pilot would produce the first benchmark.
-The value case is qualitative until the first pilot produces a number.
+## 4. What shipped, and what still gates adoption
 
-**The defensible claim** (from pricing.md §6.1/§12): not "the only
-browser-based satellite trainer" — a free competitor exists — but
-**subsystem-level fault rehearsal with procedure execution, instructor-led
-session control, and a verifiable after-action record**. None of the free
-competitor's shipped product offers those.
+| # | Status and provenance | Remaining boundary |
+|---|---|---|
+| G1 | **Runtime profile implemented.** The original goal and format are in the [G1 spec](g1-spacecraft-profile-spec.md). | A static asset configures existing channel bindings and faults without a TypeScript fork. A new simulated signal still needs an extractor/model change; a channel with no source shows NO DATA. Treat static profile assets as readable by anyone who can reach the web deployment. |
+| G2 | **Fault set expanded from four to seven.** The 2026-11-26 [G2 spike](g2-fault-contribution-spec.md) audited the then-supported parameter subset, flagged the then-unenforced `faults.enabled` selection, and prioritized comms → power-rail → sensor-rail. [Routing](../src/web/src/scenarios/faultRouting.ts) now checks fault selection. | Parameters only work where the routing/model consumes them; vocabulary coverage is not vehicle fidelity. Deployables and arbitrary fault physics are not implied. Published custom packs are not necessarily selectable as multiplayer room scenarios (`ALLOWED_SCENARIOS` in `server.ts`). |
+| G3 | **Partial: browser CSV playback implemented 2026-11-30.** [Parser](../src/web/src/data/telemetryRecording.ts) rejects malformed input and non-increasing time; blanks are absent; failed import does not switch to partial data. | Replaying a time series is not a live connection, driving new simulated physics, or decoding/decommutating CCSDS downlink. CCSDS frame generator/inspector remains educational. |
+| G4 | **Stable named-seat sign-in mounted 2026-11-25 (`bd654b1f`).** Earlier commercial routes were not reachable on the main gateway. | The account route creates the first seat; do not assume self-service roster administration. Verified identity is not organisation isolation. The gateway has no organisation room ownership/count; the [pack listing](../src/server/src/server.ts) is unauthenticated and returns raw published YAML. Use approved synthetic/redacted content on shared/public setups. |
+| G5 | **Partial: SQLite AAR read index added 2026-11-30** ([`aarIndex.ts`](../src/server/src/aarIndex.ts), [`persistence.ts`](../src/server/src/persistence.ts)). JSONL is authoritative and remains the fallback; `trimOwner()` exists but is not wired into retention. | Global eviction still applies (JSONL: 10,000 rows / 32 MiB; index: global row cap). Do not promise a time window, per-tenant quota or an archive. Live room journals use in-memory state and are not a durable review repository. Test export, backup/restore and data handling in the target environment before keeping required review evidence there. |
+| G6 | **C++ twin available with parity caveat** (TWIN-03; [digital-twin guide](../src/web/src/data/adoption/content/digital-twin-library.md)). | Full JS↔C++ parity is not established; not needed for a browser pilot. Do not imply embedded-rig equivalence. |
+| G7 | **Completion-to-gateway write added 2026-11-30.** Earlier completed runs created a local AAR without POSTing it; `twinStore` now calls `aarPersist`. The current completion path attaches `certNumber` and the persistence projection forwards it when present. | An offline or rejected write is not durable; check the debrief and read back with the owning seat. The signed path needs RSA configuration; export required evidence promptly rather than relying on retention. |
 
-## 4. The gaps that block the builder sale (and what closing them costs)
+**Gate order:** run a synthetic end-to-end rehearsal first. Check the selected
+profile and pack paths, role boundaries, AAR save/read-back/export, and what
+leaves the deployment before any real-data pilot. If required isolation or
+record handling is unproven, stay synthetic or postpone. Let actual partner
+gaps drive new fault families, raw ingest or storage work.
 
-These are the reason a builder cannot adopt OrbitDeck today without a code
-change. They are ranked by how hard they block the sale, and each names the
-file where the constraint lives — the fix is scoped to engineering the fleet
-already knows how to do.
+## 5. Packaging and pricing
 
-| # | Gap | Blocks | Constraint location | Shape of the fix |
-|---|---|---|---|---|
-| G1 | **No per-spacecraft configuration.** The channel catalog and the scenario library are source files compiled into the bundle; adding a customer's channels or faults is a code change and a rebuild. | Every builder, immediately. A team cannot adopt "their own spacecraft" without editing TypeScript. | `connect-your-telemetry.md` Honest limits; `src/web/src/data/channelCatalog.ts` | **Highest-value work.** A runtime-loaded spacecraft profile: a JSON/YAML file declaring channel defs, fault set, and limits, loaded at boot (or from the commercial account), so a customer configures their bus without a forked build. This is the single change that most converts OrbitDeck from "our demo satellite" to "your satellite". |
-| G2 | **Four supported faults** (`RW2_BEARING_DEGRADATION`, `BATTERY_CELL2_THERMAL_RUNAWAY`, `STAR_TRACKER_LOCK_LOSS`, `PROPULSION_OVERPRESSURE`); 13 of 17 `inject.parameters` keys are inert. | A builder whose FMECA is dominated by other failure modes (comms, sensor, power-rail, deployables) finds their lines unmapped. | `team-adoption-roadmap.md` Honest limits; `src/web/src/scenarios/faultRouting.ts:115-148` | A **fault-model contribution path**: a documented, tested way to add a fault model — parameters the engine actually reads, plus a contract test. Start with the two or three fault families the first pilots ask for. **Scoped 2026-11-26**: design spike on `spike/g2-fault-contribution` — spec `docs/g2-fault-contribution-spec.md`, failing contract `src/web/tests/unit/g2FaultContribution.test.ts`. Audit **verified 4-of-17** (not 13 wrong — see spec §1.2) and found one thing this row did not know: G1 shipped `faults.enabled` as *parsed but unenforced* (`channelResolver.ts:83-85` has no consumer), so the first G2 wave must wire that gate before adding faults (spec §2, D1-enforcement). First families ordered comms → power-rail → sensor-rail, deployables deferred with reason (spec §5). |
-| G3 | **No telemetry ingest.** CCSDS support is a synthetic frame generator + inspector, not a parser; the channel catalog reads the simulator's own state only. | A builder with flight software already producing telemetry cannot replay their own data. | `connect-your-telemetry.md`, `ccsds-integration.md` Honest limits | **PARTIALLY CLOSED 2026-11-30.** The replay lane ships for the format a team can actually produce: `src/web/src/data/telemetryRecording.ts` parses a `time,<channel>…` CSV, `state/recordingStore.ts` holds it, and `channelResolver.getPanelExtractor` makes every console panel read from it — no per-panel opt-in. Strict by design: a malformed file loads nothing and lists every bad line; an empty cell is *absent*, never `0`; non-monotonic time is rejected. Round-trips with the console's own Export CSV. **Still open:** CCSDS transfer-frame decoding and de-commutation — raw downlink remains a gap, and the docs say so. |
-| G4 | **Named-seat durability is instructor/observer-only; trainee seats are anonymous `op-<uuid>`.** | The thing being sold (a durable team rehearsal record) is not yet a capability of the build for trainees. | `docs/pricing.md` §8.1/§8.3; `src/server/src/server.ts:2638-2731` | **CLOSED 2026-11-25 (`bd654b1f`).** Root cause was one layer below this table: the commercial layer already minted account-scoped tokens carrying the seat's provisioned `operatorId`, but `registerCommercialRoutes` was never mounted in `server.ts` — every `/api/commercial/*` route 404'd on the live gateway. The fix mounts the group (+48 lines at `server.ts:3637`, raw-body webhook parser pre-mounted at `:300`); a named trainee seat now signs in via `/api/commercial/session` with a stable `seat-*` identity and its AAR follows it across re-mints. The anonymous trial path is unchanged. |
-| G5 | **AAR rows persist to a JSONL log on the `/data` volume, but every read materialises the whole file and retention is GLOBAL** (10,000 records / 32 MiB, oldest dropped across all owners). | A paying review board can have its records evicted by another organisation's activity, and lookup cost grows with the file. | `docs/pricing.md` §8.2; `src/server/src/persistence.ts` | **PARTIALLY CLOSED 2026-11-30.** `src/server/src/aarIndex.ts` adds a SQLite index (`node:sqlite`, built into Node 24 — no new dependency) keyed on record id with a `stored_at` ordering index and an `owner` index. Reads try the index first and fall back to the JSONL, which remains authoritative; the index backfills from the log on first use and never blocks an append. `trimOwner()` gives per-owner retention so one customer cannot evict another's records. **Still open:** the JSONL compaction itself is still global (the index narrows the queryable window but the file cap is unchanged), and journals remain in-memory. A Postgres/S3 store is still the answer for multi-instance deployment; this closes the single-instance case. |
-| G6 | **JS↔C++ parity red by design** (three fields per step). | Only matters for a builder embedding the C++ twin in a rig (G1's harder cousin). Not a blocker for the rehearsal product. | `digital-twin-library.md`; TWIN-03 | Leave red-by-design; the honest limits text already handles it. Do not "fix" by tolerance edit. |
-| G7 | **The product never wrote an AAR to the server.** The durable store (`POST /api/aar`), the certificate verify and the signed export all shipped, but the web client built the record in `twinStore.handleScenarioComplete` and stopped at `setAarRecord` — so nothing reached the server and a rehearsal's after-action record vanished on reload. The three artefacts §2 sells had nothing to act on for any run the product produced. | Every buyer who expects the record a review board verifies. This is a correctness fix, not a feature. | `state/twinStore.ts` (no POST), `services/aarPersist.ts` did not exist | **CLOSED 2026-11-30.** `services/aarPersist.ts` projects the client record onto the server schema and POSTs it (`fire-and-forget`, honest no-op when there is no gateway token); `twinStore` persists on completion and keeps the outcome; the AAR panel states *what actually happened* — the stored id, "not stored (offline)", or "saving", never a fabricated "saved". `certNumber` is deliberately not minted server-side (the certificate modal owns the display number); a record without it is still hash-verifiable. Verified live: a completion produced `POST /api/aar`, the server stored it, owner-scoped read-back returned the exact run, and `/verify` computed its certificate hash. Tests: `tests/unit/aarPersist.test.ts` (8, non-vacuous), `components/aar/AfterActionReviewModal.test.tsx` durability cases (3, non-vacuous). |
+The [catalogue](../src/shared/commercial.ts) lists Community (free), University
+(₹2,00,000/year), Starter (₹6,00,000/year), Pro (₹18,00,000/year), and Enterprise
+(quote only). This is a published price list, not an offer to transact here, a
+sales record, or evidence of demand. The billing unit is the organisation;
+named seats are roster entitlements, not a per-seat or per-spacecraft price.
+Community is a named account tier; anonymous trial is not a tier.
 
-**Engineering sequencing (recommended):** ~~G4~~ → G1 → G2 → G3 → G5 → ~~G7~~. G4
-(~~a correctness fix on the commercial layer~~) is **done** (`bd654b1f`,
-2026-11-25) — the commercial routes are now mounted, so a named trainee seat
-can sign in. G1 is the biggest conversion lever (customer's own spacecraft
-without a fork) and is now the top open gap. G2/G3 widen the addressable
-builder. G5 is a procurement requirement that arrives with the first paid
-pilot, not before.
+- **What entitlements deliver:** the account store checks the seat limit at
+  provisioning (2/25/100 for Community/University/Starter; unspecified counts
+  remain platform-capped). On eligible account plans, the usage endpoint reports
+  available usage (not organisation room count), and the audit endpoint exports
+  **account ledger events**, not pooled training records. Room safety limits are
+  not guaranteed allocations; plan-specific organisation room/trainee limits
+  should not be presented as enforced. The catalogue's organisation AAR day
+  windows are planned, not enforced and not retention guarantees.
+- **No cart or enterprise availability claim:** the pricing UI says to ask for
+  an account; paid activation is via a configured signed billing event. A webhook
+  and catalogue do not demonstrate a production checkout or invoicing flow.
+  Enterprise SSO and on-premises terms are contract concepts, not verified
+  deliveries; training services are marked `available: false`.
+- **Start with the [two-week design-partner pilot](startup-launch.md#the-design-partner-pilot), not a new SKU.** Test scope, delivery cost and willingness to pay. Extend toward the adoption roadmap below only if the partner wants more work and the delivery requirements are met. Do not inherit the Starter price, promise a service as available, or describe the pilot as sold. University is a catalogue reference, not a validated entry price for a lab.
 
-## 5. Packaging and pricing changes
+## 6. Proposed pilot playbook (up to 90 days, one builder)
 
-The existing catalogue (`src/shared/commercial.ts`, documented in
-`docs/pricing.md` §4) prices per organisation per year, with named seats as
-the metered roster limit. **Keep the basis** — it is the defensible one
-(pricing.md §3.2). Three adjustments adapt it to the builder buyer:
+Adapted from the [team adoption roadmap](../src/web/src/data/adoption/content/team-adoption-roadmap.md).
+These are milestones to agree with a willing partner, not contracted delivery.
 
-1. **Add a "Pilot" motion, not a new price tier.** A 90-day paid pilot at the
-   Starter price, scoped to one spacecraft, one team, one FMECA extract. This
-   matches the shipped `team-adoption-roadmap.md` (a 90-day plan already
-   exists) and turns the first sale into evidence (the onboarding benchmark
-   §10.3 says the company lacks). Do not create a new SKU in
-   `commercial.ts` until the pilot has been sold once — a catalogue entry is
-   a promise, and the promise should be earned by the first pilot, per
-   pricing.md §9.2's "describe the tier as what the plan is".
-2. **Reposition the University tier as the builder entry point.** It already
-   exists at ₹2,00,000/yr; the change is marketing (the Adopt view and the
-   README's "Commercial" section), not the catalogue. A CubeSat lab is a
-   builder, and the University tier is priced for it.
-3. **The training services line stays `available: false`** until there is a
-   delivery team (pricing.md §7.5). The pivot makes *software* the wedge;
-   instructor-led training is an upsell that must not be sold yet.
+| Phase | Weeks | Deliverable and exit check |
+|---|---|---|
+| Stand-up | 1–2 | Synthetic run and named roles if needed; verify run result and record save/read-back in the intended setup, or agree on a local export-only flow. |
+| Map | 3–4 | One procedure plus a few synthetic or approved redacted failure-mode/channel examples; document candidate matches, NO DATA and unmapped lines. Verify a candidate against the active profile and an actual scenario. Do not request raw FMECA or a recorded flight pass. |
+| Author | 5–8 | One agreed scenario with criteria, reviewed with the builder and flight-tested in the simulator. Flag if it requires a local rather than multiplayer run. |
+| Rehearse and review | 9–12 | Repeat the procedure, compare the debriefs, and get the builder's view on what changed and what still needs higher-fidelity test. Agree who owns any reviewed export. |
 
-**What must not change:** no per-spacecraft price (refuted twice, pricing.md
-§3), no retention-duration promise (§8.2), no "unlimited" language (§9.2).
+Track time to first usable authored pack and first passing run, what changed
+in the procedure, and which gaps stopped adoption. AARs already surface
+`reactionTimeSeconds`, `durationSeconds`, hesitation, mistakes and a baseline
+comparison (`src/web/src/types/satellite.ts`); those are rehearsal measures,
+not proof that onboarding sped up. Define measures with the partner before
+using them. A workload measure such as NASA-TLX is an optional research design,
+not a shipped feature or a required pilot questionnaire. Keep findings internal
+unless the partner approves external use separately.
 
-## 6. The pilot playbook (first 90 days, one builder)
-
-Derived from the shipped `team-adoption-roadmap.md`, adapted to a customer
-engagement rather than a self-serve adoption:
-
-| Phase | Weeks | Deliverable | Go/no-go |
-|---|---|---|---|
-| Stand-up | 1–2 | Stack running on the customer's hardware (or hosted with a data-processing agreement); instructor + trainee seats; all bundled packs fly | A run ending with an AAR status and score; no `scenarioLoader` compile warnings |
-| Map | 3–4 | A table: customer mnemonic → nearest catalog channel → verdict (telemetered / NO DATA / absent); an FMECA triage against the four supported faults with unmapped lines listed | Every scenario they plan uses only telemetered channels, or they accept NO DATA in writing |
-| Author | 5–8 | One pack per mapped FMECA line, each flight-tested before publish; a register of unmapped lines with reasons | Each pack compiles and publishes (no 422); packs used in rooms are in `LIBRARY_SCENARIO_FAULTS` |
-| Rehearse | 9–12 | Four rehearsals over the highest-severity lines; one AAR per run; a written decision on where records live | Each run ends with status + score; certificate hash reproducible via `GET /api/aar/:id/verify` |
-
-**The evidence the pilot must produce** (this is the whole point — it is the
-number the company currently lacks): time-to-first-authored-pack,
-time-to-first-passing-rehearsal, and the customer's own before/after on
-procedure-execution confidence. Capture them in a pilot report; that report
-becomes the first marketing artefact that is not a projection.
-
-**Part of that number is already instrumented (verified 2026-11-29).**
-`AARRecord` records `reactionTimeSeconds`, `durationSeconds`,
-`hesitationCount`, `mistakes[]` and a `seniorBaselineComparison` against expert
-and average-operator times (`src/web/src/types/satellite.ts:328`). So
-time-to-first-correct-action, and its trend across a team's rehearsals, needs
-**no new instrumentation** — only a pilot report that plots it. The one genuine
-addition is a workload measure: a NASA-TLX-style pre/post pair on the AAR, the
-instrument used in published human-factors work (see
-`docs/competitive-research-2026-11-29.md`, round 9), rather than an invented
-confidence scale. This is a reporting and questionnaire change, not a data-model
-change.
-
-**Exit criteria for the pilot:** the customer can author and run their own
-scenarios without vendor help, and can state in one sentence which of their
-FMECA lines OrbitDeck does **not** cover (because they mapped it and hit G2).
-An honest "it covers 6 of our 18 lines and here is the gap list" is a
-*successful* pilot — it is a roadmap document signed by a customer.
+**Exit:** the builder can author or adapt and run the agreed exercise, states
+which failure modes were not covered, and decides whether further work is worth
+it. An explicit no-fit result on the high-priority procedure is useful evidence,
+not a case study or a sales success.
 
 ## 7. Go-to-market, India-first
 
-The repo's own positioning (pricing.md §12) holds and needs no reinvention:
-rupee pricing, data residency, DPIIT/StartupTN credibility, IN-SPACe/ISTRAC
-adjacency. The builder pivot sharpens the target:
-
-- **Where builders gather:** university space programmes (IIT/NIT/IIST and
-  state university CubeSat labs), IN-SPACe's authorised-participant list,
-  smallsat startups in Bengaluru/Hyderabad/Chennai, and mission integrators.
-- **The first conversation is not a demo of the 3D twin** — it is "send us
-  your FMECA extract and one recorded pass of telemetry, and we will tell you
-  which lines we can rehearse today and which we cannot." The honest gap list
-  is the sales asset, because it is the thing a free competitor cannot
-  produce and a procurement auditor will trust.
-- **The proof artefact** for a review board is the verifiable after-action
-  certificate chain (pricing.md §1.3) plus the counterfactual branch
-  (ADV-01) as design-trade evidence.
+- Start discovery with university CubeSat teams and smallsat builders in India
+  with an upcoming design review or integration milestone. IIT/NIT/IIST labs,
+  student teams and space-sector networks are places to look, not affiliations.
+  INR list pricing does not imply local data residency, DPIIT or StartupTN
+  recognition, or IN-SPACe/ISTRAC affiliation or approval.
+- First conversation: **one procedure and a few synthetic or approved redacted
+  examples**. Use the browser mapper to get a preliminary gap list; coverage
+  notes include the text entered, so share only approved copies. Do not email
+  or paste raw FMECA, telemetry, credentials, or restricted material into a
+  public instance or an intake channel.
+- Start with what the team can debrief from a synthetic run. Discuss private
+  handling, network boundaries, record export and reviewer checks separately
+  before accepting sensitive inputs. See the [builder one-pager](builder-one-pager.md).
 
 ## 8. What would make this strategy wrong (falsifiers)
 
-Stated so the strategy can be revised on evidence, not defended:
+1. **Configuration does not cover the job.** Can a team map its target
+   procedure without a source edit? Measure where the profile, channel coverage,
+   or room allowlist stops it.
+2. **The model misses the important faults.** Count confirmed, suggested and
+   unmapped high-priority lines, then see which require different physics or a
+   higher-fidelity environment.
+3. **There is no buyer or budget.** Ask who would pay, from which budget, and
+   what the team already uses. If no owner values the outcome over the current
+   alternative, change the segment or scope.
+4. **The rehearsal does not change an outcome.** Record setup effort and
+   whether the team found a useful procedure change or would schedule a second
+   rehearsal. Do not sell time savings without a comparison.
+5. **Interested teams will only try it free.** This willingness-to-pay
+   hypothesis (added 2026-11-29) came from the internal [competitive research
+   log](competitive-research-2026-11-29.md); it is not a market-wide finding.
+   Ask what outcome, if any, would make a follow-on worth paying for.
+6. **Procurement does not fit.** The 2026-11-29 review found no reliable
+   published numerical procurement floor. Ask about the buyer's actual route,
+   policy thresholds and approved vendor requirements; do not quote a universal
+   floor or infer that government buyers can buy at the published list price.
 
-1. **No builder will edit a source file.** If G1 (per-spacecraft config) is
-   not closed, the first pilot cannot complete its Map phase without vendor
-   code changes, and the "adopt" story collapses. This is the load-bearing
-   assumption.
-2. **The four faults do not cover a real FMECA tail.** If every pilot's
-   FMECA triage leaves most high-severity lines unmapped, the product is a
-   demo for that customer and G2 becomes the top priority instead of G1.
-3. **Builders do not have a rehearsal budget line.** If the buyer says "we
-   do this in flatsat, we will not pay for software rehearsal", the pivot is
-   wrong and the operator-training positioning (the original) was right.
-4. **Pilot produces no measurable compression.** If time-to-authored-pack is
-   weeks, the value case is too thin to price against.
+## 9. Immediate next actions
 
-5. **The Indian builder expects the rehearsal to be free.** Added 2026-11-29 on
-   evidence in `docs/competitive-research-2026-11-29.md` (round 4): across the
-   30 highest-valued Indian space-tech startups, not one reached ₹100cr revenue
-   as of 2025 and most sit at ₹1–5cr, while buyers in that market "expect a free
-   pilot" if a product is not immediately ready. If the first pilot's buyer asks
-   for the rehearsal free on that basis, the **paid-pilot motion in §5.1 is
-   mispriced** and the University tier is the only defensible entry point. The
-   cheap test is the same first pilot: ask for the paid 90 days and record the
-   answer. This falsifier does not threaten the pivot's value case — a
-   self-serve, no-signup demo is exactly what a free-pilot-expecting buyer
-   wants, and the product already ships one — it threatens the pricing motion.
+1. Retain the record of completed work: G4 route mounting (`bd654b1f`), G1
+   [profile spike](g1-spacecraft-profile-spec.md) and runtime loader, G2
+   [contribution spike](g2-fault-contribution-spec.md) and fault expansion, and
+   the G3/G5/G7 partial or completed work tracked in §4.
+2. Make the [builder one-pager](builder-one-pager.md) and sample mapper useful
+   before turning on real outreach. Dry-run the journey from a redacted sample
+   to a supported scenario and a debrief. Return an explicit gap rather than
+   letting a weak keyword match decide coverage.
+3. Recruit discovery conversations only through an agreed intake route and
+   collect the decision evidence in §6/§8. Review pilot data handling, export
+   and deployment configuration before accepting anything non-synthetic.
+4. Re-prioritise engineering from demonstrated blockers. Don't treat the
+   presence of checkout-adjacent routes, a static deployment recipe or a signed
+   export API as proof of production operations.
 
-6. **The buyer's procurement floor is above the whole price list.** Added
-   2026-11-29. This is a STRUCTURAL constraint, distinct from falsifier 5's
-   willingness-to-pay, and it is stated at the strength of the evidence, which
-   is **weak**:
+## 10. Category difference: tools are complementary unless evidence says otherwise
 
-   - What IS verifiable: the highest tier OrbitDeck publishes is
-     ₹18,00,000/yr (Pro, ~$21,687 at the ₹83/$ planning rate, re-derived from
-     `commercial.ts` this round); Enterprise is quote-only from ₹10,00,000.
-     That is the entire span of what the product can be bought for.
-   - What is a REASONED SUSPICION, not a measured fact: defence and government
-     space programmes — the buyers most likely to hold a rehearsal budget line —
-     typically procure through processes where the minimum transactable
-     contract value is well above ~$22K. This round could not verify a specific
-     threshold from a primary source. An earlier draft of this falsifier cited
-     a "$1M floor" figure; that number was traced to a secondary summary and
-     could not be confirmed in the source thread (HN 18638344 has no retrievable
-     comments), so it is removed rather than softened. A number with no
-     retrievable provenance must not be quoted as fact.
-
-   Why it still belongs here: if a procurement floor above ~$22K exists for the
-   target buyer, the product **cannot be bought at list price through a
-   procurement office** — not because it is overpriced but because it is too
-   small to procure. That would be a strategy change (multi-year commitment, a
-   site licence bundling seats and training, or a route through a partner who
-   already holds a framework agreement), not a pricing tweak.
-
-   The cheap test is one question in the first pilot call: what is the minimum
-   contract value their procurement process will process? Record the answer. If
-   it is six figures, this falsifier fires.
-
-Each falsifier has a cheap test in the first pilot. Run the pilot before
-investing in G3/G5.
-
-## 9. Immediate next actions (for the agent fleet)
-
-Ordered, each scoped to a division the fleet already has:
-
-1. ~~**Correctness first (platform division, wave):** close G4~~ — **DONE**
-   2026-11-25, `bd654b1f` (the commercial routes had never been mounted; a
-   named trainee seat now signs in through `/api/commercial/session`).
-2. **Strategy artefact (assets/docs division):** a two-page builder
-   one-pager derived from this document + the existing Adopt sections, with
-   the §4 gap table as the "what we do not cover" page. No new claims beyond
-   what §2/§4 cite.
-3. ~~**Design spike (platform, after G4):** G1 per-spacecraft profile format.~~
-   **DONE** — `docs/g1-spacecraft-profile-spec.md`, and shipped through
-   boot-time profile loading (G1 complete).
-4. ~~**Design spike (platform, next):** G2 fault-model contribution path.~~
-   **DONE** 2026-11-26, `spike/g2-fault-contribution` —
-   `docs/g2-fault-contribution-spec.md` + a failing contract
-   (`src/web/tests/unit/g2FaultContribution.test.ts`). Its first
-   implementation step is **not** a new fault: it is wiring the
-   `faults.enabled` gate G1 shipped unenforced (spec §6 step 1).
-5. **Pilot instrument (QA/platform):** the three pilot metrics from §6,
-   captured from existing run data (no new telemetry needed if the AAR store
-   already records durations — verify first).
-
-Do not start G3/G5 until a real pilot has produced the §6 evidence.
-
-## 10. Category difference: NOS3 is a V&V tool; OrbitDeck is rehearsal with accountability
-
-§3's defensible claim names the competition only obliquely ("a free competitor
-exists"). The nearest adjacent tool is explicit: **NASA's NOS3** (NASA
-Operational Simulator for Small Satellites). It has to be stated precisely,
-because the lazy framing — "it is a simulator, OrbitDeck is a simulator" —
-misreads both products and would make OrbitDeck look like a weaker clone of a
-free NASA tool. It is not that. It is a different category of product.
-
-**What NOS3 is.** Its README calls it "a suite of tools … to aid in areas such
-as software development, integration & test (I&T), mission operations/training,
-verification and validation (V&V), and software systems check-out", including
-"an operator interface/ground station, dynamics and environment simulations,
-and software-based models of spacecraft hardware." It is a **flight-software
-integration and V&V environment**: real cFS / F´ flight software run against
-hardware-bus simulators, with COSMOS/YAMCS ground software out of the box, and
-fault-injection "back doors for testing various fault scenarios"
-([README](https://raw.githubusercontent.com/nasa/nos3/main/README.md),
-[docs](https://nos3.readthedocs.io/en/latest/)). (The `nasagov.github.io/nos3`
-site returns 404; the live documentation is readthedocs.)
-
-**Where NOS3 is ahead of OrbitDeck — say it plainly.** On vehicle simulation,
-NOS3 simulates **more of the spacecraft than OrbitDeck does**, and against real
-flight software rather than a TypeScript model. This document does not claim
-otherwise. A builder who needs flight-software-in-the-loop integration or V&V
-sign-off should use NOS3, full stop.
-
-**The category difference.** OrbitDeck is not an integration-and-test
-environment; it is a **training-and-accountability layer around a rehearsal**.
-Three things define it, and none appears anywhere in NOS3's own documentation:
-
-1. **A guided procedure engine that gates an operator step by step.** The
-   console only offers the commands the seat's role is permitted — the same
-   `TRAINEE_ALLOWED_COMMANDS` set the server's RBAC enforces —
-   `src/web/src/components/mcc/commandConsoleLogic.ts:356`, `:378` — and a run
-   is scored against the scenario's own declared steps and success criteria,
-   not a global formula (`src/web/src/scenarios/scoring.ts`; the record's shape
-   is described in `assessment-grading.md`).
-2. **An explicit instructor role that runs the exercise**, distinct from the
-   trainee executing it (`src/web/src/components/instructor/InstructorControlPanel.tsx`;
-   observer seats are read-only and uplink-locked, `commandConsoleLogic.ts:406`).
-3. **A scored, downloadable, and signed after-action record.** Every run
-   produces an `AARRecord` with a score, status and decision timeline, and a
-   completed stored run exports as an RS256-signed bundle that a reviewer with
-   no account verifies at a public endpoint (§2 and `assessment-grading.md`).
-
-NOS3's documentation uses none of the role/feature terms that define this
-layer — no "instructor", "evaluator", "trainee", "after-action", "debrief",
-"scoring", "grade", or "checklist" as a role or feature appears in its README
-or its 52 indexed doc pages, and its operator-procedure section is a stub
-(`STF_QuickLook`: "Standard Operating Procedures … TBD"). A TBD is not a
-permanent absence, so this is a snapshot claim, not a guarantee. But the claim
-that matters is **category difference, not feature parity**: one product
-simulates a vehicle for V&V; the other produces an accountable record of an
-operator executing a procedure. A builder could use both — NOS3 for
-integration, OrbitDeck for training and the audit trail.
-
-**The falsifier for this framing.** If a builder says "we already get operator
-procedures and scoring out of NOS3/COSMOS", then NOS3 has shipped the
-differentiator and this section is wrong. Re-check NOS3's SOP section before
-making the category claim in a sales conversation; if it has shipped, §3's
-"defensible claim" is no longer defensible on this axis and the strategy
-revises on that evidence.
-
----
-
-*This document is a strategy spine, not a claim of revenue. Every capability
-named in §2 cites a file; every gap in §4 cites the constraint's location;
-every number that would be a market claim is either cited to
-`docs/pricing.md` or labelled a company planning assumption.*
+[NASA NOS3](https://github.com/nasa/nos3) describes itself as a suite for
+software development, integration and test, mission operations/training, V&V
+and system checkout; its [documentation](https://nos3.readthedocs.io/en/latest/)
+describes spacecraft hardware models and a ground/operator interface. That is
+an adjacent use case, not evidence that NOS3 does not support training or fault
+injection. For flight-software integration and V&V, assess NOS3 or the team's
+existing rig on the team's requirements. OrbitDeck's testable wedge is a
+browser-first loop of a modeled fault, role-separated procedure execution, and
+scored debrief; it is not an integration rig or V&V sign-off tool. The earlier
+comparison focused on whether public documentation showed the same debrief
+workflow; absence from a docs scan does not establish absence in a product.
+Ask builders to show how they do this today before claiming a gap.

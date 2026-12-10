@@ -3,7 +3,7 @@ import { FDIRScenario } from '../../types/satellite';
 // FEAT-1: `Zap` (Payload Overcurrent) removed — that fault type has no physicsEngine
 // handler (healthPenaltyForFault returns 0), so the button only faked a critical alarm.
 import {
-  Sliders, Activity, Flame, Radio, ShieldCheck, ChevronRight, PlusCircle,
+  Sliders, Activity, Flame, Radio, ShieldCheck, Check, ChevronRight, PlusCircle,
   Zap, Antenna, Thermometer,
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
@@ -96,40 +96,41 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
     <div
       role="region"
       aria-label="Instructor Injection Deck"
-      className="flex flex-col h-full bg-mcc-panel border border-mcc-line-strong overflow-hidden shadow-2xl font-mono text-xs"
+      className="mcc-panel ml-auto flex h-full max-h-[min(85dvh,calc(100dvh-4.5rem))] min-h-0 w-full max-w-[calc(100vw-2rem)] min-w-0 flex-col overflow-hidden text-sm"
     >
       {/* Header */}
-      <div className="bg-mcc-panel2 p-3.5 border-b border-mcc-line flex items-center justify-between flex-wrap gap-2">
+      <div className="px-4 sm:px-5 py-4 border-b border-mcc-line flex items-start justify-between flex-wrap gap-3">
         <div className="flex items-center space-x-2">
           <Sliders className="w-4 h-4 text-mcc-caution shrink-0" />
-          <span className="font-bold text-mcc-text uppercase tracking-wider">
-            INSTRUCTOR INJECTION DECK
-          </span>
+          <div>
+            <h2 className="text-lg font-semibold leading-tight text-mcc-text">Instructor Injection Deck</h2>
+            <p className="mt-1 text-[13px] text-mcc-dim">Select a rehearsal or inject a simulated fault.</p>
+          </div>
         </div>
         <button
           type="button"
           onClick={onClearAllFaults}
           aria-label="Reset nominal telemetry and clear all faults"
-          className="px-3 py-1 bg-mcc-nominal/15 hover:bg-mcc-nominal/25 text-mcc-nominal border border-mcc-nominal/40 transition flex items-center space-x-1 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+          className="od-control"
         >
           <ShieldCheck className="w-3.5 h-3.5 text-mcc-nominal" />
           <span>Reset Nominal</span>
         </button>
       </div>
 
-      <div className="p-4 flex-1 overflow-y-auto space-y-4 bg-mcc-void">
+      <div className="p-4 sm:p-5 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-6">
         {/* Scenario Selection & Authoring Studio Trigger */}
         <div>
           <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
-            <span className="text-[11px] font-bold text-mcc-dim uppercase">
+            <h3 className="text-base font-semibold text-mcc-text">
               Curated FDIR Scenarios ({scenarios?.length ?? 0})
-            </span>
+            </h3>
             {onOpenAuthoringStudio && (
               <button
                 type="button"
                 onClick={onOpenAuthoringStudio}
                 aria-label="Author YAML in scenario authoring studio"
-                className="px-2.5 py-0.5 bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/40 transition text-[10px] flex items-center space-x-1 font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                className="od-control"
               >
                 <PlusCircle className="w-3 h-3 text-mcc-info" />
                 <span>Author YAML</span>
@@ -137,7 +138,8 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             )}
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-1.5 rounded-lg border border-mcc-line bg-mcc-void/50 p-1.5">
+            {!scenarios?.length && <p className="p-3 text-[13px] text-mcc-dim">No curated scenarios are available.</p>}
             {(scenarios ?? []).map(sc => {
               const isSelected = Boolean(activeScenario && sc.id === activeScenario.id);
               return (
@@ -147,24 +149,26 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
                   onClick={() => onSelectScenario?.(sc)}
                   aria-pressed={isSelected}
                   aria-label={`Select scenario ${sc.code}: ${sc.title ?? 'Untitled'}`}
-                  className={`w-full text-left p-3 border transition flex items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
+                  className={`w-full text-left p-3 rounded-md border-l-2 transition flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
                     isSelected
-                      ? 'bg-mcc-info/15 border-mcc-info text-mcc-text ring-1 ring-mcc-info/40'
+                      ? 'bg-mcc-panel2 border-mcc-info text-mcc-text'
                       : 'bg-mcc-panel border-mcc-line text-mcc-dim hover:border-mcc-line-strong hover:bg-mcc-panel2 hover:text-mcc-text'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0 break-words">
                     <div className="flex items-center flex-wrap gap-2">
-                      <span className="bg-mcc-panel2 text-mcc-text px-1.5 py-0.5 font-bold text-[10px] border border-mcc-line-strong">
+                      <span className="rounded bg-mcc-panel2 text-mcc-dim px-2 py-0.5 font-mono text-[12px] border border-mcc-line">
                         {sc.code}
                       </span>
                       <span className="font-bold text-mcc-text">{sc.title}</span>
                     </div>
-                    <p className="text-[10px] text-mcc-faint mt-1 line-clamp-1">
+                    <p className="text-[13px] leading-snug text-mcc-dim mt-1 break-words">
                       {sc.summary}
                     </p>
                   </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${isSelected ? 'text-mcc-info' : 'text-mcc-faint'}`} />
+                  {isSelected
+                    ? <Check className="size-4 shrink-0 text-mcc-info" aria-hidden="true" />
+                    : <ChevronRight className="size-4 shrink-0 text-mcc-faint" aria-hidden="true" />}
                 </button>
               );
             })}
@@ -172,47 +176,45 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
         </div>
 
         {/* Manual Subsystem Fault Injection */}
-        <div>
-          <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
-            <span className="text-[11px] font-bold text-mcc-dim uppercase">
-              Manual Subsystem Injections
-            </span>
-            <div className="flex items-center space-x-1 text-[10px] text-mcc-dim font-semibold">
+        <div className="border-t border-mcc-line pt-5">
+          <h3 className="text-base font-semibold text-mcc-text">Manual Subsystem Injections</h3>
+          <div className="mcc-inset mt-3 mb-4 p-3">
+            <div className="flex items-center justify-between gap-2 text-[13px] text-mcc-dim font-semibold">
               <label htmlFor="fault-intensity">Severity:</label>
-              <output htmlFor="fault-intensity" className="text-mcc-caution font-bold">
+              <output htmlFor="fault-intensity" className="font-mono font-semibold text-mcc-caution">
                 {(Number.isFinite(intensity) ? intensity : 1.0).toFixed(1)}x
               </output>
             </div>
-          </div>
-          <div className="px-1 pb-2 flex items-center space-x-2">
-            <input
-              id="fault-intensity"
-              type="range"
-              min={INTENSITY_MIN}
-              max={INTENSITY_MAX}
-              step={INTENSITY_STEP}
-              value={intensity}
-              onChange={(event) => {
-                const v = Number(event.target.value);
-                setIntensity(Number.isFinite(v) ? v : 1.0);
-              }}
-              className="flex-1 accent-mcc-caution focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            />
-            <span className="text-[9px] text-mcc-faint">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
+            <div className="mt-2 flex items-center gap-3">
+              <input
+                id="fault-intensity"
+                type="range"
+                min={INTENSITY_MIN}
+                max={INTENSITY_MAX}
+                step={INTENSITY_STEP}
+                value={intensity}
+                onChange={(event) => {
+                  const v = Number(event.target.value);
+                  setIntensity(Number.isFinite(v) ? v : 1.0);
+                }}
+                className="flex-1 min-w-0 accent-mcc-info focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              />
+              <span className="font-mono text-[12px] text-mcc-dim">{INTENSITY_MIN.toFixed(1)}×–{INTENSITY_MAX.toFixed(1)}×</span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-2.5">
             {admitsFault('RW2_BEARING_DEGRADATION') && (
             <button
               type="button"
               onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Activity className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>ADCS: RW-2 Friction</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Ramps bearing friction to {rw2FrictionCeiling} (saturates ~{rw2FrictionSaturationSec}s)
               </p>
             </button>
@@ -222,13 +224,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Flame className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>EPS: Cell #2 Excursion</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Triggers battery short &gt;{EPS_CELL.emergencyTempC}°C
               </p>
             </button>
@@ -238,13 +240,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Radio className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>ADCS: ST-1 Lock Loss</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Corrupts star pattern FPGA
               </p>
             </button>
@@ -260,13 +262,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Flame className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>PROP: Tank Overpressure</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Ramps tank pressure toward burst; vents via PROPULSION_PURGE_VALVE
               </p>
             </button>
@@ -276,13 +278,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('COMMS_LINK_LOSS', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Antenna className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>TTC: Transponder Power Loss</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 TX power collapses; downlink drops during a pass (watch TX POWER)
               </p>
             </button>
@@ -292,13 +294,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-critical/15 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-critical font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Zap className="w-3.5 h-3.5 text-mcc-critical" />
                 <span>EPS: Bus Rail Collapse</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Drags the regulated bus below its 24 V redline
               </p>
             </button>
@@ -308,13 +310,13 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', intensity)}
-              className="p-2.5 bg-mcc-panel hover:bg-mcc-caution/15 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+              className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
-              <div className="flex items-center space-x-1.5 text-mcc-caution font-bold">
+              <div className="flex items-center gap-2 text-mcc-text font-semibold">
                 <Thermometer className="w-3.5 h-3.5 text-mcc-caution" />
                 <span>EPS: Sensor Rail Dead</span>
               </div>
-              <p className="text-[10px] text-mcc-dim group-hover:text-mcc-text mt-0.5">
+              <p className="text-[13px] leading-snug text-mcc-dim group-hover:text-mcc-text mt-1 break-words">
                 Cell-1 thermistor reads open-circuit while the bus stays nominal
               </p>
             </button>

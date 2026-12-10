@@ -57,10 +57,10 @@ vi.mock('./StripChart', () => ({
 
 /* ── fixtures ───────────────────────────────────────────────────────────── */
 
-const BASE_CLASS = 'bg-mcc-void border border-mcc-line p-2 flex flex-col gap-2';
+const BASE_CLASS = 'mcc-panel min-w-0 flex flex-col divide-y divide-mcc-line';
 
 /** The panel's empty-bank row text (StackedStripPanel.tsx:59). */
-const EMPTY_STATE = 'NO CHANNELS DOCKED';
+const EMPTY_STATE = 'No channels docked';
 
 const RANGE: StripRange = { min: 0, max: 30 };
 const LIMITS: StripLimits = { warnHigh: 26, redlineHigh: 28 };
@@ -118,8 +118,8 @@ describe('panel shell + header', () => {
 
   it('header shows the subsystem title and the channel/lap count', () => {
     render(<StackedStripPanel subsystem="EPS" channels={EPS_CHANNELS} />);
-    expect(getTitle().textContent).toBe('EPS STRIPS');
-    expect(countLine()).toBe('2 CH · 60s LAP');
+    expect(getTitle().textContent).toBe('EPS strips');
+    expect(countLine()).toBe('2 channels · 60 s sweep');
   });
 
   it('defaults the sweep lap to 60 s and honours an explicit windowS', () => {
@@ -129,13 +129,13 @@ describe('panel shell + header', () => {
     rerender(
       <StackedStripPanel subsystem="EPS" channels={EPS_CHANNELS} windowS={45} />,
     );
-    expect(countLine()).toBe('2 CH · 45s LAP');
+    expect(countLine()).toBe('2 channels · 45 s sweep');
     expect(attr(getCharts()[0]!, 'data-window-s')).toBe('45');
   });
 
   it('treats an explicit undefined windowS as "use the default"', () => {
     render(<StackedStripPanel subsystem="EPS" channels={EPS_CHANNELS} windowS={undefined} />);
-    expect(countLine()).toBe('2 CH · 60s LAP');
+    expect(countLine()).toBe('2 channels · 60 s sweep');
   });
 
   it('header LAP is the window EVERY chart runs, not only the first (W67)', () => {
@@ -155,16 +155,17 @@ describe('panel shell + header', () => {
       makeChannel({ id: 'eps-heater', title: 'HEATER CURRENT', unit: 'A' }),
     ];
     render(<StackedStripPanel subsystem="EPS" channels={channels} windowS={45} />);
-    expect(countLine()).toBe('3 CH · 45s LAP');
+    expect(countLine()).toBe('3 channels · 45 s sweep');
     expect(getCharts().map((el) => attr(el, 'data-window-s'))).toEqual(['45', '45', '45']);
   });
 
   it('renders no chart markup for an empty channel list', () => {
     render(<StackedStripPanel subsystem="EPS" channels={[]} />);
     expect(chartCount()).toBe(0);
-    expect(screen.getByText('NO CHANNELS DOCKED').textContent).toBe('NO CHANNELS DOCKED');
+    expect(screen.getByText('No channels docked')).toBeTruthy();
+    expect(screen.getByText('This strip bank has no channels assigned.')).toBeTruthy();
     // The header stays truthful about an empty bank instead of hiding it.
-    expect(countLine()).toBe('0 CH · 60s LAP');
+    expect(countLine()).toBe('0 channels · 60 s sweep');
   });
 
   it('keeps the section class contract and appends a caller className', () => {
@@ -234,29 +235,30 @@ describe('channel → StripChart mapping', () => {
       />,
     );
     expect(attr(getCharts()[0]!, 'data-window-s')).toBe('0');
-    expect(countLine()).toBe('1 CH · 0s LAP');
+    expect(countLine()).toBe('1 channel · 0 s sweep');
   });
 
-  it('BUG-1 (RESOLVED, W68): a mixed bank reports MIXED LAP, never a sweep no chart runs', () => {
+  it('BUG-1 (RESOLVED, W68): a mixed bank reports the mixed caption, never a sweep no chart runs', () => {
     // Originally pinned as a live defect: the panel advertised a single "Ns LAP"
     // figure taken from `windowS`, while every channel may run its own lap
     // (`StripChannel.windowS`). With a mixed bank the header claimed a sweep
     // rate two-thirds of the column did not actually use.
     //
     // The OWNER DECISION this test left open has since been made, and implemented
-    // in `lapCaption` (StackedStripPanel.tsx, marked CORRECTNESS F6): a mixed
-    // bank has no single true figure, so it prints `MIXED LAP` rather than picking
-    // one and hoping; a bank that agrees on one lap reports that lap, including
-    // when that lap is `0`. This test now pins the RESOLVED contract, and the
-    // sensitivity note is retained: re-reading `windowS` directly in the caption
-    // turns the assertion below red while the per-channel tests still pass.
+    // in `lapCaption` (stackedStripPanelLogic.ts, marked CORRECTNESS F6): a mixed
+    // bank has no single true figure, so it prints 'Mixed sweep durations' rather
+    // than picking one and hoping; a bank that agrees on one lap reports that
+    // lap, including when that lap is `0`. This test now pins the RESOLVED
+    // contract, and the sensitivity note is retained: re-reading `windowS`
+    // directly in the caption turns the assertion below red while the
+    // per-channel tests still pass.
     const channels: StripChannel[] = [
       makeChannel({ windowS: 10 }),
       makeChannel({ id: 'eps-b', windowS: 20 }),
       makeChannel({ id: 'eps-c' }),
     ];
     render(<StackedStripPanel subsystem="EPS" channels={channels} windowS={60} />);
-    expect(countLine()).toBe('3 CH · MIXED LAP');
+    expect(countLine()).toBe('3 channels · Mixed sweep durations');
     expect(getCharts().map((el) => attr(el, 'data-window-s'))).toEqual(['10', '20', '60']);
   });
 
@@ -275,7 +277,7 @@ describe('re-render behaviour (console wiring)', () => {
     rerender(<StackedStripPanel subsystem="EPS" channels={[EPS_CHANNELS[1]!]} />);
     expect(chartCount()).toBe(1);
     expect(attr(getCharts()[0]!, 'data-title')).toBe('BATT SOC');
-    expect(countLine()).toBe('1 CH · 60s LAP');
+    expect(countLine()).toBe('1 channel · 60 s sweep');
     // K3R-57: the placeholder must be ABSENT while a channel is still docked,
     // so the next rerender is what makes the empty-state assertion true — not
     // something the first render left in the DOM.
@@ -283,16 +285,12 @@ describe('re-render behaviour (console wiring)', () => {
 
     rerender(<StackedStripPanel subsystem="EPS" channels={[]} />);
     expect(chartCount()).toBe(0);
-    // The contract is a specific element, not "something matched": the panel's
-    // own empty-state row — exact text, a bare DIV (a stub chart renders its
-    // title into a data-testid div, so a channel *titled* EMPTY_STATE would
-    // also satisfy queryByText), and a direct child of the section.
-    const placeholder = screen.queryByText(EMPTY_STATE);
-    expect(placeholder === null ? 'MISSING' : placeholder.textContent).toBe(EMPTY_STATE);
-    expect(placeholder?.tagName).toBe('DIV');
-    expect(placeholder?.hasAttribute('data-testid')).toBe(false);
-    expect(placeholder?.parentElement?.getAttribute('aria-label')).toBe('EPS engineering strips');
-    expect(countLine()).toBe('0 CH · 60s LAP');
+    // A rendered empty-state paragraph under the correct panel, not a chart title.
+    const placeholder = screen.getByText(EMPTY_STATE, { exact: true });
+    expect(placeholder.tagName).toBe('P');
+    expect(placeholder.closest('section')?.getAttribute('aria-label')).toBe('EPS engineering strips');
+    expect(screen.getByText('This strip bank has no channels assigned.')).toBeTruthy();
+    expect(countLine()).toBe('0 channels · 60 s sweep');
   });
 
   it('a live telemetry push re-renders the forwarded samples', () => {
@@ -319,8 +317,8 @@ describe('re-render behaviour (console wiring)', () => {
       'EPS engineering strips',
       'GNC engineering strips',
     ]);
-    expect(regions[0]!.querySelectorAll('header span')[0]!.textContent).toBe('2 CH · 60s LAP');
-    expect(regions[1]!.querySelectorAll('header span')[0]!.textContent).toBe('1 CH · 60s LAP');
+    expect(regions[0]!.querySelectorAll('header span')[0]!.textContent).toBe('2 channels · 60 s sweep');
+    expect(regions[1]!.querySelectorAll('header span')[0]!.textContent).toBe('1 channel · 60 s sweep');
   });
 
   it('ignores interaction on the panel frame (no handlers of its own)', () => {

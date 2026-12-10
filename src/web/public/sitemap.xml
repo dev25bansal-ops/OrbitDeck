@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PLACEHOLDER sitemap for local / pre-launch builds only.
+  No production domain has been configured yet. The orbitdeck.example.com
+  entry below is a non-routable placeholder, NOT a canonical production URL.
+  This file MUST be replaced with the real production origin before any
+  public deployment or search-engine submission, and must not be submitted
+  to search engines as-is.
+-->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://orbitdeck.example.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
 </urlset>

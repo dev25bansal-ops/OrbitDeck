@@ -135,7 +135,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.O))
+            if (Input.GetKeyDown(KeyCode.O) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.O))
             {
                 ToggleConstellationView();
             }

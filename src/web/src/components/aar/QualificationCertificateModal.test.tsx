@@ -47,7 +47,7 @@
  * Fixture policy: complete `AARRecord` literals, no `as unknown as`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { buildCertificateHashInput, computeCertificateHash } from './certificateHash';
 import type { AARRecord } from '../../types/satellite';
 
@@ -169,19 +169,16 @@ const renderedText = (): string => (document.body.textContent ?? '').replace(/\s
 /**
  * The value rendered in the SUBSYSTEM INTEGRITY cell of a mounted certificate.
  *
- * Scoped by walking to the cell that literally reads "SUBSYSTEM INTEGRITY" and reading
- * its sibling value span. Scoping matters twice over here: a whole-page search for "—"
+ * Scoped by walking to the Subsystem integrity term and reading its value. Scoping matters twice over here: a whole-page search for "—"
  * or "0.0%" cannot distinguish this cell from the static header copy (which contains its
  * own em-dash), and an assertion that merely checks the number is ABSENT passes just as
  * happily against a cell that is not in the DOM at all. This throws rather than returning
  * empty, so a vanished cell fails loudly.
  */
 const integrityCellValue = (container: HTMLElement): string => {
-  const label = Array.from(container.querySelectorAll('div, span')).find((n) =>
-    Array.from(n.childNodes).some((c) => c.nodeType === 3 && (c.textContent ?? '').trim() === 'SUBSYSTEM INTEGRITY'),
-  );
-  if (!label?.parentElement) throw new Error('the SUBSYSTEM INTEGRITY cell is not rendered');
-  const value = label.parentElement.querySelector('span.text-xl');
+  const label = Array.from(container.querySelectorAll('dt')).find((n) => n.textContent?.trim() === 'Subsystem integrity');
+  if (!label?.parentElement) throw new Error('the Subsystem integrity cell is not rendered');
+  const value = label.parentElement.querySelector('dd');
   if (!value) throw new Error('the SUBSYSTEM INTEGRITY cell has no value element');
   return (value.textContent ?? '').trim();
 };
@@ -356,26 +353,28 @@ describe('W59 · the displayed verification hash is the real digest of the certi
     }
   });
 
-  // GUARD on the guard: every "this string is NOT on the page" claim above rests on
-  // `container.textContent` being non-empty. A component that silently stopped rendering —
-  // a crash, a renamed wrapper, a bad mock — would make those negatives pass VACUOUSLY,
-  // which is the exact failure this codebase has already been bitten by three times
-  // (three tests "passed" by scanning source text that matched nothing).
-  //
-  // So the corpus is measured, not assumed: this asserts the rendered certificate carries a
-  // real amount of text before any negative claim about it is trustworthy. The positive
-  // anchors are the identity of the artifact (title, operator, scenario, hash label).
-  it('RENDERS enough text for the negative claims in this suite to mean something', async () => {
-    await mountCertificate(record());
-    const text = renderedText();
+  // The negative scans must exercise a real certificate, not an empty or partial render.
+  // Check the evidence sheet itself: headings, record-backed figures and qualified
+  // verification details cannot be satisfied by modal chrome or unrelated page text.
+  it('renders identity, performance and verification evidence on the certificate sheet', async () => {
+    const aar = record();
+    const { container } = await mountCertificate(aar);
+    const sheet = container.querySelector<HTMLElement>('.certificate-print-body');
+    expect(sheet).not.toBeNull();
+    const certificate = within(sheet!);
 
-    expect(text.length).toBeGreaterThan(400);
-    expect(text).toContain('Certificate of FDIR Operational Competency');
-    expect(text).toContain('Flight Controller Trainee (DPIIT Pilot Cohort)');
-    expect(text).toContain('RW-2 Bearing Friction — Separation Tip-Off');
-    expect(text).toContain('Verification Hash:');
-    expect(text).toContain('Validation Basis:');
-    expect(text).toContain('EVALUATION SCORE');
+    expect(certificate.getByRole('heading', { name: 'Certificate of FDIR Operational Competency' })).toBeTruthy();
+    expect(certificate.getByRole('heading', { name: 'Unnamed rehearsal participant' })).toBeTruthy();
+    expect(certificate.getByText(`Scenario: ${aar.scenarioTitle}`)).toBeTruthy();
+    expect(certificate.getByText(/not an external accreditation/i)).toBeTruthy();
+    expect(sheet?.textContent).not.toMatch(/StartupTN|DPIIT|Pvt\. Ltd\./i);
+
+    const score = certificate.getByText(/^Evaluation score$/i, { selector: 'dt' });
+    expect(score.parentElement?.querySelector('dd')?.textContent?.trim()).toBe(`${aar.score} / 100`);
+    expect(certificate.getByRole('heading', { name: 'Verification details' })).toBeTruthy();
+    expect(certificate.getByText(/^Verification Hash:$/).querySelector('strong')?.textContent?.trim())
+      .toMatch(/^SHA-256 [a-f0-9]{64}$/i);
+    expect(certificate.getByText(/^Validation Basis:$/).querySelector('strong')?.textContent).toMatch(/planning estimate/i);
   });
 });
 
@@ -492,11 +491,7 @@ describe('W59 · certificate fields render the record, not literals', () => {
     // so a page-wide `not.toContain('—')` fails on correct copy — and a test that fails
     // on correct copy gets deleted. A conditional `—` in the integrity cell is the
     // actual regression this guards.
-    const integrityCell = Array.from(container.querySelectorAll('div, span'))
-      .find((n) => Array.from(n.childNodes).some((c) => c.nodeType === 3 && (c.textContent ?? '').trim() === 'SUBSYSTEM INTEGRITY'));
-    expect(integrityCell, 'the SUBSYSTEM INTEGRITY cell is missing from the DOM').toBeTruthy();
-    const cellValue = integrityCell?.parentElement?.querySelector('span.text-xl')?.textContent ?? '';
-    expect(cellValue).toBe('98.5%');
+    expect(integrityCellValue(container)).toBe('98.5%');
   });
 
   it('defaults the operator name and honours an explicit one', async () => {
@@ -507,18 +502,18 @@ describe('W59 · certificate fields render the record, not literals', () => {
     // missed". Both mounts' containers are used directly, so each assertion is scoped to
     // exactly the certificate it is about.
     const defaulted = await mountCertificate(record());
-    expect(defaulted.container.textContent ?? '').toContain('Flight Controller Trainee (DPIIT Pilot Cohort)');
+    expect(defaulted.container.textContent ?? '').toContain('Unnamed rehearsal participant');
     cleanup();
 
     const named = await mountCertificate(record(), 'GRADIENT MISHRA');
     const namedText = named.container.textContent ?? '';
     expect(namedText).toContain('GRADIENT MISHRA');
     // The default is REPLACED, not supplemented. A modal that rendered the explicit name
-    // and kept the cohort default alongside it would pass the line above while telling
+    // and kept the unnamed default alongside it would pass the line above while telling
     // the operator two different things about who the certificate names — and the PDF is
     // built from the same `operatorName`, so the signed artifact would carry the conflict
     // even though the page did not.
-    expect(namedText).not.toContain('Flight Controller Trainee (DPIIT Pilot Cohort)');
+    expect(namedText).not.toContain('Unnamed rehearsal participant');
   });
 });
 
@@ -629,7 +624,9 @@ describe('W59 · the exported PDF carries the same facts as the page', () => {
     expect(written).toContain(`Certificate ID: OD-CERT-${String(PINNED_MS).slice(-6)}-TN26`);
     expect(written).toContain(`Scenario ID: ${aar.scenarioId}`);
     expect(written).toContain(`Telemetry frames: ${aar.telemetryLogCount}`);
-    expect(written).toContain('Automated evaluation (OrbitDeck Aerospace)');
+    expect(written).toContain('Evaluator: Automated evaluation (OrbitDeck)');
+    expect(written).toContain('not an external accreditation');
+    expect(written).not.toMatch(/StartupTN|DPIIT|Pvt\. Ltd\./i);
 
     // The PDF must carry the SAME digest the page shows.
     const pageDigest = (container.textContent ?? '').match(/SHA-256 ([0-9a-f]{64})/)?.[1];
@@ -874,37 +871,30 @@ describe('W59 · certificate modal chrome', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('darkens modal outer chrome & CTAs while keeping certificate-print-body paper-white and footer responsive', async () => {
+  it('keeps paper evidence distinct from the dark chrome and export actions', async () => {
     const { container } = await mountCertificate(record());
     const printRoot = container.querySelector('.certificate-print-root') as HTMLElement;
-    expect(printRoot.classList.contains('bg-mcc-panel')).toBe(true);
-    expect(printRoot.classList.contains('border-mcc-line-strong')).toBe(true);
-    expect(printRoot.classList.contains('text-mcc-text')).toBe(true);
-    expect(printRoot.classList.contains('bg-white')).toBe(false);
-    expect(printRoot.classList.contains('rounded-2xl')).toBe(false);
-
-    const toolbar = printRoot.firstElementChild as HTMLElement;
-    expect(toolbar.classList.contains('bg-mcc-panel2')).toBe(true);
-    expect(toolbar.classList.contains('flex-wrap')).toBe(true);
-    expect(toolbar.classList.contains('gap-2')).toBe(true);
-
-    const exportBtn = screen.getByLabelText('Download qualification certificate');
-    expect(exportBtn.classList.contains('bg-mcc-info')).toBe(true);
-    expect(exportBtn.classList.contains('text-mcc-void')).toBe(true);
-    expect(exportBtn.classList.contains('focus-visible:ring-2')).toBe(true);
-
-    const signedBtn = screen.getByLabelText('Download RS256-signed verification bundle');
-    expect(signedBtn.classList.contains('bg-mcc-nominal')).toBe(true);
-    expect(signedBtn.classList.contains('text-mcc-void')).toBe(true);
+    expect(printRoot.classList.contains('od-dialog-surface')).toBe(true);
+    expect(printRoot.firstElementChild?.classList.contains('od-dialog-header')).toBe(true);
+    expect(printRoot.classList.contains('overflow-y-auto')).toBe(true);
 
     const printBody = container.querySelector('.certificate-print-body') as HTMLElement;
-    expect(printBody.classList.contains('bg-gradient-to-b')).toBe(true);
-    expect(printBody.classList.contains('text-slate-800')).toBe(true);
+    expect(printBody.classList.contains('bg-brief-sheet')).toBe(true);
+    expect(printBody.classList.contains('text-brief-ink')).toBe(true);
+    expect(printBody.textContent).toMatch(/Certificate ID: OD-CERT-/);
+    expect(printBody.querySelector('dl.evidence-metrics')).not.toBeNull();
+    expect(printBody.lastElementChild?.classList.contains('flex-col')).toBe(true);
+    expect(printBody.lastElementChild?.classList.contains('sm:flex-row')).toBe(true);
 
-    const footer = printBody.lastElementChild as HTMLElement;
-    expect(footer.classList.contains('flex-col')).toBe(true);
-    expect(footer.classList.contains('sm:flex-row')).toBe(true);
-    expect(footer.classList.contains('gap-4')).toBe(true);
+    const footer = printRoot.querySelector('footer');
+    expect(footer?.classList.contains('flex-wrap')).toBe(true);
+    expect(printBody.nextElementSibling).toBe(footer);
+    const exportBtn = screen.getByLabelText('Download qualification certificate');
+    expect(exportBtn.closest('footer')).toBe(footer);
+    expect(exportBtn.matches('.print-hidden.od-control.od-control-primary')).toBe(true);
+    const signedBtn = screen.getByLabelText('Download RS256-signed verification bundle');
+    expect(signedBtn.matches('.print-hidden.od-control:not(.od-control-primary)')).toBe(true);
+    expect(printRoot.querySelectorAll('.od-control-primary')).toHaveLength(1);
   });
 });
 // ─── signed export — the artefact a review board verifies ────────────────────

@@ -35,7 +35,8 @@
  * Gate policy: ZERO jest-dom matchers — plain DOM assertions only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { Modal } from '../layout/Modal';
 import { RealDataStreamingModal } from './RealDataStreamingModal';
 
 const feed = vi.hoisted(() => ({
@@ -466,4 +467,16 @@ describe('W59 — a MEASURED ZERO is telemetry, not an absence (10 Hz honesty)',
     expect(detail?.querySelector('strong')?.textContent).toBe('0');
     expect(detail?.textContent).not.toContain('Unavailable');
   });
+});
+it('exposes exactly one shared dialog and keeps its catalog reachable from inside', () => {
+  const { container } = render(
+    <Modal title="Real-Time Telemetry Feeds & Public On-Orbit Data Assets">
+      <RealDataStreamingModal onClose={() => undefined} />
+    </Modal>,
+  );
+  expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  const dialog = screen.getByRole('dialog', { name: 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets' });
+  const catalog = screen.getByRole('region', { name: 'Public data catalog table' });
+  expect(dialog.contains(catalog)).toBe(true);
+  expect(catalog.tabIndex).toBe(0);
 });

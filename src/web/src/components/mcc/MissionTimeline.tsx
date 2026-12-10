@@ -402,7 +402,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     const el = wrapRef.current;
     if (!el) return;
     const read = (): void => {
-      const w = el.getBoundingClientRect().width;
+      const w = el.clientWidth || el.getBoundingClientRect().width;
       if (w > 0) setWidthPx(w);
     };
     read();
@@ -528,21 +528,20 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     seekTo(cursor);
   };
 
-  const btnCls =
-    'px-1.5 py-0.5 rounded border border-mcc-line bg-mcc-panel2 text-mcc-dim hover:text-mcc-text hover:bg-mcc-panel text-[9px] font-bold tracking-widest transition-colors';
+  const btnCls = 'od-control min-h-8 px-2.5 py-1 text-[13px]';
 
   return (
     <section
       data-testid="mission-timeline"
       data-compact={compact ? 'true' : undefined}
       aria-label="Mission timeline"
-      className={`relative flex flex-col gap-1 p-2 mcc-panel font-mono overflow-hidden ${className}`}
+      className={`mcc-panel relative flex min-w-0 flex-col gap-3 p-3 sm:p-4 overflow-hidden ${className}`}
     >
       {seekFlash && (
         <span
           key={seekFlash.seq}
           data-testid="timeline-seek-flash"
-          className={`absolute top-1.5 right-2 z-20 px-1.5 py-0.5 rounded border text-[9px] font-bold tracking-widest tabular-nums pointer-events-none ${
+          className={`absolute right-3 top-3 z-20 max-w-[calc(100%_-_1.5rem)] break-words px-3 py-2 rounded-md border font-mono text-xs tabular-nums pointer-events-none ${
             seekFlash.text.startsWith('SEEK')
               ? 'border-mcc-info/60 text-mcc-info bg-mcc-panel/90'
               : 'border-mcc-caution/60 text-mcc-caution bg-mcc-panel/90'
@@ -552,33 +551,34 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
         </span>
       )}
       {!compact && (
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="mcc-label text-mcc-text font-bold">MISSION TIMELINE</span>
-          <span
-            data-testid="timeline-window"
-            className="text-[9px] text-mcc-dim tabular-nums truncate"
-          >
-            {formatTickLabel(eff.min)} … {formatTickLabel(eff.max)}
-            {win === null ? ' (AUTO)' : ''}
-          </span>
-          {revActive && (
-            <span
-              data-testid="timeline-revs-badge"
-              title="Orbital revolutions covered by the wired ground track"
-              className="px-1.5 py-0.5 rounded border border-mcc-line text-[9px] font-bold tracking-widest text-mcc-dim tabular-nums"
-            >
-              REVS {revSegs.length}
-            </span>
-          )}
-          <span className="ml-auto flex items-center gap-1">
+        <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-mcc-line pb-3">
+          <div className="min-w-0">
+            <h3 className="text-base font-semibold text-mcc-text">Mission timeline</h3>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span data-testid="timeline-window" className="font-mono text-[13px] text-mcc-text tabular-nums">
+                {formatTickLabel(eff.min)} … {formatTickLabel(eff.max)}
+                {win === null && <span className="font-sans text-xs text-mcc-dim"> · Auto</span>}
+              </span>
+              {revActive && (
+                <span
+                  data-testid="timeline-revs-badge"
+                  title="Orbital revolutions covered by the wired ground track"
+                  className="text-xs text-mcc-dim"
+                >
+                  <span className="font-mono tabular-nums">{revSegs.length}</span> orbital revolutions
+                </span>
+              )}
+            </div>
+          </div>
+          <span className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-testid="timeline-auto-btn"
               onClick={() => setWin(null)}
               aria-label="Resume auto-following the mission clock"
-              className={`${btnCls} ${win === null ? 'border-mcc-info/60 text-mcc-info' : ''}`}
+              className={`${btnCls} ${win === null ? 'od-control-primary' : ''}`}
             >
-              AUTO
+              Auto
             </button>
             <button
               type="button"
@@ -587,7 +587,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               aria-label="Fit the whole campaign to the strip"
               className={btnCls}
             >
-              FIT
+              Fit
             </button>
             <button
               type="button"
@@ -596,7 +596,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               aria-label="Shift timeline window one hour earlier"
               className={btnCls}
             >
-              -1H
+              −1 h
             </button>
             <button
               type="button"
@@ -605,16 +605,16 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               aria-label="Shift timeline window one hour later"
               className={btnCls}
             >
-              +1H
+              +1 h
             </button>
           </span>
-        </div>
+        </header>
       )}
 
       {/* The SVG is content-sized (AXIS_H + lanes × LANE_H, fixed px so text
           never stretches) — when the docked box is shorter than the lane
           stack, scroll the lane area instead of silently clipping lanes. */}
-      <div ref={wrapRef} className="flex-1 min-h-0 overflow-y-auto">
+      <div ref={wrapRef} className="mcc-inset flex-1 min-h-0 min-w-0 overflow-auto border-0">
         {/* role="group", NOT role="img": an image role collapses this whole
             subtree to a single label and removes every milestone, pass, hold
             and tick label from the accessibility tree. */}
@@ -626,7 +626,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           role="group"
           aria-label="Mission Gantt on one shared T axis"
           tabIndex={seekOn ? 0 : undefined}
-          className={seekOn ? 'cursor-help' : undefined}
+          className={`block font-mono ${seekOn ? 'cursor-help focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-mcc-info' : ''}`}
           onKeyDown={onSvgKeyDown}
           onClick={onSvgClick}
         >
@@ -635,6 +635,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
               <rect x={GUTTER} y={0} width={plotW} height={svgH} />
             </clipPath>
           </defs>
+
+          <rect width={widthPx} height={AXIS_H} fill="var(--color-mcc-panel2)" />
 
           {/* lane bands + labels */}
           {lanes.map((lane, i) => {
@@ -646,14 +648,14 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                   y={AXIS_H + i * laneH}
                   width={widthPx}
                   height={laneH}
-                  fill={i % 2 === 0 ? 'rgba(19,28,42,0.35)' : 'transparent'}
+                  fill={i % 2 === 0 ? 'var(--color-mcc-panel)' : 'transparent'}
                 />
                 <text
-                  x={4}
-                  y={y + 3}
-                  fontSize={9}
-                  fontWeight={700}
-                  fill={LANE_COLOR[lane]}
+                  x={5}
+                  y={y + 4}
+                  fontSize={11}
+                  fontWeight={600}
+                  fill="var(--color-mcc-dim)"
                   className="select-none"
                 >
                   {lane}
@@ -681,6 +683,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
             );
           })}
 
+          <line x1={GUTTER} y1={0} x2={GUTTER} y2={svgH} stroke="var(--color-mcc-line-strong)" />
+
           {/* tick band — `plotW` so the tick budget tracks the real plot width.
               Without it MAX_TICKS (12) is used regardless of screen, and at
               375 px the labels sit 21 px apart at 35 px wide and overlap. */}
@@ -698,8 +702,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                 />
                 <text
                   x={x}
-                  y={10}
-                  fontSize={9}
+                  y={12}
+                  fontSize={11}
                   fill="var(--color-mcc-dim)"
                   textAnchor="middle"
                   className="select-none"
@@ -746,7 +750,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
             ))}
           </g>
 
-          {/* NOW line — mcc-critical, 1 Hz from useMissionClock */}
+          {/* Current mission time, updated at 1 Hz from useMissionClock */}
           {nowX !== null && (
             <g data-testid="timeline-now-line">
               <line
@@ -754,7 +758,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                 y1={AXIS_H - 4}
                 x2={nowX}
                 y2={svgH}
-                stroke="var(--color-mcc-critical)"
+                stroke="var(--color-mcc-info)"
                 strokeWidth={1.5}
               />
               <text
@@ -762,7 +766,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
                 y={AXIS_H + 8}
                 fontSize={8}
                 fontWeight={700}
-                fill="var(--color-mcc-critical)"
+                fill="var(--color-mcc-info)"
                 textAnchor="middle"
                 className="select-none"
               >

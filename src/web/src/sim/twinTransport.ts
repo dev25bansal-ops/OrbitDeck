@@ -150,32 +150,36 @@ export const buildTwinCheckpointSeed = TwinCheckpointSeed;
  *   - injectFault re-stamps startTime/startMissionTime from the CURRENT state
  *     (physicsEngine.ts:370-375), restarting every fault ramp at phase 0 even
  *     though the seed carries activeFaults verbatim, with the true phase.
- * Both are idempotence failures at the transport boundary rather than physics
- * bugs, so they are fixable here. The seed alone decides each case: a fault
- * present in activeFaults was active when the frame was captured, so a logged
- * (re-)injection is already reflected and is dropped; one absent from it was
- * never injected, or was cleared afterwards, so it replays. A logged
- * `clearAllFaults` is a no-op only when NOTHING is active — see the W59 note
- * on that branch for the drop it used to cause when the seed had already
- * absorbed the clear.
+ * Treat the last model swap as a reset boundary before comparing mutations
+ * with the seed. Within the same vehicle, an active fault in the seed counts
+ * as already reflected and keeps its ramp phase; missing fault types may be
+ * replayed. Keep clears that affect the active set during replay.
  */
 function planFailoverReplay(
   mutations: readonly Mutation[],
   seed: TwinCheckpointSeedPayload | null,
 ): Mutation[] {
   if (!seed) return [...mutations];
+  // A model swap resets per-vehicle state. Mutations before the last swap
+  // belong to the previous run, even if the seed already shows the new model.
+  let replayFrom = 0;
+  for (let i = mutations.length - 1; i >= 0; i--) {
+    const m = mutations[i];
+    if (m.kind !== 'setSpacecraftModel') continue;
+    if (m.model.id !== seed.checkpoint.state.spacecraftModel.id) {
+      // The seed is from a different model. Replay the reset and everything
+      // after it in order, without comparing new faults with the old seed.
+      return mutations.slice(i);
+    }
+    replayFrom = i + 1;
+    break;
+  }
   // Fault types the seed already carries, at their real ramp phase.
   const live = new Set(seed.checkpoint.activeFaults.map((f) => f.type));
-  const restoredModelId = seed.checkpoint.state.spacecraftModel.id;
   const plan: Mutation[] = [];
-  // A model swap rebuilds state from scratch, so it must land before any fault
-  // injection it would otherwise wipe. Only the LAST swap can be the live one;
-  // earlier ones are subsumed by the seed's model, or by that last swap.
-  let model: Extract<Mutation, { kind: 'setSpacecraftModel' }> | null = null;
-  for (const m of mutations) {
-    if (m.kind === 'setSpacecraftModel') {
-      model = m;
-    } else if (m.kind === 'injectFault') {
+  for (let i = replayFrom; i < mutations.length; i++) {
+    const m = mutations[i];
+    if (m.kind === 'injectFault') {
       // W59: `live` is the running model of what is active AFTER the plan
       // built so far is applied — a replayed injection makes the fault active,
       // so it must join the set. Without this, a logged `inject` followed by a
@@ -214,11 +218,10 @@ function planFailoverReplay(
         live.clear();
         plan.push(m);
       }
-    } else {
-      plan.push(m); // acknowledgeAlarm — an idempotent field set
+    } else if (m.kind === 'acknowledgeAlarm') {
+      plan.push(m); // idempotent field set
     }
   }
-  if (model && model.model.id !== restoredModelId) plan.unshift(model);
   return plan;
 }
 

@@ -85,7 +85,7 @@ export interface StripChartProps {
   samples: StripSample[];
   /** Y domain (flight-rule plot range). */
   range: StripRange;
-  /** Optional warn/redline bands + readout flash thresholds. */
+  /** Optional warn/redline bands and value status thresholds. */
   limits?: StripLimits;
   /** Sweep lap duration in seconds (paper width in time). */
   windowS: number;
@@ -105,24 +105,88 @@ export interface StripChartProps {
   onAnnotate?: (action: StripAnnotationAction) => void;
 }
 
-/* Canvas can't read Tailwind tokens, so the MCC palette is mirrored here.
- * Keep in sync with the @theme block in index.css (M01). */
-const C = {
-  void: '#0b1220',
-  line: '#2e4568',
-  gridText: '#9fb1c8',
-  trace: '#22d3ee',
-  nominal: '#22c55e',
-  caution: 'rgba(245, 158, 11, 0.12)',
-  cautionEdge: 'rgba(245, 158, 11, 0.55)',
-  critical: 'rgba(239, 68, 68, 0.14)',
-  criticalEdge: 'rgba(239, 68, 68, 0.6)',
+/* Canvas paint uses literals matching the Flight Test operating palette.
+ * Both strip renderers share these values and the static paper cache. */
+export const STRIP_INK = {
+  void: '#0c1621',
+  line: '#314559',
+  axis: '#456079',
+  gridText: '#b6c4d2',
+  trace: '#85ced7',
+  nominal: '#80d2a9',
+  caution: 'rgba(240, 189, 117, 0.12)',
+  cautionEdge: 'rgba(240, 189, 117, 0.55)',
+  critical: 'rgba(255, 163, 152, 0.14)',
+  criticalEdge: 'rgba(255, 163, 152, 0.6)',
 } as const;
+const C = STRIP_INK;
 
 const GAP_PX = 26; // erase gap ahead of the write head
 const PAD_L = 34; // left gutter for min/max labels
 const PAD_B = 4; // bottom sliver
 const MAX_DPR = 2;
+
+/** Same axis treatment for both clients of the cached strip paper. */
+export function paintStripGrid(
+  pctx: CanvasRenderingContext2D,
+  plotX: number,
+  plotY: number,
+  plotW: number,
+  plotH: number,
+  rng: StripRange,
+): void {
+  // Five sweep divisions by four value divisions.
+  pctx.strokeStyle = C.line;
+  pctx.lineWidth = 1;
+  pctx.globalAlpha = 0.6;
+  pctx.beginPath();
+  for (let i = 1; i < 5; i++) {
+    const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
+    pctx.moveTo(gx, plotY);
+    pctx.lineTo(gx, plotY + plotH);
+  }
+  for (let i = 1; i < 4; i++) {
+    const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
+    pctx.moveTo(plotX, gy);
+    pctx.lineTo(plotX + plotW, gy);
+  }
+  pctx.stroke();
+  pctx.globalAlpha = 1;
+
+  // One quiet frame anchors the min/max labels without changing the plot box.
+  pctx.strokeStyle = C.axis;
+  pctx.beginPath();
+  pctx.rect(plotX + 0.5, plotY + 0.5, Math.max(0, plotW - 1), Math.max(0, plotH - 1));
+  pctx.stroke();
+  pctx.fillStyle = C.gridText;
+  pctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  pctx.textAlign = 'right';
+  pctx.textBaseline = 'top';
+  pctx.fillText(String(rng.max), plotX - 4, plotY + 1, plotX - 5);
+  pctx.textBaseline = 'bottom';
+  pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1, plotX - 5);
+}
+
+/** Paint sweep labels outside the canvas so the plot and hit areas stay unchanged. */
+export function StripSweepAxis({ windowS }: { windowS: number }) {
+  return (
+    <div className="@container rounded-b-md bg-mcc-void px-1 pb-1 pl-[34px]" aria-hidden>
+      <div className="relative h-5 font-mono text-xs tabular-nums text-mcc-dim">
+        {Array.from({ length: 6 }, (_, i) => (
+          <span
+            key={i}
+            className={`absolute top-0 whitespace-nowrap ${
+              i === 5 ? 'right-0' : i === 0 ? 'left-0' : 'hidden -translate-x-1/2 @min-[16rem]:block'
+            }`}
+            style={i > 0 && i < 5 ? { left: `${i * 20}%` } : undefined}
+          >
+            {Math.round((windowS * (5 - i)) / 5)} s
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Audit Med-4: shared single-rAF scheduler for all mounted StripChart
@@ -350,42 +414,7 @@ export function StripChart({
           }
         }
 
-        // ── faint grid: 5 laps of time × 4 value divisions ───────────────────
-        pctx.strokeStyle = C.line;
-        pctx.lineWidth = 1;
-        pctx.globalAlpha = 0.6;
-        pctx.beginPath();
-        for (let i = 1; i < 5; i++) {
-          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
-          pctx.moveTo(gx, plotY);
-          pctx.lineTo(gx, plotY + plotH);
-        }
-        for (let i = 1; i < 4; i++) {
-          const gy = Math.round(plotY + (plotH * i) / 4) + 0.5;
-          pctx.moveTo(plotX, gy);
-          pctx.lineTo(plotX + plotW, gy);
-        }
-        pctx.stroke();
-        pctx.globalAlpha = 1;
-
-        // ── axis labels (mono, tiny) ─────────────────────────────────────────
-        pctx.fillStyle = C.gridText;
-        pctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-        pctx.textAlign = 'right';
-        pctx.textBaseline = 'top';
-        pctx.fillText(String(rng.max), plotX - 4, plotY + 1);
-        pctx.textBaseline = 'bottom';
-        pctx.fillText(String(rng.min), plotX - 4, plotY + plotH - 1);
-
-        // ── W54 time ticks: labeled elapsed-time marks along the sweep ────────
-        pctx.textAlign = 'center';
-        pctx.textBaseline = 'top';
-        for (let i = 0; i <= 5; i++) {
-          const gx = Math.round(plotX + (plotW * i) / 5) + 0.5;
-          const sAgo = Math.round((winS * (5 - i)) / 5);
-          pctx.fillText(`${sAgo}s`, gx, plotY + plotH + 2);
-        }
-        pctx.textAlign = 'right';
+        paintStripGrid(pctx, plotX, plotY, plotW, plotH, rng);
 
         // ── nominal reference line ────────────────────────────────────────────
         if (nom != null && Number.isFinite(nom)) {
@@ -589,39 +618,44 @@ export function StripChart({
   );
 
   return (
-    <div ref={wrapRef} className="bg-mcc-panel border border-mcc-line rounded-sm px-2 pt-1.5 pb-2">
-      <div className="flex items-baseline justify-between gap-2 mb-1">
-        <span className="text-[10px] font-mono font-bold tracking-wider text-mcc-text truncate uppercase">
-          {title}
-        </span>
-        <span
-          className={[
-            'text-sm font-mono tabular-nums leading-none whitespace-nowrap',
-            redline ? 'text-mcc-critical animate-pulse motion-reduce:animate-none' : caution ? 'text-mcc-caution' : 'text-mcc-info',
-          ].join(' ')}
-          // W54-A1: the readout updates at 1 Hz, so `aria-live="polite"` would
-          // interrupt a screen reader every second. `LaunchSequencer.tsx:360-364`
-          // fixed exactly this with `aria-live="off"`; StripChart was missed.
-          // The `role="img"` + label below still expose the value on focus.
-          aria-live="off"
-        >
-          {readout}
-          <span className="text-[9px] text-mcc-dim ml-1">{unit}</span>
-        </span>
+    <div ref={wrapRef} className="min-w-0 px-3 py-2.5">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="min-w-0 break-words text-[13px] font-semibold text-mcc-text">{title}</span>
+        <div className="flex items-baseline gap-2">
+          {redline ? (
+            <span className="text-xs font-semibold text-mcc-critical" aria-hidden>Redline</span>
+          ) : caution ? (
+            <span className="text-xs font-semibold text-mcc-caution">Caution</span>
+          ) : null}
+          <span
+            className={[
+              'font-mono text-base tabular-nums leading-none whitespace-nowrap',
+              redline ? 'text-mcc-critical' : caution ? 'text-mcc-caution' : 'text-mcc-text',
+            ].join(' ')}
+            // W54-A1: the readout updates at 1 Hz, so `aria-live="polite"` would
+            // interrupt a screen reader every second. `LaunchSequencer.tsx:360-364`
+            // fixed exactly this with `aria-live="off"`; StripChart was missed.
+            // The `role="img"` + label below still expose the value on focus.
+            aria-live="off"
+          >
+            {readout}
+            <span className="ml-1 text-xs text-mcc-dim">{unit}</span>
+          </span>
+        </div>
       </div>
       <div ref={measureRef} className="relative">
         <canvas
           ref={canvasRef}
-          className="block w-full h-24"
+          className="block h-24 w-full rounded-t-md bg-mcc-void"
           role="img"
           aria-label={`${title} strip chart, latest ${readout} ${unit}${redline ? ', REDLINE' : ''}`}
         />
         {samples.length === 0 && (
           <div
             data-testid="strip-chart-nodata"
-            className="absolute inset-0 h-24 flex items-center justify-center bg-mcc-void/60"
+            className="absolute inset-0 flex items-center justify-center rounded-t-md bg-mcc-void/60 px-4 text-center"
           >
-            <span className="text-[10px] font-mono tracking-widest text-mcc-caution">NO DATA</span>
+            <span className="rounded-md bg-mcc-panel px-3 py-1.5 text-[13px] font-semibold text-mcc-dim">No telemetry samples</span>
           </div>
         )}
         {onAnnotate && (
@@ -639,6 +673,7 @@ export function StripChart({
           />
         )}
       </div>
+      <StripSweepAxis windowS={windowS} />
       {onAnnotate && (
         <button
           type="button"
@@ -649,7 +684,7 @@ export function StripChart({
               onAnnotate({ tMs: latest.tMs, value: latest.value });
             }
           }}
-          className="mt-1 w-full rounded-sm border border-mcc-line bg-mcc-panel2 px-1 py-0.5 text-[9px] font-mono uppercase tracking-wider text-mcc-dim hover:text-mcc-text hover:border-mcc-info/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-mcc-dim disabled:hover:border-mcc-line"
+          className="od-control mt-2"
         >
           Annotate this strip
         </button>

@@ -219,7 +219,7 @@ describe('frame renders the store record as chrome', () => {
   it('an unregistered panel id degrades to the UNKNOWN PANEL face', () => {
     mount(mkWin({ panel: 'not-in-registry' }));
     expect(screen.queryByTestId('stub-panel-body')).toBeNull();
-    expect(screen.getByText(/UNKNOWN PANEL/).textContent).toContain('not-in-registry');
+    expect(screen.getByText(/Unknown panel:/).textContent).toContain('not-in-registry');
   });
 });
 
@@ -576,7 +576,7 @@ describe('SPLIT snap-layout flyout', () => {
       expect(thumb.tagName).toBe('BUTTON');
       expect(thumb.tabIndex).toBe(0);
     }
-    expect(flyout()!.textContent).toContain('SPLIT:');
+    expect(flyout()!.textContent).toContain('Snap window');
   });
 
   it('picking a quarter snaps the window, closes the flyout and refocuses the trigger', () => {

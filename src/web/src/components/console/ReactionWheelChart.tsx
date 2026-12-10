@@ -65,36 +65,32 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
   // ABSENT-SAMPLE (audit 2026-12-01): see toChartData above — non-finite → null; the <Line>s
   // below carry connectNulls={false} so the series breaks at an absent sample.
   const chartData = toChartData(history);
-  // A07 MAJOR-6: dark MCC conversion. The chart used to render a light-theme
-  // island (bg-white / slate text / #e2e8f0 grid) inside the dark console.
-  // Surfaces now use the mcc tokens (panel #0b1220, line #2e4568, panel2
-  // #1c3152); the recharts API, series colors, names and layout are
-  // otherwise untouched.
   return (
-    <div className="bg-mcc-panel p-3 border border-mcc-line shadow-sm">
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-mono font-bold text-mcc-text flex items-center space-x-1.5">
-          <Activity className="w-3.5 h-3.5 text-mcc-info" />
-          <span>REACTION WHEEL MOTOR CURRENT STRIP CHART (AMPS)</span>
-        </span>
-        {/* RATE-CAPTION (audit 2026-12-01): this header claimed "10 Hz Telemetry Streaming",
-            but `history` is sampled once per MISSION second into a 30-point window
-            (TelemetryDashboard.tsx:167-205, cap 30) — the claim overstated the true rate by
-            10x. It now states the real cadence and window. */}
-        <span className="text-[10px] font-mono text-mcc-dim">1 Hz · 30-sample window</span>
+    <div className="mcc-inset min-w-0 p-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <Activity className="size-4 shrink-0 text-mcc-faint" aria-hidden="true" />
+          Reaction wheel motor current (A)
+        </h3>
+        <span className="text-xs text-mcc-dim">30-sample window · 1 Hz nominal</span>
       </div>
-      <div className="h-44 w-full">
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-mcc-dim">
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-mcc-nominal" aria-hidden="true" />RW-1</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-mcc-critical" aria-hidden="true" />RW-2</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dotted border-mcc-crew" aria-hidden="true" />RW-3</span>
+      </div>
+      <div className="h-52 min-w-0 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#2e4568" />
-            <XAxis dataKey="time" stroke="#9fb1c8" tick={{ fontSize: 10 }} />
-            <YAxis domain={[0, 1.2]} stroke="#9fb1c8" tick={{ fontSize: 10 }} />
-            <Tooltip contentStyle={{ backgroundColor: '#13233c', borderColor: '#2e4568', color: '#cfe3f5', fontSize: '11px', borderRadius: '8px', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.4)' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-mcc-line)" />
+            <XAxis dataKey="time" minTickGap={24} stroke="var(--color-mcc-faint)" tick={{ fontSize: 12 }} />
+            <YAxis width={34} domain={[0, 1.2]} stroke="var(--color-mcc-faint)" tick={{ fontSize: 12 }} />
+            <Tooltip contentStyle={{ backgroundColor: 'var(--color-mcc-panel2)', borderColor: 'var(--color-mcc-line)', color: 'var(--color-mcc-text)', fontSize: '12px', borderRadius: '6px' }} />
             {/* ABSENT-SAMPLE: connectNulls={false} breaks the line at a null (absent) sample,
                 so a dropped frame is a visible gap, not a flat zero. */}
-            <Line type="monotone" dataKey="rw1_amps" stroke="#059669" strokeWidth={2} dot={false} connectNulls={false} name="RW-1 (Nominal)" />
-            <Line type="monotone" dataKey="rw2_amps" stroke="#dc2626" strokeWidth={2.5} dot={false} connectNulls={false} name="RW-2 (Fault)" />
-            <Line type="monotone" dataKey="rw3_amps" stroke="#0284c7" strokeWidth={2} dot={false} connectNulls={false} name="RW-3 (Nominal)" />
+            <Line type="monotone" dataKey="rw1_amps" stroke="var(--color-mcc-nominal)" strokeDasharray="6 3" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} name="RW-1 (Nominal)" />
+            <Line type="monotone" dataKey="rw2_amps" stroke="var(--color-mcc-critical)" strokeWidth={2.5} dot={false} isAnimationActive={false} connectNulls={false} name="RW-2 (Fault)" />
+            <Line type="monotone" dataKey="rw3_amps" stroke="var(--color-mcc-crew)" strokeDasharray="2 3" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} name="RW-3 (Nominal)" />
             {/* History scrubber — drag the handles to inspect a sub-range of
                 the rolling 30-sample window. The travellers stay 8 px: they
                 are pointer accelerators only; the sr-only table below is the
@@ -104,8 +100,8 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
               dataKey="time"
               height={22}
               travellerWidth={8}
-              stroke="#0284c7"
-              fill="#1c3152"
+              stroke="var(--color-mcc-line-strong)"
+              fill="var(--color-mcc-panel2)"
               tickFormatter={() => ''}
             />
           </LineChart>

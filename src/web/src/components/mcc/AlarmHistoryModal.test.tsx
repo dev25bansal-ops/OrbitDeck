@@ -107,6 +107,18 @@ afterEach(() => {
 });
 
 describe('AlarmHistoryModal — keyboard-reachable history scroll region (K3R-51)', () => {
+  it('distinguishes no matches from a mission with no recorded alarms', () => {
+    seed([alarm({ id: 'A-1', title: 'Bus undervoltage' })]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const cleared = screen.getByRole('button', { name: 'CLEARED' });
+    fireEvent.click(cleared);
+    expect(cleared.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('No alarms match this filter')).toBeTruthy();
+    expect(screen.queryByText('No alarms recorded this mission')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'ACTIVE' }));
+    expect(screen.getByText('Bus undervoltage')).toBeTruthy();
+  });
+
   it('the scrollable region is in the tab order (tabIndex 0, not -1)', () => {
     seed([alarm({ id: 'A-1' }), alarm({ id: 'A-2', severity: 'critical' })]);
     render(<AlarmHistoryModal onClose={() => {}} />);

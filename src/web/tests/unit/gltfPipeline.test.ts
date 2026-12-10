@@ -305,6 +305,139 @@ describe('Wave 52 material-clone dedupe contract (audit 2.1(c))', () => {
 });
 
 /**
+ * A1(b) (2026-12-10): RW discovery is exact-name first, regex fallback second,
+ * per slot. The shipped asset carries the exact `RW_1..RW_4` names, so an
+ * exact match must keep winning even when a regex-only sibling (e.g.
+ * `Bus/RW_2`) is traversed first; the `isRw*Node` variants are used ONLY
+ * when no exact-name node exists for that slot. Housing/suffix sub-parts
+ * (`RW_2_HOUSING` …) match the raw `isRw*Node` regexes but must NEVER become
+ * the stateful rotor — the pin at :301 (`RW_2_HOUSING` non-stateful) is part
+ * of the shipped contract.
+ */
+describe('A1(b) RW exact-name discovery with regex fallback', () => {
+  const buildScene = (names: string[]) => {
+    const scene = new THREE.Scene();
+    const shared = new THREE.MeshStandardMaterial({ name: 'PLAIN_MAT' });
+    for (const name of names) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shared);
+      mesh.name = name;
+      scene.add(mesh);
+    }
+    return scene;
+  };
+
+  // prepareGltfScene clones the scene, so prepared materials live on the
+  // CLONED root — read them there (house pattern, see findMesh above).
+  const findRootMesh = (parts: ReturnType<typeof prepareGltfScene>, name: string) => {
+    const matches: THREE.Mesh[] = [];
+    parts.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh && mesh.name === name) matches.push(mesh);
+    });
+    return matches[0] ?? null;
+  };
+
+  it('exact-name RW_2 keeps winning over a regex-only sibling traversed first', () => {
+    const parts = prepareGltfScene(buildScene(['HULL_A', 'Bus/RW_2', 'RW_2']));
+
+    expect(parts.rw2Mesh?.name).toBe('RW_2');
+    expect(parts.rw2Mat).toBe(findRootMesh(parts, 'RW_2')!.material);
+    // The regex-only sibling stays a static clone; it never takes the slot
+    // and its clone is not the rotor's private stateful clone.
+    expect(findRootMesh(parts, 'Bus/RW_2')!.material).not.toBe(parts.rw2Mat);
+  });
+
+  it('regex-only rotor variants are discovered when no exact-name node exists', () => {
+    const parts = prepareGltfScene(buildScene(['RW1', 'RW-2', 'RW 3', 'RW#4']));
+
+    expect(parts.rw1Mesh?.name).toBe('RW1');
+    expect(parts.rw2Mesh?.name).toBe('RW-2');
+    expect(parts.rw3Mesh?.name).toBe('RW 3');
+    expect(parts.rw4Mesh?.name).toBe('RW#4');
+    expect(parts.rw1Mat).toBe(findRootMesh(parts, 'RW1')!.material);
+    expect(parts.rw2Mat).toBe(findRootMesh(parts, 'RW-2')!.material);
+    expect(parts.rw3Mat).toBe(findRootMesh(parts, 'RW 3')!.material);
+    expect(parts.rw4Mat).toBe(findRootMesh(parts, 'RW#4')!.material);
+    // Fallback-discovered rotors are stateful: private clones, like exact.
+    const mats = [parts.rw1Mat, parts.rw2Mat, parts.rw3Mat, parts.rw4Mat];
+    expect(new Set(mats).size).toBe(4);
+  });
+
+  it('fallback is per-slot: exact RW_1 present does not block regex RW-2 discovery', () => {
+    const parts = prepareGltfScene(buildScene(['RW_1', 'RW-2']));
+
+    expect(parts.rw1Mesh?.name).toBe('RW_1');
+    expect(parts.rw2Mesh?.name).toBe('RW-2');
+    expect(parts.rw2Mat).not.toBeNull();
+  });
+
+  it('RW_2_HOUSING never becomes the stateful rotor when exact RW_2 exists', () => {
+    const parts = prepareGltfScene(buildScene(['HULL_A', 'RW_2_HOUSING', 'RW_2']));
+
+    expect(parts.rw2Mesh?.name).toBe('RW_2');
+    expect(parts.rw2Mat).toBe(findRootMesh(parts, 'RW_2')!.material);
+    // Housing stays on the shared static clone (the :301 pin): same clone
+    // as another static mesh on the same source material, never private.
+    expect(findRootMesh(parts, 'RW_2_HOUSING')!.material).toBe(
+      findRootMesh(parts, 'HULL_A')!.material,
+    );
+    expect(findRootMesh(parts, 'RW_2_HOUSING')!.material).not.toBe(parts.rw2Mat);
+  });
+
+  it('a housing-only scene leaves the slot undiscovered', () => {
+    const parts = prepareGltfScene(buildScene(['RW_2_HOUSING']));
+
+    expect(parts.rw2Mesh).toBeNull();
+    expect(parts.rw2Mat).toBeNull();
+  });
+
+  // A1(b) correction (2026-12-10, commander-caught): the shipped GLBs carry,
+  // per slot, RW_N_HOUSING / RW_N_FIN / RW_N_FIN_SPOKE_1..8 / RW_N_HUB /
+  // RW_N_HUB_BOLT_1..6 / RW_N_CONNECTOR / RW_N_ISOLATOR_1..3 around the rotor.
+  // The raw isRw*Node regexes match every one of those names, so the fallback
+  // must be WHOLE-SEGMENT only — "no extra _SEGMENT after the slot token" —
+  // or every shipped sub-part silently becomes stateful (private material
+  // clone instead of the shared static clone) and shipped behaviour changes.
+  it('shipped RW sub-part families are never stateful (all four slots)', () => {
+    const subParts = [
+      'RW_1_FIN', 'RW_1_FIN_SPOKE_1', 'RW_1_HUB', 'RW_1_HUB_BOLT_1',
+      'RW_1_CONNECTOR', 'RW_1_ISOLATOR_1',
+      'RW_2_FIN', 'RW_2_FIN_SPOKE_1', 'RW_2_HUB', 'RW_2_HUB_BOLT_1',
+      'RW_2_CONNECTOR', 'RW_2_ISOLATOR_1', 'RW_2_HOUSING',
+      'RW_3_FIN', 'RW_3_FIN_SPOKE_1', 'RW_3_HUB', 'RW_3_HUB_BOLT_1',
+      'RW_3_CONNECTOR', 'RW_3_ISOLATOR_1',
+      'RW_4_FIN', 'RW_4_FIN_SPOKE_1', 'RW_4_HUB', 'RW_4_HUB_BOLT_1',
+      'RW_4_CONNECTOR', 'RW_4_ISOLATOR_1',
+      'RW_20', 'Bus/RW_1_HUB',
+    ];
+    for (const name of subParts) {
+      expect(hasPerMeshMaterialState(name), name).toBe(false);
+    }
+  });
+
+  it('RW sub-parts keep the shared static clone while exact RW_2 wins', () => {
+    const parts = prepareGltfScene(
+      buildScene(['HULL_A', 'RW_2_FIN', 'RW_2_HUB', 'RW_2_CONNECTOR', 'RW_2_ISOLATOR_1', 'RW_2']),
+    );
+
+    expect(parts.rw2Mesh?.name).toBe('RW_2');
+    expect(parts.rw2Mat).toBe(findRootMesh(parts, 'RW_2')!.material);
+    const sharedStatic = findRootMesh(parts, 'HULL_A')!.material;
+    for (const name of ['RW_2_FIN', 'RW_2_HUB', 'RW_2_CONNECTOR', 'RW_2_ISOLATOR_1']) {
+      expect(findRootMesh(parts, name)!.material, name).toBe(sharedStatic);
+      expect(findRootMesh(parts, name)!.material, name).not.toBe(parts.rw2Mat);
+    }
+  });
+
+  it('a sub-parts-only scene leaves the slot undiscovered', () => {
+    const parts = prepareGltfScene(buildScene(['RW_2_FIN', 'RW_2_HUB']));
+
+    expect(parts.rw2Mesh).toBeNull();
+    expect(parts.rw2Mat).toBeNull();
+  });
+});
+
+/**
  * Wave 52 — audit 4.3: eclipse-driven solar-panel shading. In the Earth's
  * umbra the wings see no sun: power ramp collapses, emissive dies, albedo
  * takes a slight blue earthshine shift. Sunlit behavior is the pre-Wave-52

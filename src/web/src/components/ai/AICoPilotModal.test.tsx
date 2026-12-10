@@ -732,8 +732,9 @@ describe('greeting channel count (NEW-AIC-128)', () => {
   it('states the count the catalogue actually holds, not a literal', () => {
     mountCoPilot();
     const body = document.body.textContent ?? '';
-    expect(body).toContain(`monitoring all ${CHANNEL_CATALOG.length} telemetry channels`);
+    expect(body).toContain(`catalog lists ${CHANNEL_CATALOG.length} telemetry channels`);
     expect(body).not.toContain('128 telemetry parameters');
+    expect(body).not.toContain('monitoring all');
   });
 });
 

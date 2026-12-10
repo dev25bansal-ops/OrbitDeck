@@ -32,7 +32,7 @@
  * path: `storedAt` values are fixed ISO strings, never `new Date()`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PilotReport } from './PilotReport';
 import type { StoredAarRecord } from '../../services/aarHistory';
 
@@ -169,7 +169,26 @@ describe('PilotReport — the table is the stored data', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');
   });
 
-  it('qualifies the expert baseline on every row that compares against it (W59)', async () => {
+  it('shows each recorded duration independently of the expert reference', async () => {
+    const entries = [
+      { ...FIXTURE[0], record: storedRecord({ durationSeconds: 120, seniorBaselineComparison: undefined }) },
+      { ...FIXTURE[1], record: storedRecord({ durationSeconds: 90.5 }) },
+      { ...FIXTURE[2], record: storedRecord({ durationSeconds: undefined }) },
+    ];
+    stubFetchOk({ aars: entries });
+    render(<PilotReport />);
+
+    const table = await screen.findByTestId('pilot-table');
+    expect(within(table).getByRole('columnheader', { name: 'Duration' })).not.toBeNull();
+    expect(within(screen.getByTestId('pilot-row-rec-b')).getByRole('cell', { name: '120 s' })).not.toBeNull();
+    expect(within(screen.getByTestId('pilot-row-rec-a')).getByRole('cell', { name: '90.5 s' })).not.toBeNull();
+    const missingDuration = within(screen.getByTestId('pilot-row-rec-c'));
+    expect(missingDuration.getByRole('cell', { name: 'not recorded' })).not.toBeNull();
+    expect(missingDuration.getByRole('cell', { name: '95 s (planning estimate — not measured)' })).not.toBeNull();
+    expect(within(screen.getByTestId('pilot-row-rec-b')).getByRole('cell', { name: 'not recorded' })).not.toBeNull();
+  });
+
+  it('qualifies the expert baseline on every row that shows it (W59)', async () => {
     stubFetchOk({ aars: FIXTURE });
     render(<PilotReport />);
 
@@ -179,7 +198,7 @@ describe('PilotReport — the table is the stored data', () => {
 
     for (const entry of FIXTURE) {
       const text = (screen.getByTestId(`pilot-row-${entry.id}`).textContent ?? '').replace(/\s+/g, ' ');
-      expect(text).toContain('vs expert 95 s');
+      expect(text).toContain('95 s (planning estimate');
       expect(text).toContain('planning estimate');
     }
     // No institutional attribution, as on the debrief panel.
@@ -335,7 +354,38 @@ describe('PilotReport — empty and failed reads are different, and both are hon
     expect(screen.queryByTestId('pilot-first-run')).toBeNull();
     expect(screen.queryByTestId('pilot-mean-duration')).toBeNull();
     expect(screen.queryByTestId('pilot-table')).toBeNull();
-    expect(text).not.toMatch(/\d+(\.\d+)? ?s vs expert/);
+    expect(text).not.toMatch(/\d+(\.\d+)? ?s \(planning estimate/);
+  });
+
+  it.each([
+    { aars: [{ id: 'bad', storedAt: 'invalid', record: {} }], total: 1 },
+    { aars: [] },
+    { aars: [], total: 3 },
+  ])('does not claim an empty history when no readable rows remain in %j', async (envelope) => {
+    stubFetchOk(envelope);
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(panelText()).toContain('No readable stored runs were returned');
+    });
+    expect(panelText()).not.toContain('No stored runs yet');
+    expect(screen.queryByTestId('pilot-table')).toBeNull();
+    expect(screen.queryByTestId('pilot-first-run')).toBeNull();
+  });
+
+  it('does not call the surviving rows the newest runs when an entry was skipped', async () => {
+    stubFetchOk({ aars: [{ ...FIXTURE[0], record: [] }, FIXTURE[1]], total: 2 });
+    render(<PilotReport />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pilot-table')).not.toBeNull();
+    });
+    expect(screen.queryByTestId(`pilot-row-${FIXTURE[0].id}`)).toBeNull();
+    expect(screen.getByTestId(`pilot-row-${FIXTURE[1].id}`)).not.toBeNull();
+    const scope = screen.getByTestId('pilot-scope').textContent ?? '';
+    expect(scope).toMatch(/1 of 2 stored runs/);
+    expect(scope).toMatch(/1 unreadable entry was omitted/);
+    expect(scope).not.toMatch(/newest/);
   });
 
   it('a missing token renders "not signed in" and NO numbers — never "no runs"', async () => {

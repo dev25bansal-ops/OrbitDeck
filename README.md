@@ -1,14 +1,40 @@
 # OrbitDeck
 
-OrbitDeck is a browser-based satellite operations rehearsal platform for FDIR
-(Fault Detection, Isolation and Recovery) training. Trainees work at a mission-control
-console in front of an interactive 3D satellite twin; an instructor injects faults from
-a second seat, the trainee must detect, isolate and recover against a scenario
-checklist, and an after-action review scores the run against the scenario rubric —
-written to a durable store and exportable as an RS256-signed certificate a reviewer
-can verify without an account (`GET /api/aar/verify-signed`).
-It is built by OrbitDeck Aerospace Technologies Pvt. Ltd. (pre-incorporation,
-DPIIT registration in process), Tamil Nadu, India.
+OrbitDeck lets CubeSat and small-satellite teams practise recovering from
+faults before launch. It runs a simulated failure in a browser, you work the
+recovery procedure, and you review how you did against the scenario's
+criteria. Nothing is commanded on a real spacecraft.
+
+**Who it is for**
+
+- University CubeSat labs preparing for a design review or integration milestone.
+- Small-satellite startups rehearsing a fault-response procedure before flight.
+- Mission integrators and institutions — a later audience, not a current pipeline.
+
+**What you do in it**
+
+1. Pick a modeled fault and a scenario.
+2. Work the recovery procedure at the mission-control console.
+3. Review the scored debrief, and decide what to change next time.
+
+**What makes it different:** one physics model sits behind the web console,
+the server, the C++ twin and the Unity viewer, so the same rehearsal runs
+everywhere. The C++ twin is a reference re-implementation, and full parity
+with the web engine is not claimed (see "What is in the box" below).
+
+**What it is not:** not flight software, not a mission-control system, and
+not a substitute for testing real hardware. It is for training and rehearsal
+before launch.
+
+**Start here:** read the two-minute explainer in
+[docs/builder-one-pager.md](docs/builder-one-pager.md). To run it, follow the
+[Quickstart](#quickstart-development) below and choose **Run a sample drill**.
+To scope a pilot, open `/#pilot` and choose **Check fault coverage** — see the
+[launch brief](docs/startup-launch.md) and [demo runbook](docs/startup-demo.md).
+
+Instructor-led rooms need the gateway. A local debrief is not a stored record;
+stored runs can be signed where RSA keys are configured. Signing verifies the
+record's hash and issuance, not flight readiness.
 
 ## The problem
 
@@ -55,8 +81,9 @@ Honest limits, stated up front (the full register is in-app at `?view=adopt`):
 
 - **Seven modelled faults, not your FMECA.** Coverage is real but partial, and the
   first pilot deliverable is the honest list of which of *your* lines are unmapped.
-- **No telemetry ingest yet.** CCSDS support is a synthetic frame generator and
-  inspector, not a parser of your downlink.
+- **CSV playback, not live downlink.** You can replay mapped telemetry from a
+  CSV recording. The CCSDS inspector uses synthetic packets; it does not decode
+  a spacecraft downlink.
 - **The AAR store is durable but evictable** (10,000 records / 32 MiB, oldest first) —
   export what a review board must keep. Journals are in-memory: a gateway restart
   clears them.
@@ -72,9 +99,9 @@ Honest limits, stated up front (the full register is in-app at `?view=adopt`):
 - Browser 3D satellite twin — React 19 + React Three Fiber + three.js, with
   fault-driven subsystem material states and a GPU capability probe that degrades
   gracefully on software rasterisers.
-- 4 fault scenarios in a YAML DSL (`src/web/src/scenarios/library/`) plus a
-  10-scenario PSLV-C59 Proba-3 LEOP campaign (`src/campaigns/pslv-c59.yaml`) with a
-  recorded expert/average-operator baseline for after-action comparison.
+- Bundled fault scenarios in a YAML DSL (`src/web/src/scenarios/library/`) plus
+  the PSLV-C59 Proba-3 LEOP campaign (`src/campaigns/pslv-c59.yaml`). Its expert
+  and average-operator comparison times are planning estimates, not measurements.
 - IsolationForest anomaly detectors (100 trees) trained on NASA Telemanom channels
   and ESA OPSSAT-AD segments, exported to ONNX and served in-browser via
   onnxruntime-web; evaluation against the labeled test split is recorded in the
@@ -211,13 +238,12 @@ Honest limits, stated up front (the full register is in-app at `?view=adopt`):
 
 ## Commercial
 
-OrbitDeck is sold per organisation, per year; the named seat is the metered
-entitlement inside the organisation (a roster limit, not a per-seat price —
-see [`docs/pricing.md`](docs/pricing.md), transcribed from
-`src/shared/commercial.ts`). Enterprise is quote-only, rendered "from
-₹10,00,000/yr" with a published band of ₹1–2 cr, and is not self-serve.
-Support: open a GitHub issue on this repository (or contact OrbitDeck
-Aerospace Technologies Pvt. Ltd., Tamil Nadu, India).
+The annual catalogue is per organisation, with named seats as roster limits
+rather than per-seat prices. Enterprise is quote-only. See
+[`src/shared/commercial.ts`](src/shared/commercial.ts) for current catalogue
+values; they are not pilot quotes or evidence of sales. Use the
+[launch brief](docs/startup-launch.md) to scope a pilot. For technical support,
+open a public issue only with non-sensitive details.
 
 First run (5 steps):
 

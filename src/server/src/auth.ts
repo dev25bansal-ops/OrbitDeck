@@ -62,6 +62,9 @@ export interface JwtPayload {
 
 // ─── Key material bootstrap ────────────────────────────────────────────────
 // I4: Auto-load RS256 keys from keys/ folder if env vars not set (for local dev/Mumbai prod)
+// A6 #8: this bootstrap is the SINGLE RS256 key loader — server.ts imports the
+// exported JWT_* consts below and must not duplicate it (a second copy there
+// only re-mutated process.env after these consts were captured).
 // D-05: fail closed. The previous code swallowed any load failure and fell
 // through to the dev HS256 fallback secret — a configured-but-broken RS256
 // deployment silently downgraded to a shared, guessable credential. Now:

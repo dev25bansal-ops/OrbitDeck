@@ -64,23 +64,24 @@ test('trend recorder: chips render, channel switch retitles the chart, REC refle
   await expect(firstChip).toHaveAttribute('aria-pressed', 'true');
 
   // Recorder state FIRST: the twin runs live in dev → the 1 Hz recorder
-  // flips to REC (dot animates); on a paused twin the UI honestly shows
-  // STBY and the ring never fills — the chart canvas is not mounted at all
+  // shows Recording with a steady state marker; on a paused twin it shows
+  // Standby and the ring never fills — the chart canvas is not mounted at all
   // (honest empty state), so the chart-title assertions below are gated on
   // REC and the STBY branch asserts only what is really rendered.
   const rec = panel.getByTestId('trend-rec');
   await expect(rec).toBeVisible();
   await expect
     .poll(async () => (await rec.textContent())?.trim(), { timeout: 10000, intervals: [500] })
-    .toMatch(/^(REC|STBY)$/);
+    .toMatch(/^(Recording|Standby)$/);
   const recState = (await rec.textContent())?.trim();
-  if (recState === 'STBY') {
+  if (recState === 'Standby') {
     // Honest standby: no fabricated REC, and the empty state stays honest.
     await expect(panel.getByTestId('trend-rec-dot')).not.toHaveClass(/animate-pulse/);
     await expect(panel.getByTestId('trend-no-history')).toBeVisible();
-    await expect(panel.getByText(/NO HISTORY — RECORDER ARMED/)).toBeVisible();
+    await expect(panel.getByText('Recorder armed, waiting for telemetry.')).toBeVisible();
   } else {
-    await expect(panel.getByTestId('trend-rec-dot')).toHaveClass(/animate-pulse/);
+    await expect(rec).toHaveAttribute('title', 'Twin live — recording at 1 Hz');
+    await expect(panel.getByTestId('trend-rec-dot')).not.toHaveClass(/animate-pulse/);
     // Wait for the 1 Hz ring to hold its first primary samples (fresh boot
     // legitimately starts in the no-history state — racing it was the old
     // flake). Then the strip canvas exists and its title tracks the primary.
@@ -96,7 +97,7 @@ test('trend recorder: chips render, channel switch retitles the chart, REC refle
   await expect(secondChip).toHaveAttribute('aria-pressed', 'true');
   await expect(firstChip).toHaveAttribute('aria-pressed', 'true'); // overlay, not released
   await expect(firstChip).toHaveAttribute('aria-label', /overlay trace/);
-  if (recState === 'REC') {
+  if (recState === 'Recording') {
     await expect(panel.getByRole('img', { name: /^BODY RATE X strip chart/ })).toBeVisible();
   }
 
@@ -104,7 +105,7 @@ test('trend recorder: chips render, channel switch retitles the chart, REC refle
   await firstChip.click();
   await expect(firstChip).toHaveAttribute('aria-pressed', 'false');
   await expect(secondChip).toHaveAttribute('aria-pressed', 'true');
-  if (recState === 'REC') {
+  if (recState === 'Recording') {
     await expect(panel.getByRole('img', { name: /^BODY RATE X strip chart/ })).toBeVisible();
   }
 
@@ -113,7 +114,7 @@ test('trend recorder: chips render, channel switch retitles the chart, REC refle
   await firstChip.click();
   await expect(firstChip).toHaveAttribute('aria-pressed', 'true');
   await expect(secondChip).toHaveAttribute('aria-pressed', 'true');
-  if (recState === 'REC') {
+  if (recState === 'Recording') {
     await expect(panel.getByRole('img', { name: /^BUS VOLTAGE strip chart/ })).toBeVisible();
   }
 

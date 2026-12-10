@@ -23,11 +23,17 @@ const severityChipClass = (severity: AlarmSeverity): string =>
       ? 'bg-mcc-critical/10 text-mcc-critical border-mcc-critical/60'
       : 'bg-mcc-caution/10 text-mcc-caution border-mcc-caution/60';
 
-/** 4-letter annunciator labels used across every console surface. */
+/** Compact annunciator labels paired with complete names for assistive tech. */
 const SEVERITY_LABEL: Record<AlarmSeverity, string> = {
   emergency: 'EMRG',
   critical: 'CRIT',
   warning: 'CAUT',
+};
+
+const SEVERITY_NAME: Record<AlarmSeverity, string> = {
+  emergency: 'Emergency',
+  critical: 'Critical',
+  warning: 'Caution',
 };
 
 export const SeverityChip: React.FC<{
@@ -36,13 +42,16 @@ export const SeverityChip: React.FC<{
   className?: string;
 }> = ({ severity, className }) => (
   <span
+    title={SEVERITY_NAME[severity]}
     className={cn(
-      'shrink-0 px-1 py-0.5 rounded border text-[9px] font-mono font-bold',
+      'inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[13px] font-semibold leading-tight',
       severityChipClass(severity),
       className,
     )}
   >
-    {SEVERITY_LABEL[severity]}
+    <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+    <span aria-hidden="true">{SEVERITY_LABEL[severity]}</span>
+    <span className="sr-only">{SEVERITY_NAME[severity]}</span>
   </span>
 );
 

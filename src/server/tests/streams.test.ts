@@ -20,8 +20,9 @@
  * tripwires (BUG-1..BUG-4) for known pollKp defects. K6R-25 fixed BUG-1,
  * BUG-2 and BUG-3 by routing pollKp through the shared spaceWeatherParser
  * (parseKpRows), so those three tests now assert the FIXED semantics and are
- * renamed accordingly. BUG-4 still stands: parseKpLatest keeps its `length < 2`
- * guard and its tripwire is retained unchanged.
+ * renamed accordingly. BUG-4 was fixed the same way (2026-12-10): the
+ * length guard in parseKpLatest is now form-aware, so a legitimate
+ * one-sample Form 2 payload reads its value instead of null.
  * K6R-25 also removed the laxer inline rule pollKp used to apply — it accepted
  * out-of-range Kp (e.g. 42) and coerced unparseable cells to a plausible 0.
  * Tests below pin the strict gate; see the "Kp domain gate" describe block.
@@ -107,12 +108,13 @@ describe('parseKpLatest — Form 2 (array of objects)', () => {
     expect(parser.parseKpLatest(data)).toBe(2);
   });
 
-  it('BUG-4 (documents current behavior): single-sample object array returns null', () => {
-    // The `data.length < 2` guard is designed for the header-row Form 1,
-    // but it also rejects a LEGITIMATE one-sample Form 2 payload — the
-    // parser answers null where 3.67 is the honest read.
+  it('BUG-4 fixed: single-sample object array returns its Kp value', () => {
+    // The Form-1 header guard (`length < 2`) used to reject a LEGITIMATE
+    // one-sample Form 2 payload, answering null where 3.67 is the honest
+    // read. The guard is now form-aware: object arrays have no header row,
+    // so one row is a complete payload (mirrors parseKpRows / BUG-3 fix).
     const data = [{ time_tag: '2026-08-27 12:00', kp: 3.67 }];
-    expect(parser.parseKpLatest(data)).toBeNull();
+    expect(parser.parseKpLatest(data)).toBe(3.67);
   });
 
   it('reads lowercase .kp from a multi-row object array when .Kp is absent', () => {
@@ -143,6 +145,16 @@ describe('parseKpLatest — malformed inputs', () => {
     expect(parser.parseKpLatest([['time_tag', 'Kp']])).toBeNull();
   });
 
+  it('BUG-4 fixed: single-row Form 1 payload with a data row still reads', () => {
+    // Form 1 with exactly header + one data row must keep working — the
+    // form-aware guard must not over-tighten the header-form path.
+    const data = [
+      ['time_tag', 'Kp'],
+      ['2026-08-27 12:00', '4.33'],
+    ];
+    expect(parser.parseKpLatest(data)).toBe(4.33);
+  });
+
   it('returns null for non-array input', () => {
     expect(parser.parseKpLatest(null)).toBeNull();
     expect(parser.parseKpLatest('nope')).toBeNull();
@@ -171,6 +183,22 @@ describe('parseXrayLatest', () => {
   it('falls back to observed_flux when flux is missing', () => {
     const sample = parser.parseXrayLatest([{ observed_flux: 5e-5 }]);
     expect(sample).toEqual({ fluxClass: 'M', fluxMagnitude: 5e-5 });
+  });
+
+  it('A6 sweep: falls back to observed_flux when flux is present but non-numeric', () => {
+    // BUG-4-class: `obj.flux ?? obj.observed_flux` only falls back when flux is
+    // null/undefined, so a row carrying flux:'n/a' (a shape this suite itself
+    // documents at the K6R-23 pin below, and liveStreams.test.ts feeds to the
+    // pollers) alongside a measured observed_flux was answered null — the valid
+    // fallback sample discarded. The sibling pollers (pollXray/pollF107 in
+    // liveStreams.ts) already fall back on ANY non-number flux via their
+    // `typeof r.flux === 'number' ? r.flux : r.observed_flux` selection, so
+    // both readers of the same feed must agree. Genuinely-unusable stays null.
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: 'n/a', observed_flux: 5e-6 }]))
+      .toEqual({ fluxClass: 'C', fluxMagnitude: 5e-6 });
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: '', observed_flux: 2e-5 }]))
+      .toEqual({ fluxClass: 'M', fluxMagnitude: 2e-5 });
+    expect(parser.parseXrayLatest([{ time_tag: 't1', flux: 'n/a', observed_flux: 'err' }])).toBeNull();
   });
 
   it('K6R-23: returns null (NOT a fabricated 1e-7 B-class reading) when neither field is numeric', () => {

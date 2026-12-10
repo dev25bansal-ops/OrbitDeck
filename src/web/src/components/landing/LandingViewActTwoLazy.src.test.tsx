@@ -36,6 +36,7 @@ const renderLanding = () =>
   render(
     <LandingView
       onOpenConsole={noop}
+      onStartSampleDrill={noop}
       onOpenAdoption={noop}
       onOpenPricing={noop}
       onOpenFmeca={noop}

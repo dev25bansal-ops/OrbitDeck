@@ -28,10 +28,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /**
- * A socket.io stand-in with a real listener registry, so `bindCoreHandlers` and
- * `joinRoom`'s `on`/`off` pairs are genuinely exercised. `once` is bound to the
- * same registry so a `once('connect_error')` from `getRoomConnection` fires the
- * way the real transport does.
+ * A socket.io stand-in with a real listener registry, so the handshake,
+ * `bindCoreHandlers`, and `joinRoom` listener lifecycles are genuinely exercised.
  */
 class FakeSocket {
   readonly handlers = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -52,14 +50,6 @@ class FakeSocket {
     return this;
   }
 
-  once(event: string, handler: (...args: unknown[]) => void): this {
-    const wrapped = (...args: unknown[]): void => {
-      this.off(event, wrapped);
-      handler(...args);
-    };
-    return this.on(event, wrapped);
-  }
-
   off(event: string, handler?: (...args: unknown[]) => void): this {
     if (!handler) {
       this.handlers.delete(event);
@@ -67,6 +57,11 @@ class FakeSocket {
     }
     const list = this.handlers.get(event) ?? [];
     this.handlers.set(event, list.filter((h) => h !== handler));
+    return this;
+  }
+
+  removeAllListeners(): this {
+    this.handlers.clear();
     return this;
   }
 
@@ -181,6 +176,38 @@ describe('getRoomConnection — handshake', () => {
     expect(isRoomConnected()).toBe(true);
     // The auth payload is what the gateway authenticates the handshake with.
     expect((sockets[0].opts.auth as { token: string }).token).toBe('trainee-token');
+  });
+
+  it('disposes an initial connection that times out before a manual retry', async () => {
+    vi.useFakeTimers();
+    const changes = vi.fn();
+    const offChange = onRoomConnectionChange(changes);
+    try {
+      const pending = getRoomConnection();
+      const timedOut = expect(pending).rejects.toThrow('Room connect timed out');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await timedOut;
+
+      const expired = sockets[0];
+      expect(expired.disconnectCalls).toBe(1);
+      expect(expired.countFor('connect')).toBe(0);
+      expect(expired.countFor('connect_error')).toBe(0);
+
+      const retry = getRoomConnection();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets).toHaveLength(2);
+      const fresh = sockets[1];
+      expired.fire('connect');
+      expired.fire('connect_error', new Error('late failure'));
+      expect(changes).not.toHaveBeenCalled();
+      expect(fresh.disconnectCalls).toBe(0);
+      fresh.fire('connect');
+      await expect(retry).resolves.toBe(fresh);
+      expect(changes).toHaveBeenCalledExactlyOnceWith(true);
+    } finally {
+      offChange();
+      vi.useRealTimers();
+    }
   });
 
   it('coalesces concurrent callers onto ONE socket', async () => {

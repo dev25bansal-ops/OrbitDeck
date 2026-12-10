@@ -2,9 +2,9 @@
  * orbitalGeometry — canonical look-angle math + constant pinning.
  *
  * Guards the architecture-pass dedup: the engine (via the shared module),
- * groundPassPlanner (now delegating) and passLut (independent copy, own
- * golden tests) must agree; a future edit that forks the formula again or
- * changes EARTH_RADIUS_KM breaks here, not in silently divergent consoles.
+ * groundPassPlanner (delegating) and passLut (delegating wrapper) must
+ * agree; a future edit that forks the formula again or changes
+ * EARTH_RADIUS_KM breaks here, not in silently divergent consoles.
  */
 import { describe, expect, it } from 'vitest';
 import { EARTH_RADIUS_KM, lookAngles } from '../../src/utils/orbitalGeometry';
@@ -30,7 +30,7 @@ describe('orbitalGeometry', () => {
     expect(la.azimuthDeg).toBeLessThan(360);
   });
 
-  it('agrees with the passLut elevation copy to 1e-9 (duplication fence)', () => {
+  it('agrees with the passLut elevation wrapper to 1e-9 (duplication fence)', () => {
     const cases: Array<[number, number, number, number, number, number]> = [
       [12.97, 77.59, 550, 13.72, 80.23, 26], // BLR vs SHAR
       [-33.45, -70.67, 520, -33.45, -70.67, 570], // over Santiago

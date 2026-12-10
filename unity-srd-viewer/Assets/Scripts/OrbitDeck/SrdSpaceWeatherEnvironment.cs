@@ -186,7 +186,7 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.W))
+            if (Input.GetKeyDown(KeyCode.W) && !SrdKeyOwnership.IsOwnedByRouter(KeyCode.W))
             {
                 ToggleSpaceWeather();
             }

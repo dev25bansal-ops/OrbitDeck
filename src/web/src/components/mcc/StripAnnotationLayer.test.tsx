@@ -372,13 +372,21 @@ describe('StripAnnotationLayer — one coordinate box (NEW-SAL-5)', () => {
     );
     const canvasClasses = classListOf(canvasTag);
     const cardClasses = classListOf(cardTag);
+    const hostTag = firstTag(
+      stripChartSrc,
+      /<div ref=\{measureRef\} className="[^"]*"/,
+      'the positioned canvas and overlay host',
+    );
+    const hostClasses = classListOf(hostTag);
+    expect(classTokens(hostClasses, INSET_PREFIXES)).toEqual([]);
+    expect(classTokens(hostClasses, POSITIONING_TOKENS)).toEqual(['relative']);
 
     // (1) The canvas has no padding and no border, so the box this layer draws
     //     in — the canvas CONTENT box — is the canvas's whole box. StripChart
     //     measures exactly that (`canvas.clientWidth`/`clientHeight`).
     expect(classTokens(canvasClasses, INSET_PREFIXES)).toEqual([]);
-    // (2) The card that wraps the canvas DOES carry padding and a border
-    //     (`px-2 pt-1.5 pb-2 border` → 9 px left, 7 px above the canvas), and is
+    // (2) The card that wraps the canvas DOES carry padding
+    //     (inline and block padding around the instrument), and is
     //     NOT positioned, so it is not the overlay's containing block today.
     //     Both are deliberate trip wires: adding `relative` to that card — the
     //     one-word "mount" that looks free — turns the assertion after them red,

@@ -354,7 +354,8 @@ describe('ARCH-02 — TS↔C++ twin parity harness', () => {
     // golden's `# tsHash` claim. A TS-side change that moves the hash turns
     // THIS red instead of re-baselining the reference. (G6 — C++ === TS — stays
     // red by design: the committed C++-side hash is d9fc6b24cd4adac0 while the
-    // C++ binary on the build machine reports 8834ee2acbb4375e. Those two are
+    // C++ binary on the build machine reports its own value (00fff8b8c443fbd3
+    // under MSVC 14.44 post-TWIN-01; 8834ee2acbb4375e pre-TWIN-01 under GCC/clang). Those two are
     // NOT reconciled here and the golden file is NOT modified to match.)
     if (existingTsHash !== null && !rebaseline) {
       expect(tsHex).toBe(existingTsHash);

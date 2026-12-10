@@ -22,9 +22,9 @@ export interface ThermalOverlayData {
 }
 
 class WebXRManager {
+  private entryGeneration = 0;
   private session: XRSession | null = null;
   private hitTestSource: XRHitTestSource | null = null;
-  private refSpace: XRReferenceSpace | null = null;
   private speechRecognition: unknown = null;
   /** W65: the command awaiting operator confirmation after an ambiguous
    *  (`needsConfirm`) voice match — null when nothing is pending. A subsequent
@@ -54,70 +54,64 @@ class WebXRManager {
     onCommand?: (cmd: string) => void,
     onSessionChange?: (active: boolean) => void
   ): Promise<void> {
-    this.onSessionChange = onSessionChange ?? null;
     if (typeof navigator === 'undefined' || !(navigator as unknown as { xr?: unknown }).xr) {
       showToast('WebXR not supported — use Quest 3 / Vision Pro with HTTPS', 'warning');
       return;
     }
-    // If re-entering while a previous session existed but cleanup never ran
-    // (e.g. a test harness or a reopened page keeps the singleton alive), make
-    // sure consumers observe the false for the old session before we flip to true.
-    const previousSessionExisted = !!this.session;
-    if (previousSessionExisted) {
-      this.onSessionChange?.(false);
-      this.cleanup();
-      // cleanup() nulls onSessionChange; re-install the fresh listener.
-      this.onSessionChange = onSessionChange ?? null;
-    }
+    if (this.session) this.exitAR();
+    const generation = ++this.entryGeneration;
+    this.onSessionChange = onSessionChange ?? null;
     try {
       const xr = (navigator as unknown as { xr: { requestSession: (mode: string, opts?: unknown) => Promise<XRSession>; isSessionSupported: (m: string) => Promise<boolean> } }).xr;
       const supported = await xr.isSessionSupported('immersive-ar');
+      if (generation !== this.entryGeneration) return;
       if (!supported) {
         showToast('immersive-ar not supported on this device/browser', 'warning');
+        this.cleanup();
         return;
       }
       showToast('Starting WebXR AR — allow camera access…', 'info');
-      this.session = await xr.requestSession('immersive-ar', {
+      const session = await xr.requestSession('immersive-ar', {
         requiredFeatures: ['hit-test', 'local'],
         optionalFeatures: ['dom-overlay', 'hand-tracking'],
         domOverlay: { root: document.body } as unknown as Record<string, unknown>,
       } as unknown as Record<string, unknown>);
-      this.onSessionChange?.(true);
-
-      // Create overlay for CubeSat + thermal
-      this.createThermalOverlay(thermalNodes);
-
-      // Hit-test setup
-      const viewerSpace = await (this.session as unknown as { requestReferenceSpace: (t: string) => Promise<XRReferenceSpace> }).requestReferenceSpace('viewer');
-      this.refSpace = await (this.session as unknown as { requestReferenceSpace: (t: string) => Promise<XRReferenceSpace> }).requestReferenceSpace('local');
-      // @ts-ignore — XRHitTestSource types may not be in lib.dom
-      const hitTestSource = await (this.session as unknown as { requestHitTestSource: (opts: { space: XRReferenceSpace }) => Promise<XRHitTestSource> }).requestHitTestSource({ space: viewerSpace });
-      this.hitTestSource = hitTestSource as unknown as XRHitTestSource;
-
-      // Web Speech API for hands-free APPS-42
-      this.startSpeech(onCommand);
-
-      // W60: scope the 'end' handler to the session it was installed on.
-      // cleanup() acts on this.session — the session CURRENT when the event
-      // fires — so an 'end' for an OLD session that lands after a re-entry
-      // would otherwise tear down the NEW one (isActive flips false, the
-      // overlay is removed, onSessionChange fires a spurious 'false'). The
-      // identity check makes a stale event a no-op.
-      const endedSession = this.session as unknown as XRSession;
-      this.session.addEventListener('end', () => {
-        if (this.session !== endedSession) return;
+      // The pending native request cannot be aborted. End a late grant without
+      // installing it, so neither exit nor a newer entry can be undone.
+      if (generation !== this.entryGeneration) {
+        this.endSession(session);
+        return;
+      }
+      this.session = session;
+      session.addEventListener('end', () => {
+        if (this.session !== session) return;
         this.cleanup();
         showToast('WebXR session ended', 'info');
-      });
+      }, { once: true });
+      this.onSessionChange?.(true);
+      if (generation !== this.entryGeneration) return;
+      this.createThermalOverlay(thermalNodes);
 
-      // Render loop — place CubeSat model at hit-test pose
+      const viewerSpace = await session.requestReferenceSpace('viewer');
+      if (generation !== this.entryGeneration) return;
+      const refSpace = await session.requestReferenceSpace('local');
+      if (generation !== this.entryGeneration) return;
+      const hitTestSource = await session.requestHitTestSource?.({ space: viewerSpace });
+      if (!hitTestSource) throw new Error('WebXR hit test source unavailable');
+      if (generation !== this.entryGeneration) {
+        this.cancelHitTestSource(hitTestSource);
+        return;
+      }
+      this.hitTestSource = hitTestSource;
+      this.startSpeech(onCommand);
+
+      // Render loop — show the DOM overlay when a hit-test pose is available.
       const onFrame = (_time: number, frame: XRFrame) => {
-        if (!this.session || !this.refSpace || !this.hitTestSource) return;
-        const session = this.session as unknown as XRSession;
-        session.requestAnimationFrame(onFrame as unknown as XRFrameRequestCallback);
-        const hitResults = frame.getHitTestResults(this.hitTestSource);
+        if (this.session !== session) return;
+        session.requestAnimationFrame(onFrame);
+        const hitResults = frame.getHitTestResults(hitTestSource);
         if (hitResults.length > 0) {
-          const pose = hitResults[0].getPose(this.refSpace);
+          const pose = hitResults[0].getPose(refSpace);
           if (pose) {
             const overlay = document.getElementById('orbitdeck-xr-overlay');
             if (overlay) {
@@ -127,7 +121,7 @@ class WebXRManager {
           }
         }
       };
-      (this.session as unknown as XRSession).requestAnimationFrame(onFrame as unknown as XRFrameRequestCallback);
+      session.requestAnimationFrame(onFrame);
 
       // A16-H3 fix (honest downgrade): the previous toast claimed a 3D
       // "CubeSat model" was anchored via hit-test with a hardcoded
@@ -140,26 +134,10 @@ class WebXRManager {
         : `${thermalNodes.length} thermal node${thermalNodes.length === 1 ? '' : 's'}`;
       showToast(`AR telemetry overlay shown (hit-test anchored DOM) — ${thermalSummary} live`, 'success');
     } catch (e) {
+      if (generation !== this.entryGeneration) return;
       console.warn('[WebXR] enterAR failed', e);
       showToast(`WebXR failed: ${String(e).slice(0, 80)} — fallback to 3D twin`, 'error');
-      // W60: if requestSession had already succeeded before the failure
-      // (reference-space or hit-test setup rejected), this.session holds a
-      // LIVE native immersive-AR session (camera grant). cleanup() nulls
-      // this.session WITHOUT ending it, so the session would keep running on
-      // the headset with no handle to it — every later exitAR() is a no-op
-      // (session already null). End it first, tolerating end() rejecting or
-      // returning undefined (same tolerance as exitAR below).
-      if (this.session) {
-        try {
-          const p = (this.session as unknown as { end?: () => Promise<void> | void }).end?.();
-          if (p && typeof (p as Promise<void>).catch === 'function') {
-            (p as Promise<void>).catch(() => {});
-          }
-        } catch {
-          /* session already gone / polyfill without end() */
-        }
-      }
-      this.cleanup();
+      this.exitAR();
     }
   }
 
@@ -168,20 +146,9 @@ class WebXRManager {
     if (overlay) overlay.remove();
     overlay = document.createElement('div');
     overlay.id = 'orbitdeck-xr-overlay';
-    overlay.style.position = 'fixed';
-    overlay.style.top = '16px';
-    overlay.style.left = '50%';
-    overlay.style.transform = 'translateX(-50%)';
-    overlay.style.zIndex = '9998';
-    overlay.style.background = 'rgba(15,23,42,0.92)';
-    overlay.style.color = '#e2e8f0';
-    overlay.style.border = '1px solid #38bdf8';
-    overlay.style.borderRadius = '12px';
-    overlay.style.padding = '10px 14px';
-    overlay.style.fontFamily = 'ui-monospace, monospace';
-    overlay.style.fontSize = '11px';
-    overlay.style.boxShadow = '0 10px 15px -3px rgba(0,0,0,0.3)';
-    overlay.style.maxWidth = '360px';
+    overlay.className = 'mcc-panel fixed inset-x-4 top-4 z-[9998] mx-auto max-h-[calc(100dvh-2rem)] max-w-sm overflow-y-auto text-[13px] text-mcc-text';
+    overlay.setAttribute('role', 'region');
+    overlay.setAttribute('aria-labelledby', 'orbitdeck-xr-overlay-title');
 
     // D-47 part 2: node id/name/status are external strings (device and session
     // names can be hostile), and they used to be interpolated into an
@@ -189,36 +156,46 @@ class WebXRManager {
     // with createElement + textContent, which renders hostile input as inert
     // text, never as markup.
     const header = document.createElement('div');
-    header.style.fontWeight = '800';
-    header.style.color = '#38bdf8';
-    header.style.marginBottom = '6px';
-    header.textContent = 'CUBESAT THERMAL NODES — AR OVERLAY (hit-test anchored)';
+    header.className = 'px-4 py-3';
+    const title = document.createElement('h2');
+    title.id = 'orbitdeck-xr-overlay-title';
+    title.className = 'text-lg font-semibold';
+    title.textContent = 'Thermal readings';
+    const subtitle = document.createElement('p');
+    subtitle.className = 'text-mcc-dim';
+    subtitle.textContent = 'Snapshot at AR entry';
+    header.append(title, subtitle);
     overlay.appendChild(header);
 
     for (const n of nodes) {
       const row = document.createElement('div');
-      row.style.display = 'flex';
-      row.style.justifyContent = 'space-between';
-      row.style.gap = '12px';
+      row.className = 'grid grid-cols-2 items-baseline gap-3 border-t border-mcc-line px-4 py-2';
 
       const label = document.createElement('span');
+      label.className = 'min-w-0 break-words text-mcc-dim';
       label.textContent = `${n.id} — ${n.name}`;
 
       const value = document.createElement('span');
-      value.style.color = n.temperatureC > 40 ? '#f87171' : '#4ade80';
-      value.style.fontWeight = '700';
+      value.className = 'min-w-0 break-words text-right';
+      const reading = document.createElement('strong');
+      reading.className = 'font-mono text-xs font-semibold tabular-nums';
       const tempText = Number.isFinite(n.temperatureC) ? n.temperatureC.toFixed(1) : '—';
-      value.textContent = n.status !== 'nominal' ? `${tempText}°C (${n.status})` : `${tempText}°C`;
+      reading.textContent = `${tempText}°C`;
+      value.append(reading);
+      if (n.status !== 'nominal') {
+        const status = document.createElement('span');
+        status.className = 'text-mcc-dim';
+        status.textContent = ` (${n.status})`;
+        value.append(status);
+      }
 
       row.append(label, value);
       overlay.appendChild(row);
     }
 
-    const hint = document.createElement('div');
-    hint.style.marginTop = '6px';
-    hint.style.fontSize = '10px';
-    hint.style.color = '#94a3b8';
-    hint.textContent = 'Say "OrbitDeck, show thermal" or "OrbitDeck, isolate battery cell" (APPS-42)';
+    const hint = document.createElement('p');
+    hint.className = 'border-t border-mcc-line px-4 py-3 text-mcc-dim';
+    hint.textContent = 'With voice input enabled, say “OrbitDeck, show thermal” or “OrbitDeck, isolate battery cell.”';
     overlay.appendChild(hint);
 
     document.body.appendChild(overlay);
@@ -308,38 +285,40 @@ class WebXRManager {
   }
 
   exitAR() {
-    if (this.session) {
-      try {
-        const p = (this.session as unknown as { end?: () => Promise<void> | void }).end?.();
-        if (p && typeof (p as Promise<void>).catch === 'function') {
-          (p as Promise<void>).catch(() => {});
-        }
-      } catch {
-        /* session already ended or threw synchronously */
-      }
-    }
+    const session = this.session;
     this.cleanup();
+    if (session) this.endSession(session);
   }
 
-  private cleanup() {
-    // A16-H3 fix: the hit-test source was previously just dropped, leaking
-    // the native XR handle for the session's lifetime. cancel() is the spec
-    // release path (guarded: not every polyfill implements it).
+  private endSession(session: XRSession) {
     try {
-      (this.hitTestSource as unknown as { cancel?: () => void } | null)?.cancel?.();
+      session.end()?.catch(() => {});
+    } catch {
+      /* session already ended or threw synchronously */
+    }
+  }
+
+  private cancelHitTestSource(source: XRHitTestSource | null) {
+    try {
+      source?.cancel?.();
     } catch {
       /* session already gone / unsupported */
     }
-    this.hitTestSource = null;
-    this.refSpace = null;
-    if (this.session) this.onSessionChange?.(false);
+  }
+
+  private cleanup() {
+    ++this.entryGeneration;
+    const onSessionChange = this.session ? this.onSessionChange : null;
     this.session = null;
+    this.onSessionChange = null;
+    this.cancelHitTestSource(this.hitTestSource);
+    this.hitTestSource = null;
     const rec = this.speechRecognition as { stop?: () => void } | null;
-    try { rec?.stop?.(); } catch { /* ignore */ }
     this.speechRecognition = null;
+    try { rec?.stop?.(); } catch { /* ignore */ }
     const overlay = document.getElementById('orbitdeck-xr-overlay');
     if (overlay) overlay.remove();
-    this.onSessionChange = null;
+    onSessionChange?.(false);
   }
 
   isActive(): boolean {

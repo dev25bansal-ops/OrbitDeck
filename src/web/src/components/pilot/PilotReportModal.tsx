@@ -38,6 +38,7 @@
 import React from 'react';
 import { X, FileText } from 'lucide-react';
 import { PilotReport } from './PilotReport';
+import '../aar/evidence-report.css';
 
 export interface PilotReportModalProps {
   /** Close the surface (the host wires this to the modal store). */
@@ -47,38 +48,34 @@ export interface PilotReportModalProps {
 export const PilotReportModal: React.FC<PilotReportModalProps> = ({ onClose }) => (
   <div
     data-testid="pilot-modal"
-    // N11: the overlay uses the same converted-modal backdrop as
-    // AfterActionReviewModal/PricingModal (bg-black/70 + backdrop-blur-sm),
-    // not the raw bg-slate-900/60 that escaped the mcc-only palette scan.
-    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
   >
     <div
       data-testid="pilot-modal-panel"
-      className="flex flex-col w-full max-w-4xl max-h-[85vh] border border-mcc-line bg-mcc-panel shadow-2xl font-mono"
+      className="od-dialog-surface flex max-h-[92dvh] w-full max-w-5xl min-w-0 flex-col overflow-hidden"
     >
-      {/* Header — the panel's own heading; the <Modal> slot's sr-only title is
-          the accessible name for assistive tech, but a sighted operator needs a
-          visible one too, matching AlarmHistoryModal's chrome. */}
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-mcc-line shrink-0">
-        <FileText className="w-4 h-4 text-mcc-info" aria-hidden="true" />
-        <h2 className="flex-1 text-sm font-bold tracking-widest text-mcc-text">
-          PILOT REPORT — STORED RUN TRAJECTORY
-        </h2>
+      <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
+        <div className="min-w-0 space-y-1">
+          <div className="evidence-kicker flex items-center gap-2"><FileText className="size-4" aria-hidden="true" /> Training evidence</div>
+          <h2 className="evidence-heading">
+            Pilot report <span className="block pt-1 text-sm font-medium text-mcc-dim">Stored run trajectory</span>
+          </h2>
+        </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close pilot report"
           data-testid="pilot-modal-close"
-          className="p-1 border border-mcc-line bg-mcc-panel2 text-mcc-text hover:bg-mcc-line transition-colors"
+          className="od-icon-button shrink-0"
         >
-          <X className="w-4 h-4" aria-hidden="true" />
+          <X className="size-5" aria-hidden="true" />
         </button>
-      </div>
+      </header>
 
       {/* Body — the report is the whole content. It scrolls; the outer panel is
           height-capped, so a long history scrolls inside rather than growing the
           document. */}
-      <div data-testid="pilot-modal-body" className="flex-1 min-h-0 overflow-y-auto p-4">
+      <div data-testid="pilot-modal-body" className="evidence-body flex-1 overflow-y-auto">
         <PilotReport />
       </div>
     </div>

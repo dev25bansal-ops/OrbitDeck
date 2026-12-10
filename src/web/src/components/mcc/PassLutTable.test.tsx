@@ -106,24 +106,23 @@ describe('PassLutTable — panel shell and header', () => {
     expect(w.classList.contains('overflow-x-auto')).toBe(true);
     expect(w.classList.contains('overflow-hidden')).toBe(false);
     const header = w.firstElementChild as HTMLElement;
-    expect(header.classList.contains('min-w-[35ch]')).toBe(true);
+    expect(header.classList.contains('min-w-[21.5rem]')).toBe(true);
   });
 
   it('omits the AOS T+ column (5 tracks) when metEpochMs is not supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
-    expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Dur', 'Max El', '']);
-    // GT-04: the Dur track is 8ch — a >= 1 h pass renders HH:MM:SS, which a
-    // 5ch track clipped. (This pin previously asserted the 5ch defect.)
-    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(0,1fr) 9ch 8ch 5ch 3ch');
-    expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual(['SG02', '12:09:00Z', '05:00', '72.5°', '']);
+    expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Duration', 'Peak elev.', 'Status']);
+    // The duration track can fit eight 12px mono glyphs (HH:MM:SS).
+    expect(gridOf(wrapper().firstElementChild as Element)).toBe('minmax(3rem,1fr) 4.25rem 3.75rem 3.25rem 3.5rem');
+    expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual(['SG02', '12:09:00Z', '05:00', '72.5°', 'Now']);
   });
 
   it('adds the AOS T+ column (6 tracks) when metEpochMs is supplied', () => {
     render(<PassLutTable passes={ALL_PASSES} metEpochMs={T0} />);
-    expect(headerLabels()).toEqual(['Station', 'AOS T+', 'AOS UTC', 'Dur', 'Max El', '']);
-    // GT-04: Dur is 8ch in the 6-track layout too.
+    expect(headerLabels()).toEqual(['Station', 'AOS T+', 'AOS UTC', 'Duration', 'Peak elev.', 'Status']);
+    // MET adds a column without shrinking time or duration.
     expect(gridOf(wrapper().firstElementChild as Element)).toBe(
-      'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch',
+      'minmax(3rem,1fr) 5rem 4.25rem 3.75rem 3.25rem 3.5rem',
     );
     expect(cellsOf(rowAt(testIdOf(P_NOW)))).toEqual([
       'SG02',
@@ -131,21 +130,21 @@ describe('PassLutTable — panel shell and header', () => {
       '12:09:00Z',
       '05:00',
       '72.5°',
-      '',
+      'Now',
     ]);
   });
 
   it('hides the T+ column for a non-finite metEpochMs instead of rendering NaN', () => {
     render(<PassLutTable passes={[P_NOW]} metEpochMs={Number.NaN} />);
-    expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Dur', 'Max El', '']);
+    expect(headerLabels()).toEqual(['Station', 'AOS UTC', 'Duration', 'Peak elev.', 'Status']);
     expect(cellsOf(rowAt(testIdOf(P_NOW)))[1]).toBe('12:09:00Z');
   });
 });
 
 describe('PassLutTable — one row per pass', () => {
-  it('shows the NO PASSES COMPUTED state but keeps the header for an empty list', () => {
+  it('shows the No passes computed state but keeps the header for an empty list', () => {
     render(<PassLutTable passes={[]} />);
-    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('NO PASSES COMPUTED');
+    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('No passes computed');
     expect(renderedRowIds()).toEqual([]);
     expect(headerLabels()[0]).toBe('Station');
   });
@@ -172,7 +171,7 @@ describe('PassLutTable — one row per pass', () => {
   });
 
   it('GT-07: distinguishes "computed, empty sky" from "no usable track"', () => {
-    // GT-07 (senior ground-track review): one string — "NO PASSES COMPUTED" —
+    // GT-07 (senior ground-track review): one string — "No passes computed" —
     // covered two opposite facts: the planner RAN over a usable track and found
     // an empty sky (a healthy but empty result) versus there being NO track to
     // compute over at all (a cold/degenerate frame — the GT-05 empty-track
@@ -180,14 +179,16 @@ describe('PassLutTable — one row per pass', () => {
     // same. The caller knows which case it is (it derives the track samples
     // itself), so it tells the table via `trackAvailable`.
     const { rerender } = render(<PassLutTable passes={[]} trackAvailable={false} />);
-    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('NO TRACK DATA');
+    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('No track data');
+    expect(screen.getByText('Pass predictions need a ground track.')).toBeTruthy();
     rerender(<PassLutTable passes={[]} trackAvailable />);
-    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('NO PASSES IN WINDOW');
+    expect(screen.getByTestId('lut-empty').textContent?.trim()).toBe('No passes in window');
+    expect(screen.getByText('No station has a predicted contact in this window.')).toBeTruthy();
     // Only the empty face changes — a populated table never shows either word.
     rerender(<PassLutTable passes={[P_NOW]} nowMs={NOW} trackAvailable />);
     expect(screen.queryByTestId('lut-empty')).toBeNull();
-    expect(screen.queryByText('NO PASSES IN WINDOW')).toBeNull();
-    expect(screen.queryByText('NO TRACK DATA')).toBeNull();
+    expect(screen.queryByText('No passes in window')).toBeNull();
+    expect(screen.queryByText('No track data')).toBeNull();
   });
 
   it('renders exactly one row per pass, re-sorted AOS-ascending from a shuffled input', () => {
@@ -208,11 +209,11 @@ describe('PassLutTable — one row per pass', () => {
     const b = mkPass('istrac-blr', NOW + 9 * MIN, 240, 61.1);
     render(<PassLutTable passes={[b, a]} />);
     expect(renderedRowIds()).toEqual([testIdOf(a), testIdOf(b)]);
-    // The 5th track is the marker cell: an sr-only status word, not a blank.
-    // Both rows are future, so it reads UPCOMING (a11y: state is not
+    // The 5th track is the marker cell: an visible status word, not a blank.
+    // Both rows are future, so it reads Upcoming (a11y: state is not
     // conveyed by colour alone).
-    expect(cellsOf(rowAt(testIdOf(a)))).toEqual(['BLR1', '12:12:00Z', '05:00', '33.3°', 'UPCOMING']);
-    expect(cellsOf(rowAt(testIdOf(b)))).toEqual(['BLR1', '12:19:00Z', '04:00', '61.1°', 'UPCOMING']);
+    expect(cellsOf(rowAt(testIdOf(a)))).toEqual(['BLR1', '12:12:00Z', '05:00', '33.3°', 'Upcoming']);
+    expect(cellsOf(rowAt(testIdOf(b)))).toEqual(['BLR1', '12:19:00Z', '04:00', '61.1°', 'Upcoming']);
   });
 
   it('orders by AOS, not by max elevation, and never highlights the highest pass', () => {
@@ -223,7 +224,7 @@ describe('PassLutTable — one row per pass', () => {
     expect(elAt(0)).toBeLessThan(elAt(4));
     const maxElRow = rowAt(testIdOf(P_F3));
     expect(maxElRow.classList.contains('bg-mcc-panel2')).toBe(false);
-    expect(maxElRow.classList.contains('text-mcc-text/80')).toBe(true);
+    expect(maxElRow.classList.contains('text-mcc-text')).toBe(true);
   });
 
   it('renders sub-minute, minute and hour durations, and one-decimal elevations', () => {
@@ -231,13 +232,13 @@ describe('PassLutTable — one row per pass', () => {
     const rounding = mkPass('kiruna-sweden', NOW + 2 * MIN, 600, 5.02);
     render(<PassLutTable passes={[short, rounding, P_F2]} />);
     // No metEpochMs → cells are [station, UTC, dur, maxEl, marker], and the
-    // marker carries the sr-only status word (future → UPCOMING).
+    // marker carries the visible status word (future → Upcoming).
     expect(cellsOf(rowAt(testIdOf(short)))).toEqual([
       'BLR1',
       '12:11:00Z',
       '00:45',
       '7.0°',
-      'UPCOMING',
+      'Upcoming',
     ]);
     expect(cellsOf(rowAt(testIdOf(rounding)))[3]).toBe('5.0°');
     expect(cellsOf(rowAt(testIdOf(P_F2)))[2]).toBe('01:02:00');
@@ -250,14 +251,15 @@ describe('PassLutTable — one row per pass', () => {
     // The grid must reserve the full width. P_F2 is exactly that 3720 s pass.
     const { unmount } = render(<PassLutTable passes={[P_F2]} />);
     expect(gridOf(wrapper().firstElementChild as Element)).toBe(
-      'minmax(0,1fr) 9ch 8ch 5ch 3ch',
+      'minmax(3rem,1fr) 4.25rem 3.75rem 3.25rem 3.5rem',
     );
+    expect(gridOf(rowAt(testIdOf(P_F2)))).toBe(gridOf(wrapper().firstElementChild as Element));
     expect(cellsOf(rowAt(testIdOf(P_F2)))[2]).toBe('01:02:00');
     unmount();
     // With the MET column present, Dur is the fourth track — same width.
     render(<PassLutTable passes={[P_F2]} metEpochMs={T0} />);
     expect(gridOf(wrapper().firstElementChild as Element)).toBe(
-      'minmax(0,1fr) 9ch 9ch 8ch 5ch 3ch',
+      'minmax(3rem,1fr) 5rem 4.25rem 3.75rem 3.25rem 3.5rem',
     );
   });
 
@@ -279,13 +281,14 @@ describe('PassLutTable — status rails and the NOW marker', () => {
   it('dims past rows and gives them no green rail', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     const past = rowAt(testIdOf(P_PAST));
-    expect(past.classList.contains('opacity-45')).toBe(true);
+    expect(past.classList.contains('text-mcc-dim')).toBe(true);
+    expect(past.classList.contains('opacity-45')).toBe(false);
     expect(past.classList.contains('border-l-transparent')).toBe(true);
     expect(past.classList.contains('border-l-mcc-nominal')).toBe(false);
     expect(past.querySelector('[data-testid="lut-now-marker"]')).toBeNull();
   });
 
-  it('marks the in-progress row with the panel fill and the pulsing NOW dot', () => {
+  it('marks the in-progress row with the panel fill and a steady, visible Now indicator', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     const now = rowAt(testIdOf(P_NOW));
     expect(now.classList.contains('bg-mcc-panel2')).toBe(true);
@@ -293,7 +296,8 @@ describe('PassLutTable — status rails and the NOW marker', () => {
     const dot = now.querySelector('[data-testid="lut-now-marker"]');
     expect(dot?.tagName).toBe('SPAN');
     expect(dot?.getAttribute('aria-label')).toBe('pass in progress');
-    expect(dot?.classList.contains('animate-pulse')).toBe(true);
+    expect(dot?.classList.contains('animate-pulse')).toBe(false);
+    expect(dot?.textContent?.trim()).toBe('Now');
     // Only the in-progress row carries a dot.
     expect(screen.queryAllByTestId('lut-now-marker')).toHaveLength(1);
   });
@@ -477,16 +481,16 @@ describe('PassLutTable — interaction surface', () => {
     expect(wrapper().querySelectorAll('[role="button"], button')).toHaveLength(0);
   });
 
-  it('keeps pass state non-colour-only: labelled NOW dot and sr-only status words', () => {
+  it('keeps pass state non-colour-only: labelled NOW dot and visible status words', () => {
     render(<PassLutTable passes={ALL_PASSES} />);
     // NOW row: the dot has a real role so its aria-label survives AT.
     const dot = screen.getByTestId('lut-now-marker');
     // Fails if the role that makes the label valid is removed.
     expect(dot.getAttribute('role')).toBe('img');
     expect(dot.getAttribute('aria-label')).toBe('pass in progress');
-    // Fails if PAST/UPCOMING words are dropped, leaving colour as the only cue.
-    expect(rowAt(testIdOf(P_PAST)).textContent).toContain('PAST');
-    expect(rowAt(testIdOf(P_F1)).textContent).toContain('UPCOMING');
+    // Fails if PAST/Upcoming words are dropped, leaving colour as the only cue.
+    expect(rowAt(testIdOf(P_PAST)).textContent).toContain('Past');
+    expect(rowAt(testIdOf(P_F1)).textContent).toContain('Upcoming');
   });
 });
 

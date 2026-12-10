@@ -18,6 +18,8 @@
  * second <Modal> here produced a twin dialog with the same name.
  */
 import React from 'react';
+import { X } from 'lucide-react';
+import '../aar/evidence-report.css';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
@@ -43,9 +45,9 @@ const EMPTY_MIRRORS: RoomJournal['mirrors'] = [];
 const EMPTY_EVENTS: RoomJournal['events'] = [];
 
 const CHANNELS: Array<{ key: string; label: string; color: string }> = [
-  { key: 'rw2CurrentAmps', label: 'RW-2 current (A)', color: '#8884d8' },
-  { key: 'globalHealth', label: 'Global health', color: '#82ca9d' },
-  { key: 'socPct', label: 'SoC (%)', color: '#ffc658' },
+  { key: 'rw2CurrentAmps', label: 'RW-2 current (A)', color: 'var(--color-mcc-info)' },
+  { key: 'globalHealth', label: 'Global health', color: 'var(--color-mcc-crew)' },
+  { key: 'socPct', label: 'SoC (%)', color: 'var(--color-mcc-caution)' },
 ];
 
 /**
@@ -145,19 +147,21 @@ const fmtEvent = (e: JournalEvent): string => {
  */
 const EventLog = React.memo(function EventLog({ events }: { events: RoomJournal['events'] }) {
   return (
-    <fieldset style={{ border: '1px solid rgba(128,128,128,.35)', borderRadius: 8, padding: 10, maxHeight: 180, overflowY: 'auto' }}>
-      <legend style={{ fontSize: 12, opacity: 0.8 }}>Event journal ({events.length})</legend>
+    <section className="evidence-section space-y-3">
+      <h3 className="evidence-section-title">Event journal ({events.length})</h3>
       {events.length === 0 ? (
-        <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }}>No events recorded.</p>
+        <p className="evidence-note text-mcc-dim">No events recorded.</p>
       ) : (
-        <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, lineHeight: 1.7 }}>
-          {events.map((e, i) => (
-            // P2: index fallback when the journal entry carries no `seq`.
-            <li key={e.seq ?? i}>{fmtEvent(e)}</li>
-          ))}
-        </ol>
+        <div className="max-h-56 overflow-y-auto rounded-lg border border-mcc-line bg-mcc-void" role="region" aria-label="Recorded events" tabIndex={0}>
+          <ol className="list-decimal divide-y divide-mcc-line ps-10 text-[13px] leading-relaxed text-mcc-dim marker:text-mcc-faint">
+            {events.map((e, i) => (
+              // P2: index fallback when the journal entry carries no `seq`.
+              <li key={e.seq ?? i} className="px-3 py-2 tabular-nums">{fmtEvent(e)}</li>
+            ))}
+          </ol>
+        </div>
       )}
-    </fieldset>
+    </section>
   );
 });
 
@@ -383,149 +387,155 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   }, [mirrors]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-[880px] w-full max-h-[88vh] overflow-y-auto shadow-2xl">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860, padding: '0 16px 16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 13, opacity: 0.8 }}>
-            The room's recorded session: journaled mutations + 1 Hz mirror samples, hash-chained for evidence.
-          </span>
-          <button type="button" onClick={onClose} aria-label="Close mission theater"
-            style={{ border: '1px solid rgba(128,128,128,.4)', borderRadius: 6, padding: '2px 10px', fontSize: 12 }}>
-            Close ✕
+    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface flex max-h-[92dvh] w-full max-w-4xl min-w-0 flex-col overflow-hidden">
+        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
+          <div className="min-w-0 space-y-1">
+            <p className="evidence-kicker">Room recordings</p>
+            <h2 className="evidence-heading">Mission theater</h2>
+            <p className="text-sm text-mcc-dim">Replay journaled events and 1 Hz mirror samples from the room gateway.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close mission theater" className="od-icon-button shrink-0">
+            <X className="size-5" aria-hidden="true" />
           </button>
-        </div>
+        </header>
+        <div className="evidence-body space-y-5">
+          <div className="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <label className="grid min-w-0 gap-1 font-semibold text-mcc-dim">
+              Recorded room ID
+            <input
+              value={roomId}
+              onChange={(e) => setRoomId(e.target.value)}
+              // W59 (A11Y-3): the room-id field carried ONLY a `placeholder`. A placeholder is
+              // not an accessible name: it is not in the accessibility tree as a name, and a
+              // screen reader announces this field as "edit text, blank" — with the one string
+              // that WOULD have told an operator what to type hidden from the accessibility
+              // tree entirely. This field is the ONLY way to open a recorded session (the
+              // LOAD JOURNAL button stays disabled until it is non-empty), so an unnamed field
+              // here means an unopenable evidence artifact for a screen-reader or voice-control
+              // operator. `aria-label` names it permanently; the placeholder is kept because it
+              // is still the better instruction text and labelling does not require removing it.
+              aria-label="Room ID to load a recorded session journal for"
+              placeholder="Enter a room id"
+              className="evidence-field w-full font-mono font-normal"
+              />
+            </label>
+            <button type="button" onClick={load} disabled={loading || !roomId.trim()} className="od-control od-control-primary">
+              {loading ? 'Loading…' : 'LOAD JOURNAL'}
+            </button>
+          </div>
 
-        {/* ── Load ──────────────────────────────────────────────────────── */}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <input
-            value={roomId}
-            onChange={(e) => setRoomId(e.target.value)}
-            // W59 (A11Y-3): the room-id field carried ONLY a `placeholder`. A placeholder is
-            // not an accessible name: it is not in the accessibility tree as a name, and a
-            // screen reader announces this field as "edit text, blank" — with the one string
-            // that WOULD have told an operator what to type hidden from the accessibility
-            // tree entirely. This field is the ONLY way to open a recorded session (the
-            // LOAD JOURNAL button stays disabled until it is non-empty), so an unnamed field
-            // here means an unopenable evidence artifact for a screen-reader or voice-control
-            // operator. `aria-label` names it permanently; the placeholder is kept because it
-            // is still the better instruction text and labelling does not require removing it.
-            aria-label="Room ID to load a recorded session journal for"
-            placeholder="room id (e.g. room-demo-1)"
-            style={{ flex: '1 1 220px', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(128,128,128,.4)' }}
-          />
-          <button type="button" onClick={load} disabled={loading || !roomId.trim()} style={{ padding: '6px 16px', fontWeight: 600 }}>
-            {loading ? 'Loading…' : 'LOAD JOURNAL'}
-          </button>
-        </div>
+          {error && (
+            <p className="evidence-note text-mcc-critical" role="alert">{error}</p>
+          )}
 
-        {error && (
-          <p style={{ margin: 0, color: '#b91c1c', fontSize: 13 }} role="alert">{error}</p>
-        )}
+          {!journal && !loading && !error && (
+            <p className="evidence-note text-mcc-dim" role="note">
+              NO DATA — no session journal loaded. Enter a room id and LOAD JOURNAL to replay its recording.
+            </p>
+          )}
 
-        {!journal && !loading && !error && (
-          <p style={{ margin: 0, fontSize: 13, opacity: 0.7 }} role="note">
-            NO DATA — no session journal loaded. Enter a room id and LOAD JOURNAL to replay its recording.
-          </p>
-        )}
+          {journal && chainOk === false && (
+            <p className={`evidence-note ${chainReasonCode && UNCHECKABLE_REASONS.has(chainReasonCode) ? 'text-mcc-caution' : 'text-mcc-critical'}`} role="alert">
+              {/* W59 (THEATER-3): the consequence sentence is chosen from the reason, so a
+                  session that could not be CHECKED is not reported as one that was
+                  ALTERED. See `verdictConsequence`. */}
+              ⚠ Journal chain verification FAILED ({chainReason ?? 'the sealed chain does not match the published head'}) — {verdictConsequence(chainReasonCode)}
+            </p>
+          )}
 
-        {journal && chainOk === false && (
-          <p style={{ margin: 0, color: '#b91c1c', fontSize: 13, fontWeight: 600 }} role="alert">
-            {/* W59 (THEATER-3): the consequence sentence is chosen from the reason, so a
-                session that could not be CHECKED is not reported as one that was
-                ALTERED. See `verdictConsequence`. */}
-            ⚠ Journal chain verification FAILED ({chainReason ?? 'the sealed chain does not match the published head'}) — {verdictConsequence(chainReasonCode)}
-          </p>
-        )}
+          {journal && (
+            <>
+              <section className="space-y-3" aria-label="Journal overview">
+                {chainOk === true && gatewayKeyMissing && (
+                  <p className="evidence-note text-mcc-caution">
+                    ⚠ chain intact — gateway signature NOT checked (public key unavailable)
+                  </p>
+                )}
+                {chainOk === true && !gatewayKeyMissing && <p className="evidence-note text-mcc-nominal">✓ chain verified</p>}
+                <dl className="evidence-metrics">
+                  <div><dt>Room</dt><dd className="evidence-value">{journal.roomId}</dd></div>
+                  <div><dt>Scenario</dt><dd className="evidence-value">{journal.scenarioId}</dd></div>
+                  <div><dt>Journal events</dt><dd className="evidence-value text-lg">{journal.events.length}</dd></div>
+                  <div><dt>Mirror samples</dt><dd className="evidence-value text-lg">{journal.mirrors.length}</dd></div>
+                </dl>
+              </section>
 
-        {journal && (
-          <>
-            <div style={{ display: 'flex', gap: 16, fontSize: 13, flexWrap: 'wrap' }}>
-              <span>Room <strong>{journal.roomId}</strong></span>
-              <span>Scenario <strong>{journal.scenarioId}</strong></span>
-              <span>{journal.events.length} events · {journal.mirrors.length} samples</span>
-              {chainOk === true && gatewayKeyMissing && (
-                <span style={{ color: '#b45309', fontWeight: 600 }}>
-                  ⚠ chain intact — gateway signature NOT checked (public key unavailable)
-                </span>
+              {journal.events.length === 0 && mirrors.length === 0 && (
+                <p className="evidence-note text-mcc-dim" role="note">
+                  NO DATA — this recording contains no events and no mirror samples.
+                </p>
               )}
-              {chainOk === true && !gatewayKeyMissing && <span style={{ color: '#15803d', fontWeight: 600 }}>✓ chain verified</span>}
-            </div>
 
-            {journal.events.length === 0 && mirrors.length === 0 && (
-              <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }} role="note">
-                NO DATA — this recording contains no events and no mirror samples.
-              </p>
-            )}
+              {mirrors.length === 0 ? (
+                <p className="text-mcc-dim">
+                  No mirror samples recorded — the room had no HOST PHYSICS session (events below are still the
+                  authoritative journal).
+                </p>
+              ) : (
+                <section className="evidence-section space-y-3">
+                  <h3 className="evidence-section-title">Replay timeline</h3>
+                  {/* ── Scrub bar ───────────────────────────────────────── */}
+                  <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                    <button type="button" onClick={() => setPlaying((p) => !p)} disabled={mirrors.length < 2}
+                      className="od-control">
+                      {playing ? '⏸ Pause' : '▶ Play'}
+                    </button>
+                    <input
+                      type="range" min={0} max={Math.max(0, mirrors.length - 1)} value={safeFrame}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setFrame(Number.isFinite(v) ? Math.min(Math.max(0, Math.floor(v)), Math.max(0, mirrors.length - 1)) : 0);
+                        setPlaying(false);
+                      }}
+                      className="evidence-range"
+                      aria-label="Scrub mission timeline"
+                    />
+                    <span className="evidence-value col-span-2 text-[13px] text-mcc-dim sm:col-span-1">
+                      T+{current ? fmtScrubSec(current.t) : '— s'} ({safeFrame + 1}/{mirrors.length})
+                    </span>
+                  </div>
 
-            {mirrors.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 13, opacity: 0.75 }}>
-                No mirror samples recorded — the room had no HOST PHYSICS session (events below are still the
-                authoritative journal).
-              </p>
-            ) : (
-              <>
-                {/* ── Scrub bar ───────────────────────────────────────── */}
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <button type="button" onClick={() => setPlaying((p) => !p)} disabled={mirrors.length < 2}
-                    style={{ padding: '4px 12px' }}>
-                    {playing ? '⏸ Pause' : '▶ Play'}
-                  </button>
-                  <input
-                    type="range" min={0} max={Math.max(0, mirrors.length - 1)} value={safeFrame}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setFrame(Number.isFinite(v) ? Math.min(Math.max(0, Math.floor(v)), Math.max(0, mirrors.length - 1)) : 0);
-                      setPlaying(false);
-                    }}
-                    style={{ flex: 1 }}
-                    aria-label="Scrub mission timeline"
-                  />
-                  <span style={{ fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
-                    T+{current ? fmtScrubSec(current.t) : '— s'} ({safeFrame + 1}/{mirrors.length})
-                  </span>
-                </div>
+                  {/* ── Chart ───────────────────────────────────────────── */}
+                  <div className="evidence-plot">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
+                        <CartesianGrid stroke="var(--color-mcc-line)" strokeDasharray="3 3" />
+                        <XAxis dataKey="t" tick={{ fontSize: 12, fill: 'var(--color-mcc-dim)' }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
+                        <YAxis tick={{ fontSize: 12, fill: 'var(--color-mcc-dim)' }} width={44} />
+                        <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`} />
+                        <Legend wrapperStyle={{ fontSize: 12 }} />
+                        {eventsUpToNow.map((e, i) => {
+                          // Clamp markers to the sampled window: events before the
+                          // first sample (e.g. the session-start event, which always
+                          // precedes hosting) anchor at the first sample's t; events
+                          // after the last sample anchor at the last. Without this,
+                          // ReferenceLine x={undefined} silently drops the marker.
+                          const anchorT = anchorIndex(e.ts);
+                          if (typeof anchorT !== 'number') return null;
+                          return (
+                            <ReferenceLine
+                              key={e.seq ?? i}
+                              x={anchorT}
+                              stroke={e.kind === 'inject' ? 'var(--color-mcc-critical)' : e.kind === 'clear' ? 'var(--color-mcc-nominal)' : e.kind === 'session' ? 'var(--color-mcc-info)' : 'var(--color-mcc-crew)'}
+                              strokeDasharray="4 4"
+                              label={{ value: e.kind, fontSize: 12, fill: 'var(--color-mcc-faint)', position: 'top' }}
+                            />
+                          );
+                        })}
+                        {CHANNELS.map((c) => (
+                          <Line key={c.key} type="monotone" dataKey={c.key} name={c.label} dot={false} stroke={c.color} strokeWidth={2} />
+                        ))}
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </section>
+              )}
 
-                {/* ── Chart ───────────────────────────────────────────── */}
-                <div style={{ height: 240 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData} margin={{ top: 6, right: 16, bottom: 0, left: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
-                      <XAxis dataKey="t" tick={{ fontSize: 11 }} tickFormatter={(v) => fmtTPlusSec(Number(v), 0)} />
-                      <YAxis tick={{ fontSize: 11 }} width={44} />
-                      <Tooltip contentStyle={{ fontSize: 12 }} labelFormatter={(v) => `${fmtTPlusSec(Number(v), 1)} s`} />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      {eventsUpToNow.map((e, i) => {
-                        // Clamp markers to the sampled window: events before the
-                        // first sample (e.g. the session-start event, which always
-                        // precedes hosting) anchor at the first sample's t; events
-                        // after the last sample anchor at the last. Without this,
-                        // ReferenceLine x={undefined} silently drops the marker.
-                        const anchorT = anchorIndex(e.ts);
-                        if (typeof anchorT !== 'number') return null;
-                        return (
-                          <ReferenceLine
-                            key={e.seq ?? i}
-                            x={anchorT}
-                            stroke={e.kind === 'inject' ? '#dc2626' : e.kind === 'clear' ? '#16a34a' : e.kind === 'session' ? '#0ea5e9' : '#7c3aed'}
-                            strokeDasharray="4 4"
-                            label={{ value: e.kind, fontSize: 10, position: 'top' }}
-                          />
-                        );
-                      })}
-                      {CHANNELS.map((c) => (
-                        <Line key={c.key} type="monotone" dataKey={c.key} name={c.label} dot={false} stroke={c.color} strokeWidth={2} />
-                      ))}
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </>
-            )}
-
-            {/* ── Event log ───────────────────────────────────────────── */}
-            <EventLog events={journal.events} />
-          </>
-        )}
+              {/* ── Event log ───────────────────────────────────────────── */}
+              <EventLog events={journal.events} />
+            </>
+          )}
         </div>
       </div>
     </div>

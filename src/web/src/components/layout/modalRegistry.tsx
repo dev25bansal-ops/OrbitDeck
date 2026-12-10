@@ -225,7 +225,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       title: '4.6 PSLV-C59 Campaign Orchestrator — 10 scenarios T+00:00→T+12:00',
     },
     render: (ctx, close) => (
-      <CampaignRunner twinRef={ctx.twinRef} onAAR={ctx.setAarRecord} onClose={close} />
+      <CampaignRunner hostedByModal twinRef={ctx.twinRef} onAAR={ctx.setAarRecord} onClose={close} />
     ),
   },
   {
@@ -295,7 +295,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       toggle: true,
     },
     render: (ctx, close) => (
-      <div className="fixed top-14 right-4 z-40 w-96 max-h-[85vh] shadow-2xl animate-in slide-in-from-right-4 duration-200">
+      <div className="fixed right-4 top-[min(9rem,20dvh)] z-40 w-[min(29rem,calc(100vw-2rem))] max-h-[calc(100dvh-min(9rem,20dvh)-1rem)] overflow-y-auto rounded-lg shadow-xl shadow-black/30">
         <InstructorControlPanel
           scenarios={ctx.scenarioList}
           activeScenario={ctx.activeScenario}
@@ -381,7 +381,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
     routeName: '/modal:scenario-authoring',
     escapeOrder: 8,
     render: (ctx, close) => (
-      <ScenarioAuthoringModal onAddCustomScenario={ctx.onAddCustomScenario} onClose={close} />
+      <ScenarioAuthoringModal hostedByModal onAddCustomScenario={ctx.onAddCustomScenario} onClose={close} />
     ),
   },
   {
@@ -458,7 +458,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       className: 'flex items-center space-x-1.5 px-2.5 py-1 bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-300 rounded-lg border border-cyan-800/70 transition text-xs font-bold shadow-sm',
       ariaLabel: 'Open multiplayer training room',
     },
-    render: (_ctx, close) => <MultiplayerRoomModal onClose={close} />,
+    render: (_ctx, close) => <MultiplayerRoomModal hostedByModal onClose={close} />,
   },
   {
     id: 'debrief',
@@ -502,7 +502,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       ariaLabel: 'Open alarm history review',
       title: 'Alarm History — Mission Timeline Review',
     },
-    render: (_ctx, close) => <AlarmHistoryModal onClose={close} />,
+    render: (_ctx, close) => <AlarmHistoryModal hostedByModal onClose={close} />,
   },
   {
     id: 'pilot',

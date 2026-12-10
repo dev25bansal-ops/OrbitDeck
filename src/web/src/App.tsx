@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { PanelsTopLeft } from 'lucide-react';
 import { TelemetryReplayBar } from './components/replay/TelemetryReplayBar';
 import { MissionHeader } from './components/layout/MissionHeader';
 import { ColdEntryBanner } from './components/layout/ColdEntryBanner';
+import { FirstDrillHint } from './components/firstDrill/FirstDrillHint';
 import { SAMPLE_AAR_RECORD } from './data/sampleAarRecord';
 import { WorkspaceGrid } from './components/layout/WorkspaceGrid';
 import { ModalLayer } from './components/layout/ModalLayer';
@@ -18,7 +20,13 @@ import { isConsolePositionId, type ConsolePositionId } from './types/console';
 import { useModalStore } from './state/modalStore';
 import { openModalId } from './state/modalStore';
 import { downloadTelemetryCsv } from './services/telemetryExport';
-import { resolveInitialView, viewParamFor, isConsoleView, shouldShowColdEntryBanner, type AppViewMode } from './components/landing/viewRouting';
+import { getJoinedRoomId } from './services/socketService';
+import { hasRecording } from './state/recordingStore';
+import { resolveScenarioFault } from './scenarios/faultRouting';
+import { SPACECRAFT_MODELS } from './sim/spacecraftModels';
+import type { FDIRScenario } from './types/satellite';
+import { showToast } from './utils/toast';
+import { resolveInitialView, viewParamFor, isConsoleView, shouldShowColdEntryBanner, LANDING_PILOT_HASH, type AppViewMode } from './components/landing/viewRouting';
 
 // M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
 // 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
@@ -93,6 +101,20 @@ export function clearSectionParam(): void {
 // and its VITE_USE_R3F selector flag are deleted — the R3F viewer is the only
 // viewer, so no env read is needed here anymore.
 
+function ViewLoading({ title, brief = false }: { title: string; brief?: boolean }) {
+  return (
+    <main id="main-content" tabIndex={-1} className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-4 py-6">
+      <div
+        role="status"
+        className={`flex w-full max-w-sm items-center gap-3 rounded-lg border p-4 text-sm font-semibold ${brief ? 'border-brief-line bg-brief-sheet text-brief-ink' : 'border-mcc-line bg-mcc-panel text-mcc-text'}`}
+      >
+        <PanelsTopLeft className={`size-5 shrink-0 ${brief ? 'text-brief-mark' : 'text-mcc-info'}`} aria-hidden="true" />
+        {title}
+      </div>
+    </main>
+  );
+}
+
 /**
  * 3.1 — App shell: composes MissionHeader + active view + replay bar +
  * ModalLayer. Architecture pass collapsed the old 407-line shell:
@@ -156,6 +178,10 @@ export function App() {
   // onboarding strip is retired for the session — it must never pop back in
   // mid-session (the banner component's own comments argue this).
   const [consoleOnboardingRetired, setConsoleOnboardingRetired] = useState(false);
+  // First drill: session-only dismissal for the coach-mark under the cold-entry
+  // strip. Deliberately NOT persisted and NOT in twinStore — a reload while a
+  // drill is active may re-show it, which is the honest session behaviour.
+  const [firstDrillHintDismissed, setFirstDrillHintDismissed] = useState(false);
   const enteredConsoleRef = React.useRef(false);
   useEffect(() => {
     if (isConsoleView(viewMode)) {
@@ -195,9 +221,12 @@ export function App() {
       // and unit-tested (App itself mounts the twin store + worker transport).
       const wantView = viewParamFor(viewMode);
       const wantConsole = viewMode === 'mcc' ? consolePosition.toLowerCase() : '';
+      const hash = window.location.hash;
+      const wantHash = viewMode !== 'landing' && hash === LANDING_PILOT_HASH ? '' : hash;
       if (
         (params.get('view') ?? '') === wantView &&
-        (params.get('console') ?? '') === wantConsole
+        (params.get('console') ?? '') === wantConsole &&
+        hash === wantHash
       ) {
         return;
       }
@@ -209,7 +238,7 @@ export function App() {
       window.history.replaceState(
         null,
         '',
-        `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+        `${window.location.pathname}${qs ? `?${qs}` : ''}${wantHash}`,
       );
     } catch {
       /* jsdom/private mode — URL sync is best-effort */
@@ -317,17 +346,43 @@ export function App() {
   ]);
 
   const requestDebriefFork = useModalStore((s) => s.requestDebriefFork);
+  const focusSampleChecklist = React.useRef(false);
+  useEffect(() => {
+    if (viewMode !== 'groundtrack' || !focusSampleChecklist.current) return;
+    focusSampleChecklist.current = false;
+    document.getElementById('fdir-checklist')?.focus();
+  }, [viewMode]);
 
+  const startSampleDrill = (scenario: FDIRScenario) => {
+    // The sample is a solo simulation. Do not replace the twin a room is using
+    // or silently switch a visitor away from imported telemetry.
+    if (getJoinedRoomId() || hasRecording()) {
+      showToast('Use a new tab for the sample drill while a room or imported recording is active.', 'warning');
+      return;
+    }
+    const { problem } = resolveScenarioFault(scenario);
+    if (problem) {
+      showToast(`Sample drill unavailable: ${problem.message}`, 'warning');
+      return;
+    }
+    setIsLive(true);
+    handleSelectSpacecraft(SPACECRAFT_MODELS[0]); // fresh nominal twin, even on a second try
+    handleSelectScenario(scenario); // exercise the normal checklist and fault timer
+    focusSampleChecklist.current = true;
+    setViewMode('groundtrack');
+  };
+
+  const isBrief = viewMode === 'landing' || viewMode === 'adopt';
   return (
-    <div className="flex flex-col h-screen w-screen bg-mcc-void text-mcc-text font-sans overflow-hidden">
+    <div className={`flex h-dvh w-full min-w-0 flex-col overflow-hidden font-sans ${isBrief ? 'bg-brief-paper text-brief-ink' : 'bg-mcc-void text-mcc-text'}`}>
       {/* G04: skip link — the header is a dense nav strip; let keyboard/AT users
           jump straight to the live console. #main-content is mounted by whichever
           view root is active (exactly one renders at a time). */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-3 focus:py-2 focus:rounded focus:border focus:border-mcc-info focus:bg-mcc-panel2 focus:text-mcc-text focus:text-xs focus:font-mono"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-mcc-panel focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-mcc-text focus:outline-2 focus:outline-mcc-info"
       >
-        Skip to mission console
+        Skip to content
       </a>
       <MissionHeader
         satelliteState={satelliteState}
@@ -377,17 +432,24 @@ export function App() {
           onOpenPilot={() => openModalId('pilot')}
         />
       )}
+      {/* First-drill coach-mark: plain-language framing for a new user who just
+          started the sample drill. Console-gated alongside the truthy
+          activeScenario — the store's default active scenario is non-null
+          from boot, so scenario truthiness alone would paint this over the
+          landing front door. The fault itself still arms through the existing
+          handleSelectScenario timer. */}
+      <FirstDrillHint
+        visible={isConsoleView(viewMode) && Boolean(activeScenario) && !firstDrillHintDismissed}
+        onDismiss={() => setFirstDrillHintDismissed(true)}
+      />
       {viewMode === 'landing' ? (
-        <RouteErrorBoundary routeName="/landing">
+        <RouteErrorBoundary routeName="/landing" brief>
           <React.Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
-                Loading…
-              </div>
-            }
+            fallback={<ViewLoading title="Opening the OrbitDeck brief…" brief />}
           >
             <LandingView
               onOpenConsole={() => setViewMode('mcc')}
+              onStartSampleDrill={startSampleDrill}
               onOpenAdoption={() => setViewMode('adopt')}
               onOpenPricing={() => openModalId('pricing')}
               onOpenFmeca={() => openModalId('fmeca')}
@@ -397,11 +459,7 @@ export function App() {
       ) : viewMode === 'mcc' ? (
         <RouteErrorBoundary routeName="/mcc">
           <React.Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
-                Initializing MCC workspace…
-              </div>
-            }
+            fallback={<ViewLoading title="Opening mission control…" />}
           >
             <MccWorkspace position={consolePosition} onPosition={setConsolePosition} />
           </React.Suspense>
@@ -409,23 +467,15 @@ export function App() {
       ) : viewMode === 'wall' ? (
         <RouteErrorBoundary routeName="/wall">
           <React.Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
-                Warming up video wall…
-              </div>
-            }
+            fallback={<ViewLoading title="Opening the video wall…" />}
           >
             <VideoWall className="flex-1 min-h-0" />
           </React.Suspense>
         </RouteErrorBoundary>
       ) : viewMode === 'adopt' ? (
-        <RouteErrorBoundary routeName="/adopt">
+        <RouteErrorBoundary routeName="/adopt" brief>
           <React.Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center font-mono text-xs text-mcc-info animate-pulse">
-                Loading adoption guide…
-              </div>
-            }
+            fallback={<ViewLoading title="Opening the adoption guide…" brief />}
           >
             <AdoptionWorkspace />
           </React.Suspense>

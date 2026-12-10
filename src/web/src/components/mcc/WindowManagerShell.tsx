@@ -108,18 +108,18 @@ const DEFAULTS: Record<string, readonly DefaultWindowSpec[]> = {
 
 /** Taskbar panel-menu entries: label → registry panel id. */
 const OPEN_BUTTONS: ReadonlyArray<{ label: string; panel: string }> = [
-  { label: 'ALARM', panel: 'master-alarm' },
-  { label: 'SEQUENCER', panel: 'sequencer' },
-  { label: 'POLL', panel: 'poll' },
-  { label: 'VOICE', panel: 'voice-loop' },
-  { label: 'GROUND', panel: 'ground-wall' },
-  { label: 'TCC', panel: 'command-console' },
-  { label: 'STRIPS', panel: 'telemetry-strips' },
+  { label: 'Master alarm', panel: 'master-alarm' },
+  { label: 'Launch sequence', panel: 'sequencer' },
+  { label: 'Go / No-Go poll', panel: 'poll' },
+  { label: 'Voice loop', panel: 'voice-loop' },
+  { label: 'Ground track', panel: 'ground-wall' },
+  { label: 'Command console', panel: 'command-console' },
+  { label: 'Telemetry strips', panel: 'telemetry-strips' },
   // W5E: the two new Wave-5 panels join the START menu.
-  { label: 'TIMELINE', panel: 'mission-timeline' },
-  { label: 'TREND REC', panel: 'trend-recorder' },
+  { label: 'Mission timeline', panel: 'mission-timeline' },
+  { label: 'Trend recorder', panel: 'trend-recorder' },
   // W6E: teletype hardcopy (registry entry shipped by typer in W6D).
-  { label: 'TTY LOG', panel: 'teletype' },
+  { label: 'Teletype log', panel: 'teletype' },
 ];
 
 const SAVE_DEBOUNCE_MS = 500;
@@ -134,10 +134,12 @@ const FOCUS_RING =
 
 /** START-menu TILING entries: label → tileLayout mode. */
 const TILE_BUTTONS: ReadonlyArray<{ label: string; mode: TileMode; testid: string }> = [
-  { label: 'TILE GRID', mode: 'grid', testid: 'wm-tile-grid' },
-  { label: 'TILE COLUMNS', mode: 'columns', testid: 'wm-tile-columns' },
-  { label: 'TILE ROWS', mode: 'rows', testid: 'wm-tile-rows' },
+  { label: 'Grid', mode: 'grid', testid: 'wm-tile-grid' },
+  { label: 'Columns', mode: 'columns', testid: 'wm-tile-columns' },
+  { label: 'Rows', mode: 'rows', testid: 'wm-tile-rows' },
 ];
+
+const DESK_LABELS: Record<DeskName, string> = { MAIN: 'Main', REDUNDANT: 'Redundant', BACKUP: 'Backup' };
 
 /** CYCLE button rotation order. */
 const TILE_CYCLE: readonly TileMode[] = ['grid', 'columns', 'rows'];
@@ -155,12 +157,12 @@ const SNAP_ACTION_ZONE: Partial<Record<WmKeyAction, SnapLayoutPanelZone>> = {
 
 /** Keyboard shortcut cheat-sheet shown by the taskbar "?" flyout. */
 const HELP_ROWS: ReadonlyArray<{ keys: string; what: string }> = [
-  { keys: 'CTRL+ALT+← / →', what: 'SNAP LEFT / RIGHT HALF' },
-  { keys: 'CTRL+ALT+↑', what: 'MAXIMIZE (TOP ZONE)' },
-  { keys: 'CTRL+ALT+1 / 2 / 3 / 4', what: 'SNAP QUARTER TL / TR / BL / BR' },
-  { keys: 'CTRL+ALT+G / C / R', what: 'TILE GRID / COLUMNS / ROWS' },
-  { keys: 'CTRL+ALT+W', what: 'CLOSE FOCUSED WINDOW' },
-  { keys: 'CTRL+ALT+M', what: 'MINIMIZE FOCUSED WINDOW' },
+  { keys: 'CTRL+ALT+← / →', what: 'Snap to left or right half' },
+  { keys: 'CTRL+ALT+↑', what: 'Maximize window' },
+  { keys: 'CTRL+ALT+1 / 2 / 3 / 4', what: 'Snap to a corner' },
+  { keys: 'CTRL+ALT+G / C / R', what: 'Tile grid, columns, or rows' },
+  { keys: 'CTRL+ALT+W', what: 'Close focused window' },
+  { keys: 'CTRL+ALT+M', what: 'Minimize focused window' },
 ];
 
 /**
@@ -624,8 +626,12 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
     <div
       data-testid="wm-shell"
       data-position={positionId}
-      className={`relative flex min-h-0 flex-col bg-mcc-void ${className}`}
+      className={`relative flex min-h-0 min-w-0 flex-col rounded-lg border border-mcc-line bg-mcc-void ${className}`}
     >
+      <header className="flex shrink-0 items-center justify-between gap-3 rounded-t-lg border-b border-mcc-line bg-mcc-panel px-3 py-2.5">
+        <h2 className="text-base font-semibold text-mcc-text">{DESK_LABELS[desk]} desk</h2>
+        <span className="text-[13px] text-mcc-dim">{windows.length} {windows.length === 1 ? 'window' : 'windows'}</span>
+      </header>
       {/* ── canvas: floating windows ─────────────────────────────────────── */}
       <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
         {windows
@@ -634,10 +640,9 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             <WindowFrame key={w.id} win={w} viewport={viewport} active={w.id === activeId} />
           ))}
         {windows.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="mcc-label tracking-[0.3em]">
-              NO WINDOWS — OPEN PANELS FROM THE TASKBAR
-            </span>
+          <div className="pointer-events-none absolute inset-0 grid place-content-center px-4 text-center">
+            <p className="text-base font-semibold">No open windows</p>
+            <p className="mt-1 text-sm text-mcc-dim">Choose a panel from the toolbar below.</p>
           </div>
         )}
       </div>
@@ -646,10 +651,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
       <footer
         ref={footerRef}
         data-testid="wm-taskbar"
-        className="relative z-[9999] flex h-10 shrink-0 items-stretch gap-2 border-t border-mcc-line bg-mcc-panel px-2 py-1"
+        className="relative z-[9999] grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-stretch gap-2 rounded-b-lg border-t border-mcc-line bg-mcc-panel p-2 sm:flex"
       >
         {/* W6: virtual desktop switcher — MAIN / REDUNDANT / BACKUP */}
-        <div className="flex shrink-0 items-center gap-1" data-testid="wm-desks">
+        <div className="col-span-2 flex shrink-0 flex-wrap items-center gap-1" data-testid="wm-desks">
           {DESKS.map((d) => (
             <button
               key={d}
@@ -658,21 +663,15 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
               aria-pressed={d === desk}
               title={`Switch to the ${d} desk`}
               onClick={() => switchToDesk(d)}
-              className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.15em] transition-colors ${FOCUS_RING} ${
-                d === desk
-                  ? 'border-mcc-info bg-mcc-info text-mcc-void'
-                  : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
-              }`}
+              className="od-control px-2 aria-pressed:border-mcc-info aria-pressed:text-mcc-info"
             >
-              {d}
+              {DESK_LABELS[d]}
             </button>
           ))}
         </div>
 
-        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
-
         {/* START-style panel menu */}
-        <div ref={startRef} className="relative flex items-center">
+        <div ref={startRef} className="relative flex shrink-0 items-center justify-end">
           <button
             type="button"
             data-testid="wm-start"
@@ -682,40 +681,36 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
               flyoutTriggerRef.current = e.currentTarget;
               setMenuOpen((o) => !o);
             }}
-            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
-              menuOpen
-                ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
-                : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
-            }`}
+            className="od-control od-control-primary whitespace-nowrap px-2"
           >
-            START
+            Panels
           </button>
           {menuOpen && (
             <div
               id="wm-start-menu"
               data-testid="wm-start-menu"
-              className="mcc-panel absolute bottom-full left-0 mb-1 flex w-56 flex-col gap-1 p-2"
+              className="mcc-panel absolute right-0 bottom-full z-10 mb-2 flex max-h-[min(45dvh,28rem)] w-56 flex-col items-stretch gap-1 overflow-y-auto p-2 sm:right-auto sm:left-0"
             >
-              <span className="mcc-label px-1">OPEN:</span>
+              <span className="px-2 py-1 text-[13px] font-semibold text-mcc-text">Open panel</span>
               {OPEN_BUTTONS.map(({ label, panel }) => (
                 <button
                   key={panel}
                   type="button"
                   data-open-panel={panel}
                   onClick={() => openPanel(panel)}
-                  className="rounded border border-mcc-line bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/60 hover:text-mcc-text"
+                  className="od-control min-h-8 shrink-0 justify-start px-2 text-left"
                 >
                   {label}
                 </button>
               ))}
-              <span className="mcc-label mt-1 px-1">TILING:</span>
+              <span className="mt-2 border-t border-mcc-line px-2 pt-2 text-[13px] font-semibold text-mcc-text">Arrange windows</span>
               {TILE_BUTTONS.map(({ label, mode, testid }) => (
                 <button
                   key={mode}
                   type="button"
                   data-testid={testid}
                   onClick={() => runTile(mode)}
-                  className="rounded border border-mcc-info/40 bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/70 hover:text-mcc-text"
+                  className="od-control min-h-8 shrink-0 justify-start px-2 text-left"
                 >
                   {label}
                 </button>
@@ -724,26 +719,28 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                 type="button"
                 data-testid="wm-tile-cycle"
                 onClick={cycleTile}
-                className="rounded border border-mcc-line bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-info/60 hover:text-mcc-text"
+                className="od-control min-h-8 shrink-0 justify-start px-2 text-left"
               >
-                CYCLE MODE
+                Cycle tiling
               </button>
               <button
                 type="button"
                 data-testid="wm-reset-layout"
                 onClick={resetLayout}
-                className="mt-1 rounded border border-mcc-caution/50 bg-mcc-panel2 px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-caution transition-colors hover:border-mcc-caution hover:text-mcc-text"
+                className="od-control mt-2 min-h-8 shrink-0 justify-start px-2 text-left text-mcc-caution"
               >
-                RESET LAYOUT
+                Reset LAYOUT
               </button>
             </div>
           )}
         </div>
 
-        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
-
         {/* window chips, z-ordered front-to-back */}
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div
+          role="group"
+          aria-label="Windows on this desk"
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:thin]"
+        >
           {chips.map((w) => {
             const focused = w.id === activeId && !w.minimized;
             const moveOpen = moveMenu !== null && moveMenu.winId === w.id;
@@ -752,7 +749,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                 key={w.id}
                 data-window-chip={w.id}
                 data-move-chip={w.id}
-                className={`flex h-full max-w-52 shrink-0 items-center gap-1 rounded border px-2 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors ${
+                className={`flex min-h-9 max-w-56 shrink-0 items-stretch gap-1 rounded-md border px-1 text-[13px] transition-colors ${
                   focused
                     ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
                     : 'border-mcc-line bg-mcc-panel text-mcc-dim hover:text-mcc-text'
@@ -760,7 +757,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
               >
                 <button
                   type="button"
-                  className="min-w-0 flex-1 truncate text-left"
+                  className={`min-w-0 flex-1 truncate px-1 text-left font-medium ${FOCUS_RING}`}
                   title={w.title}
                   onClick={() => {
                     if (w.minimized) windowManager.toggleMinimize(w.id);
@@ -779,7 +776,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                   aria-label={`Move ${w.title} to another desk`}
                   title={`Move ${w.title} to another desk`}
                   onClick={(e) => toggleMoveMenu(w, e.currentTarget)}
-                  className={`shrink-0 px-1 font-bold transition-colors ${FOCUS_RING} ${
+                  className={`min-w-7 shrink-0 rounded-md text-base transition-colors ${FOCUS_RING} ${
                     moveOpen
                       ? 'text-mcc-info'
                       : 'text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
@@ -790,7 +787,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                 <button
                   type="button"
                   aria-label={`Close ${w.title}`}
-                  className="shrink-0 text-mcc-dim transition-colors hover:text-mcc-critical"
+                  className={`min-w-7 shrink-0 rounded-md text-base text-mcc-dim transition-colors hover:text-mcc-critical ${FOCUS_RING}`}
                   onClick={() => windowManager.closeWindow(w.id)}
                 >
                   ×
@@ -809,10 +806,10 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             role="menu"
             aria-label={`Move ${moveMenu.title} to a desk`}
             data-testid="wm-move-menu"
-            className="mcc-panel absolute bottom-full left-0 mb-1 flex w-48 flex-col gap-1 p-2"
-            style={{ left: moveMenu.left }}
+            className="mcc-panel absolute bottom-full left-[min(var(--wm-menu-left),calc(100%_-_12rem))] z-10 mb-2 flex w-48 flex-col gap-1 p-2"
+            style={{ '--wm-menu-left': `${moveMenu.left}px` } as React.CSSProperties}
           >
-            <span className="mcc-label px-1">MOVE TO DESK:</span>
+            <span className="px-2 py-1 text-[13px] font-semibold">Move to desk</span>
             {DESKS.map((d) => (
               <button
                 key={d}
@@ -822,27 +819,22 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
                 disabled={d === desk}
                 aria-disabled={d === desk}
                 onClick={() => moveWinToDesk(moveMenu.winId, d)}
-                className={`rounded border px-2 py-1 text-left font-mono text-[10px] uppercase tracking-[0.15em] transition-colors ${
-                  d === desk
-                    ? 'cursor-not-allowed border-mcc-line bg-mcc-panel text-mcc-dim opacity-40'
-                    : 'border-mcc-info/40 bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/70 hover:text-mcc-text'
-                }`}
+                className="od-control justify-start px-2 text-left"
               >
-                {d === desk ? `${d} (current)` : d}
+                {d === desk ? `${DESK_LABELS[d]} (current)` : DESK_LABELS[d]}
               </button>
             ))}
           </div>
         )}
 
-        <div className="w-px shrink-0 self-stretch bg-mcc-line" aria-hidden />
-
         <button
           type="button"
           data-testid="wm-reset-inline"
           onClick={resetLayout}
-          className={`h-full shrink-0 rounded border border-mcc-line bg-mcc-panel2 px-2 font-mono text-[10px] uppercase tracking-[0.15em] text-mcc-dim transition-colors hover:border-mcc-caution hover:text-mcc-text ${FOCUS_RING}`}
+          title="Reset window layout"
+          className="od-control shrink-0 px-2"
         >
-          RESET
+          Reset
         </button>
 
         {/* W5: keyboard-shortcut cheat sheet */}
@@ -857,11 +849,7 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
               flyoutTriggerRef.current = e.currentTarget;
               setHelpOpen((o) => !o);
             }}
-            className={`h-full rounded border px-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] transition-colors ${FOCUS_RING} ${
-              helpOpen
-                ? 'border-mcc-info/70 bg-mcc-panel2 text-mcc-text'
-                : 'border-mcc-line bg-mcc-panel2 text-mcc-dim hover:border-mcc-info/60 hover:text-mcc-text'
-            }`}
+            className="od-control aspect-square px-0"
           >
             ?
           </button>
@@ -869,15 +857,15 @@ export const WindowManagerShell: React.FC<WindowManagerShellProps> = ({
             <div
               id="wm-help-flyout"
               data-testid="wm-help-flyout"
-              className="mcc-panel absolute bottom-full right-0 mb-1 flex w-72 flex-col gap-0.5 p-2"
+              className="mcc-panel absolute right-0 bottom-full z-10 mb-2 flex w-[min(19rem,calc(100vw_-_3rem))] flex-col gap-2 p-3"
             >
-              <span className="mcc-label px-1">KEYBOARD WM — CTRL+ALT +</span>
+              <span className="text-sm font-semibold">Window shortcuts</span>
               {HELP_ROWS.map((row) => (
-                <div key={row.keys} className="flex items-baseline gap-2 px-1">
-                  <span className="w-36 shrink-0 font-mono text-[9px] uppercase tracking-[0.1em] text-mcc-info">
+                <div key={row.keys} className="grid grid-cols-2 gap-2 border-t border-mcc-line pt-2 text-[13px]">
+                  <span className="font-medium text-mcc-text">
                     {row.keys}
                   </span>
-                  <span className="mcc-label text-left">{row.what}</span>
+                  <span className="text-left text-mcc-dim">{row.what}</span>
                 </div>
               ))}
             </div>

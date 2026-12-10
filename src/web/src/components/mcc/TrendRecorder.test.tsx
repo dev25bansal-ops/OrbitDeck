@@ -311,11 +311,11 @@ describe('TrendRecorder — a non-finite reading renders as dashes, never a numb
     render(<TrendRecorder channelId={ALT} />);
     // n=0 is the absent-reading case: the cells must not print 0.0 km, which an
     // operator would read as "the vehicle is reading zero".
-    for (const label of ['MIN', 'MAX', 'AVG']) {
+    for (const label of ['Min', 'Max', 'Average']) {
       expect(statValue(label), label).toBe('----');
     }
-    expect(statValue('N')).toBe('0');
-    expect(statCell('AVG')?.textContent ?? '').not.toContain('0.0');
+    expect(statValue('Samples')).toBe('0');
+    expect(statCell('Average')?.textContent ?? '').not.toContain('0.0');
   });
 
   it('MIN/MAX/AVG are ---- when a stat value is non-finite even though n > 0', () => {
@@ -325,10 +325,10 @@ describe('TrendRecorder — a non-finite reading renders as dashes, never a numb
     // absent reading.
     h.stats.set(ALT, { min: Number.NaN, max: Number.POSITIVE_INFINITY, avg: Number.NaN, n: 7 });
     render(<TrendRecorder channelId={ALT} />);
-    for (const label of ['MIN', 'MAX', 'AVG']) {
+    for (const label of ['Min', 'Max', 'Average']) {
       expect(statValue(label), label).toBe('----');
     }
-    expect(statValue('N')).toBe('7');
+    expect(statValue('Samples')).toBe('7');
   });
 
   it('a non-finite legend window reports dashes, not "NaN..NaN"', () => {
@@ -344,8 +344,8 @@ describe('TrendRecorder — a non-finite reading renders as dashes, never a numb
     render(<TrendRecorder channelId={ALT} />);
     const row = legendRow(ALT);
     expect(row).not.toBe(null);
-    expect(row).toContain('NO DATA');
-    expect(row).not.toContain('0.0..0.0');
+    expect(row).toContain('No data');
+    expect(row).not.toContain('0.0–0.0');
   });
 });
 
@@ -362,7 +362,7 @@ describe('TrendRecorder — an empty series never becomes a flat trace at zero',
   it('NO HISTORY names the reason instead of implying a fault', () => {
     h.series.clear();
     render(<TrendRecorder channelId={ALT} />);
-    expect(noHistory()?.textContent).toContain('WAITING FOR TELEMETRY');
+    expect(noHistory()?.textContent).toContain('waiting for telemetry');
   });
 
   it('a ONE-sample series still renders the chart (no crash, no empty face)', () => {
@@ -375,14 +375,14 @@ describe('TrendRecorder — an empty series never becomes a flat trace at zero',
     expect(noHistory()).toBe(null);
     expect(chart()).not.toBe(null);
     expect(readoutValue()).toBe('550.5');
-    expect(statValue('N')).toBe('1');
+    expect(statValue('Samples')).toBe('1');
   });
 
   it('reports the held-sample count in the ring footer', () => {
     h.series.set(ALT, flat(550.5, 3));
     h.stats.set(ALT, { min: 550.5, max: 550.5, avg: 550.5, n: 3 });
     render(<TrendRecorder channelId={ALT} />);
-    expect(screen.getByText('30-MIN RING @ 1 Hz — 3 SAMPLES HELD')).not.toBe(null);
+    expect(screen.getByText('30-minute buffer at 1 Hz · 3 samples held')).not.toBe(null);
   });
 
   it('an unknown channelId mounts and reports honestly instead of throwing', () => {
@@ -445,10 +445,10 @@ describe('TrendRecorder — the last-clicked channel owns the y-axis and readout
     expect(screen.queryAllByTestId(/^trend-legend-/)).toHaveLength(2);
     // The honesty contract: a normalized secondary must never be allowed to
     // look like it shares the primary's y-axis — and the primary owns real
-    // units, so it must NOT carry a ×norm badge either.
-    expect(legendRow(ALT), 'the demoted trace is normalized').toContain('×norm');
-    expect(legendRow(SOC), 'the primary is not normalized').not.toContain('×norm');
-    expect(legendRow(ALT)).toContain('550.5..550.5');
+    // units, so it must NOT carry a Normalized label either.
+    expect(legendRow(ALT), 'the demoted trace is normalized').toContain('Normalized');
+    expect(legendRow(SOC), 'the primary is not normalized').not.toContain('Normalized');
+    expect(legendRow(ALT)).toContain('550.5–550.5');
   });
 
   it('an unselected channel never gets a legend row', () => {
@@ -470,9 +470,9 @@ describe('TrendRecorder — the last-clicked channel owns the y-axis and readout
 
     expect(screen.queryAllByTestId(/^trend-legend-/)).toHaveLength(3);
     // Exactly one row is the primary; the other two are normalized overlays.
-    expect(legendRow(RATE), 'the last click owns the y-axis').not.toContain('×norm');
-    expect(legendRow(SOC)).toContain('×norm');
-    expect(legendRow(ALT)).toContain('×norm');
+    expect(legendRow(RATE), 'the last click owns the y-axis').not.toContain('Normalized');
+    expect(legendRow(SOC)).toContain('Normalized');
+    expect(legendRow(ALT)).toContain('Normalized');
   });
 
   it('deselecting the primary promotes the remaining trace back to primary', () => {
@@ -491,16 +491,16 @@ describe('TrendRecorder — the last-clicked channel owns the y-axis and readout
     // sMax > sMin is the overlay DRAW guard: a flat secondary cannot be
     // linearly normalized, so it is never drawn. After demoting ALT (a flat
     // 550.5 trace) to an overlay, its row must still report its TRUE window
-    // values and still carry the ×norm badge that says "not on this axis" —
+    // values and still carry the Normalized label that says "not on this axis" —
     // not be dropped, and not be shown as if it owned the y-axis.
     h.series.set(SOC, ramp(20, 80));
     h.stats.set(SOC, { min: 20, max: 80, avg: 50, n: 10 });
     render(<TrendRecorder channelId={ALT} />); // ALT is primary (flat 550.5)
     fireEvent.click(chip(SOC)); // SOC becomes primary, ALT demoted
 
-    expect(legendRow(ALT)).toContain('550.5..550.5');
-    expect(legendRow(ALT)).toContain('×norm');
-    expect(legendRow(SOC)).not.toContain('×norm');
+    expect(legendRow(ALT)).toContain('550.5–550.5');
+    expect(legendRow(ALT)).toContain('Normalized');
+    expect(legendRow(SOC)).not.toContain('Normalized');
   });
 
   it('the header announces the overlay count, and omits it for a single trace', () => {
@@ -523,7 +523,7 @@ describe('TrendRecorder — the last-clicked channel owns the y-axis and readout
   it('a selected-but-silent channel gets an honest NO DATA row, never 0.0', () => {
     // SNR is selected (its chip is pressed) but the recorder holds no samples
     // for it. The panel must not invent a reading for it: the row says NO DATA
-    // rather than "0.0..0.0 dB", and the trace is dropped from the overlay set.
+    // rather than "0.0–0.0 dB", and the trace is dropped from the overlay set.
     h.series.set(SOC, ramp(20, 80));
     h.stats.set(SOC, { min: 20, max: 80, avg: 50, n: 10 });
     h.series.set(RATE, ramp(-1, 1));
@@ -534,15 +534,15 @@ describe('TrendRecorder — the last-clicked channel owns the y-axis and readout
     fireEvent.click(chip(SNR)); // SNR primary, has NO samples
 
     expect(chip(SNR).getAttribute('aria-pressed')).toBe('true');
-    expect(legendRow(SNR)).toContain('NO DATA');
-    expect(legendRow(SNR)).not.toContain('0.0..0.0');
+    expect(legendRow(SNR)).toContain('No data');
+    expect(legendRow(SNR)).not.toContain('0.0–0.0');
     // SNR owns the y-axis but has nothing to draw: the honest face replaces the
     // chart rather than an empty plot area.
     expect(noHistory()).not.toBe(null);
     expect(chart()).toBe(null);
     // The two traces that DO have samples keep their real values.
-    expect(legendRow(RATE)).toContain('-1.0..1.0');
-    expect(legendRow(ALT)).toContain('550.5..550.5');
+    expect(legendRow(RATE)).toContain('-1.0–1.0');
+    expect(legendRow(ALT)).toContain('550.5–550.5');
   });
 });
 
@@ -660,7 +660,7 @@ describe('TrendRecorder — the REC dot reports the recorder state honestly', ()
     render(<TrendRecorder channelId={ALT} />);
     const dot = screen.getByTestId('trend-rec');
     expect(dot.getAttribute('title')).toContain('recording at 1 Hz');
-    expect(dot.textContent).toContain('REC');
+    expect(dot.textContent).toContain('Recording');
   });
 
   it('reads STBY and explains itself while the twin is paused', () => {
@@ -668,16 +668,16 @@ describe('TrendRecorder — the REC dot reports the recorder state honestly', ()
     render(<TrendRecorder channelId={ALT} />);
     const dot = screen.getByTestId('trend-rec');
     expect(dot.getAttribute('title')).toContain('paused');
-    expect(dot.textContent).toContain('STBY');
-    expect(dot.textContent).not.toContain('REC');
+    expect(dot.textContent).toContain('Standby');
+    expect(dot.textContent).not.toContain('Recording');
   });
 
   it('the REC/STBY flip follows the recorder without a remount', () => {
     const { rerender } = render(<TrendRecorder channelId={ALT} />);
-    expect(screen.getByTestId('trend-rec').textContent).toContain('REC');
+    expect(screen.getByTestId('trend-rec').textContent).toContain('Recording');
     h.isRecording = false;
     rerender(<TrendRecorder channelId={ALT} />);
-    expect(screen.getByTestId('trend-rec').textContent).toContain('STBY');
+    expect(screen.getByTestId('trend-rec').textContent).toContain('Standby');
   });
 });
 

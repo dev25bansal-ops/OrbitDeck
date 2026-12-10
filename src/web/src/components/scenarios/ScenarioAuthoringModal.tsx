@@ -19,6 +19,8 @@ import { twinStore } from '../../state/twinStore';
 import { flightTestScenarioAsync, type FlightTestReport } from '../../sim/packFlightTest';
 
 interface ScenarioAuthoringModalProps {
+  /** ModalLayer owns the role and focus when this tool is hosted there. */
+  hostedByModal?: boolean;
   onAddCustomScenario: (scenario: FDIRScenario) => void;
   onClose: () => void;
 }
@@ -95,8 +97,10 @@ interface YamlValidationResult {
 export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   onAddCustomScenario,
   onClose,
+  hostedByModal = false,
 }) => {
   const headingId = useId();
+  const editorId = `${headingId}-yaml`;
   const [isPublishing, setIsPublishing] = useState(false);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   // ── ADV-06: physics-grounded pack validation ("flight-tested packs") ─────
@@ -334,251 +338,158 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby={headingId} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-mcc-panel text-mcc-text border border-mcc-line-strong max-w-5xl w-full h-[88vh] flex flex-col overflow-hidden shadow-2xl font-mono text-xs">
-        {/* Header */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-4 border-b border-mcc-line flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="p-2.5 bg-mcc-info/15 border border-mcc-info/40 text-mcc-info">
-              <FileCode className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 id={headingId} className="text-sm font-bold text-mcc-text">
-                  FDIR SCENARIO AUTHORING STUDIO & YAML COMPILER
-                </h2>
-                <span className="bg-mcc-info/15 text-mcc-info border border-mcc-info/40 text-[10px] px-2 py-0.5 font-bold">
-                  Canonical DSL
-                </span>
-              </div>
-              <p className="text-[11px] text-mcc-dim mt-0.5">
-                Author Custom Failure Modes · Stochastic Physics Curves · scenario.schema.json Validation (shared vocabulary)
-              </p>
+    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
+      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="od-dialog-surface bg-mcc-panel flex h-[min(90dvh,58rem)] w-full max-w-6xl min-w-0 flex-col overflow-hidden text-sm">
+        <div className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-6">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="mcc-inset hidden shrink-0 p-2.5 text-mcc-info sm:block"><FileCode className="size-5" aria-hidden="true" /></span>
+            <div className="min-w-0">
+              <h2 id={headingId} className="text-xl font-semibold leading-tight">FDIR Scenario Authoring Studio &amp; YAML Compiler</h2>
+              <p className="mt-1 text-[13px] text-mcc-dim">Edit the canonical scenario, verify it in the twin, then load it locally or publish it.</p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close scenario authoring studio"
-            title="Close scenario authoring studio"
-            className="text-mcc-dim hover:text-mcc-text p-1.5 border border-transparent hover:border-mcc-line transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-          >
-            <X className="w-5 h-5" />
+          <button type="button" onClick={onClose} aria-label="Close scenario authoring studio" title="Close scenario authoring studio" className="od-icon-button">
+            <X className="size-5" />
           </button>
         </div>
 
-        {/* Studio Content Grid */}
-        <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-          {/* Left Column: Metadata mirrored from the YAML (single source of truth) */}
-          <div className="w-full md:w-5/12 md:border-r border-b md:border-b-0 border-mcc-line p-4 sm:p-5 space-y-3.5 md:overflow-y-auto bg-mcc-panel">
-            <span className="text-[11px] font-bold text-mcc-info uppercase block">
-              Scenario Metadata (mirrored from YAML)
-            </span>
-            <p className="text-[10px] text-mcc-dim">
-              The YAML document is the single source of truth — edit it in the editor on the
-              right. These fields reflect the parsed document and are validated against the
-              canonical scenario schema shared with the server.
-            </p>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-mcc-dim font-bold">Scenario ID / Code</label>
-              <input
-                type="text"
-                readOnly
-                value={`${metaField('scenario_id')} / ${metaField('code')}`}
-                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-mcc-dim font-bold">Scenario Title</label>
-              <input
-                type="text"
-                readOnly
-                value={metaField('title')}
-                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-[10px] text-mcc-dim font-bold">Subsystem Target</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={metaField('subsystem')}
-                  className="w-full mcc-inset px-2.5 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-                />
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          <div className="grid lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
+            <section className="min-w-0 space-y-3 p-4 sm:p-6" aria-label="Scenario editor">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <Code className="size-4 text-mcc-info" aria-hidden="true" />
+                  <label htmlFor={editorId}>1. Edit scenario YAML</label>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // HONEST-COPY: `writeText` is async — the old handler fired the
+                    // "copied" success toast WITHOUT awaiting it, so a rejected write
+                    // (permission denied / background tab / clipboard busy) or an
+                    // absent `navigator.clipboard` (non-secure context) still read as
+                    // a copy. Await the write; report success only on resolve, and on
+                    // reject/throw tell the operator to copy by hand instead of
+                    // claiming what did not happen.
+                    void (async () => {
+                      try {
+                        await navigator.clipboard.writeText(yamlCode);
+                        showToast('YAML DSL copied to clipboard.', 'success');
+                      } catch {
+                        showToast('Copy to clipboard failed — select the YAML text and copy it manually.', 'warning');
+                      }
+                    })();
+                  }}
+                  className="od-control"
+                >
+                  <Copy className="size-4" aria-hidden="true" />
+                  Copy YAML
+                </button>
               </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] text-mcc-dim font-bold">Difficulty Grade</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={metaField('difficulty')}
-                  className="w-full mcc-inset px-2.5 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-mcc-dim font-bold">Historical Space Mission Analog</label>
-              <input
-                type="text"
-                readOnly
-                value={metaField('historical_analog')}
-                className="w-full mcc-inset px-3 py-1.5 text-mcc-text cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-mcc-dim font-bold">Anomaly Physical Summary</label>
               <textarea
-                rows={3}
-                readOnly
-                value={metaField('summary')}
-                className="w-full mcc-inset p-2.5 text-mcc-text text-[11px] resize-none cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                id={editorId}
+                value={yamlCode}
+                onChange={(e) => setYamlCode(e.target.value)}
+                className="mcc-inset block h-[clamp(17rem,46dvh,32rem)] w-full min-w-0 resize-y overscroll-contain p-3 font-mono text-[13px] leading-relaxed text-mcc-text focus-visible:ring-2 focus-visible:ring-mcc-accent"
+                spellCheck={false}
               />
-            </div>
+            </section>
 
-            <div className="p-3 bg-mcc-nominal/15 border border-mcc-nominal/40 space-y-1 text-[10px] text-mcc-dim">
-              <div className="flex items-center space-x-1.5 text-mcc-nominal font-bold">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Simulink Parameter Mapping Compatible</span>
+            <section className="border-t border-mcc-line px-4 py-4 sm:px-6 lg:col-start-1 lg:row-start-2" aria-label="Scenario verification and actions">
+              <h3 className="text-base font-semibold">2. Verify and use the scenario</h3>
+              <div className="my-3 min-w-0 space-y-2 break-words rounded-md border border-mcc-line bg-mcc-void/50 p-3 text-[13px]">
+                <div className={`flex items-start gap-2 ${yamlValidation.valid ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
+                  {yamlValidation.valid ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+                  <span className="min-w-0">Schema Check: <strong className="font-semibold">{yamlValidation.valid ? 'Pass (YAML + canonical scenario schema + supported fault)' : yamlValidation.error}</strong></span>
+                </div>
+                {serverErrors.length > 0 && (
+                  <ul className="space-y-1 text-mcc-critical">
+                    {serverErrors.map((error, index) => <li key={index}>Server: {error}</li>)}
+                  </ul>
+                )}
+                {flightTest.status && <p role="status" className="text-mcc-dim">{flightTest.status}</p>}
+                {flightTest.report && (
+                  // A result only describes the exact document tested; editing invalidates the badge.
+                  <details>
+                    <summary tabIndex={0} className={`cursor-pointer font-semibold ${
+                      testedYaml !== yamlCode ? 'text-mcc-caution' : flightTest.report.pass ? 'text-mcc-nominal' : 'text-mcc-critical'
+                    }`}>
+                      {testedYaml !== yamlCode
+                        ? 'Edited — changes not re-tested'
+                        : flightTest.report.pass ? '✓ Flight-tested' : '✗ Flight test failed'}
+                      {testedYaml === yamlCode && ` · ${flightTest.report.steps.length} steps`}
+                    </summary>
+                    {testedYaml === yamlCode && (
+                      <div className="mt-2 space-y-1 border-l border-mcc-line pl-3 text-mcc-dim">
+                        <p>{flightTest.report.verdict}</p>
+                        <p>{flightTest.report.alarmTimings.length
+                          ? `First alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${Number.isFinite(flightTest.report.alarmTimings[0].firedAt) ? flightTest.report.alarmTimings[0].firedAt.toFixed(0) : '—'}s`
+                          : 'No alarms fired'}</p>
+                        {flightTest.report.failures.length > 0 && <p>Failing steps: {flightTest.report.failures.map((failure) => failure.id).join(', ')}</p>}
+                      </div>
+                    )}
+                    {testedYaml !== yamlCode && <p className="mt-2 text-mcc-dim">Run Flight Test again to verify this revision.</p>}
+                  </details>
+                )}
               </div>
-              <p>Scenario DSL compiles into deterministic injection vectors executed by the in-browser physics engine (src/web/src/sim/physicsEngine.ts) — no external solver in this build.</p>
-            </div>
-          </div>
 
-          {/* Right Column: Interactive YAML Code Editor */}
-          <div className="w-full md:w-7/12 p-4 sm:p-5 flex flex-col space-y-3 bg-mcc-panel min-h-[260px] md:min-h-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-mcc-caution uppercase flex items-center space-x-1.5">
-                <Code className="w-3.5 h-3.5" />
-                <span>YAML Scenario Definition DSL (canonical)</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  // HONEST-COPY: `writeText` is async — the old handler fired the
-                  // "copied" success toast WITHOUT awaiting it, so a rejected write
-                  // (permission denied / background tab / clipboard busy) or an
-                  // absent `navigator.clipboard` (non-secure context) still read as
-                  // a copy. Await the write; report success only on resolve, and on
-                  // reject/throw tell the operator to copy by hand instead of
-                  // claiming what did not happen.
-                  void (async () => {
-                    try {
-                      await navigator.clipboard.writeText(yamlCode);
-                      showToast('YAML DSL copied to clipboard.', 'success');
-                    } catch {
-                      showToast('Copy to clipboard failed — select the YAML text and copy it manually.', 'warning');
-                    }
-                  })();
-                }}
-                className="px-2.5 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text text-[10px] flex items-center space-x-1 border border-mcc-line-strong font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-              >
-                <Copy className="w-3 h-3" />
-                <span>Copy YAML</span>
-              </button>
-            </div>
-
-            <textarea
-              value={yamlCode}
-              onChange={(e) => setYamlCode(e.target.value)}
-              className="flex-1 w-full min-h-[220px] mcc-inset p-3.5 text-mcc-nominal font-mono text-[11px] leading-relaxed resize-none focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent focus:border-mcc-accent"
-              spellCheck={false}
-            />
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="bg-mcc-panel2 px-4 sm:px-6 py-3.5 border-t border-mcc-line flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
-          <div className={`text-[11px] flex items-center space-x-1.5 ${yamlValidation.valid ? 'text-mcc-nominal' : 'text-mcc-critical'}`}>
-            {yamlValidation.valid ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-            <span>Schema Check: <strong className="font-bold">{yamlValidation.valid ? 'PASS (YAML + canonical scenario schema + supported fault)' : yamlValidation.error}</strong></span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {serverErrors.length > 0 && (
-              <span className="text-[10px] text-mcc-critical font-bold max-w-[280px] truncate" title={serverErrors.join('\n')}>
-                Server: {serverErrors[0]}{serverErrors.length > 1 ? ` (+${serverErrors.length - 1} more)` : ''}
-              </span>
-            )}
-            {flightTest.status && (
-              <span className="text-[10px] text-mcc-info font-bold max-w-[320px] truncate">{flightTest.status}</span>
-            )}
-            {flightTest.report && (
-              // W59: the badge is a claim ABOUT THE CURRENT DOCUMENT, so it is gated on
-              // the same `testedYaml === yamlCode` condition as the publish gate. After
-              // an edit the old verdict belongs to text that no longer exists — showing
-              // "✓ FLIGHT-TESTED" then would be the same lie the gate would have told,
-              // just quieter. The "CHANGES NOT RE-TESTED" arm keeps the information the
-              // operator needs to know WHY the verdict stopped applying.
-              <span
-                className={`text-[10px] font-bold max-w-[340px] truncate ${
-                  testedYaml !== yamlCode ? 'text-mcc-caution' : flightTest.report.pass ? 'text-mcc-nominal' : 'text-mcc-critical'
-                }`}
-                title={flightTest.report.verdict +
-                  (flightTest.report.alarmTimings.length ? `\nFirst alarm: ${flightTest.report.alarmTimings[0].subsystem}/${flightTest.report.alarmTimings[0].severity} at T+${Number.isFinite(flightTest.report.alarmTimings[0].firedAt) ? flightTest.report.alarmTimings[0].firedAt.toFixed(0) : '—'}s` : '\nNo alarms fired') +
-                  (flightTest.report.failures.length ? `\nFailing steps: ${flightTest.report.failures.map(f => f.id).join(', ')}` : '')}
-              >
-                {testedYaml !== yamlCode
-                  ? '⟳ EDITED — CHANGES NOT RE-TESTED'
-                  : flightTest.report.pass ? '✓ FLIGHT-TESTED' : '✗ FLIGHT TEST FAILED — see tooltip'}
-                {testedYaml === yamlCode && ` · ${flightTest.report.steps.length} steps`}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-1.5 bg-mcc-panel hover:bg-mcc-line text-mcc-text border border-mcc-line-strong font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={handleFlightTestButton}
-              disabled={!yamlValidation.valid || flightTest.running || isPublishing}
-              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                yamlValidation.valid && !flightTest.running && !isPublishing
-                  ? 'bg-mcc-info/15 hover:bg-mcc-info/25 text-mcc-info border border-mcc-info/50'
-                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
-              }`}
-              title="ADV-06: simulate this pack on the headless twin — fault ramp + step replay — before you publish"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{flightTest.running ? 'Flight-testing…' : 'Flight Test'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePublishToServer}
-              disabled={!yamlValidation.valid || isPublishing}
-              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                yamlValidation.valid && !isPublishing
-                  ? 'bg-mcc-nominal hover:bg-mcc-nominal/90 text-mcc-void'
-                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
-              }`}
-              title="Publish this scenario to the server (instructor JWT) and hot-reload the library — flight-tested first (ADV-06)"
-            >
-              <UploadCloud className={`w-3.5 h-3.5 ${isPublishing ? 'animate-pulse' : ''}`} />
-              <span>{isPublishing ? 'Publishing…' : 'Save to Server'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveScenario}
-              disabled={!yamlValidation.valid}
-              className={`px-4 py-1.5 font-bold flex items-center space-x-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent ${
-                yamlValidation.valid
-                  ? 'bg-mcc-info hover:bg-mcc-info/90 text-mcc-void'
-                  : 'bg-mcc-panel text-mcc-faint border border-mcc-line cursor-not-allowed'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Compile & Load to Simulator</span>
-            </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleFlightTestButton}
+                  disabled={!yamlValidation.valid || flightTest.running || isPublishing}
+                  className="od-control"
+                  title="Simulate this scenario on the headless twin before publishing"
+                >
+                  <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                  {flightTest.running ? 'Flight-testing…' : 'Flight Test'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePublishToServer}
+                  disabled={!yamlValidation.valid || isPublishing}
+                  className="od-control"
+                  title="Publish this scenario to the server and reload the library (instructor access required)"
+                >
+                  <UploadCloud className="size-4 shrink-0" aria-hidden="true" />
+                  {isPublishing ? 'Publishing…' : 'Save to Server'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveScenario}
+                  disabled={!yamlValidation.valid}
+                  className="od-control od-control-primary max-w-full"
+                >
+                  <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+                  Compile &amp; Load to Simulator
+                </button>
+                <button type="button" onClick={onClose} className="od-control sm:ml-auto">Cancel</button>
+              </div>
+            </section>
+            <section className="min-w-0 border-t border-mcc-line p-4 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-l lg:border-t-0" aria-label="Parsed scenario preview">
+              <h3 className="text-base font-semibold">Scenario metadata</h3>
+              <p className="mt-1 text-[13px] text-mcc-dim">Read-only preview parsed from the YAML and validated against the shared scenario schema.</p>
+              <dl className="mt-4 divide-y divide-mcc-line break-words">
+                {[
+                  ['Scenario ID / Code', `${metaField('scenario_id')} / ${metaField('code')}`, true],
+                  ['Scenario title', metaField('title')],
+                  ['Subsystem target', metaField('subsystem')],
+                  ['Difficulty grade', metaField('difficulty')],
+                  ['Historical space mission analog', metaField('historical_analog')],
+                  ['Anomaly physical summary', metaField('summary')],
+                ].map(([name, value, code]) => (
+                  <div key={String(name)} className="py-2.5">
+                    <dt className="text-[13px] text-mcc-dim">{name}</dt>
+                    <dd className={code ? 'font-mono text-[13px]' : 'text-sm font-medium'}>{value || '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="mt-4 border-t border-mcc-line pt-3 text-[13px] text-mcc-dim">
+                <p className="font-semibold text-mcc-text">Simulink parameter mapping compatible</p>
+                <p className="mt-1">Scenario YAML compiles to injection vectors executed by the in-browser physics engine. This build does not use an external solver.</p>
+              </div>
+            </section>
           </div>
         </div>
       </div>

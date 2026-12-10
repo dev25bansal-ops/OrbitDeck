@@ -44,6 +44,8 @@
  */
 export type AppViewMode = 'landing' | '3d' | 'groundtrack' | 'mcc' | 'wall' | 'adopt';
 
+export const LANDING_PILOT_HASH = '#pilot';
+
 /**
  * The inverse of resolveInitialView for URL SHAPING: which `?view=` value App
  * should write for a given live view. Landing alone writes nothing (it stays

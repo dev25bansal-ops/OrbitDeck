@@ -91,7 +91,7 @@ function gradeWordOf(id: string): string {
 }
 
 describe('SubsystemStrip — legibility (W2)', () => {
-  it('renders the grade word at >= 12px and row labels at >= 11px', () => {
+  it('renders the grade word at >= 12px and row labels at >= 13px', () => {
     makeAllNominal();
     render(<SubsystemStrip />);
 
@@ -101,10 +101,12 @@ describe('SubsystemStrip — legibility (W2)', () => {
     expect(word.className).toContain('text-[12px]');
     expect(word.className).not.toContain('text-[8px]');
 
-    // The row label (first text span after the dot) is >= 11px.
+    // The row title uses 13px and is followed by its witness channel.
     const label = row.querySelector('.truncate') as HTMLElement;
-    expect(label.className).toContain('text-[11px]');
+    expect(label.className).toContain('text-[13px]');
     expect(label.className).not.toContain('text-[10px]');
+    // This fixture omits catalogue definitions, so the witness falls back to the real channel id.
+    expect(label.nextElementSibling?.textContent).toBe(SUBSYSTEMS.find((s) => s.id === 'eps')?.witnessChannel);
 
     // The status dot is still present — legibility must not drop the affordance.
     expect(row.querySelector('.rounded-full')).not.toBeNull();

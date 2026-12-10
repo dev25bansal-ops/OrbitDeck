@@ -2,6 +2,8 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF, Html } from '@react-three/drei';
+import { Box } from 'lucide-react';
+import './viewer.css';
 import type { SatelliteState } from '../../types/satellite';
 import { SatelliteModel, type ViewShading } from './SatelliteModel';
 import { useQualityFeature } from './viewerContexts';
@@ -670,8 +672,8 @@ class GltfLoadBoundary extends React.Component<
 /**
  * Audit Med-1: Suspense fallback for the 283 KB satellite GLB. The old
  * `fallback={null}` painted a blank canvas while three.js fetched/parsed the
- * model (283 KB ~ several frames on slow links). Show a lightweight HTML
- * spinner via drei `Html` — no procedural 3D work (the previous procedural
+ * model (283 KB ~ several frames on slow links). Show a lightweight loading
+ * status via drei `Html` — no procedural 3D work (the previous procedural
  * fallback built 30+ primitives + textures then immediately discarded them).
  */
 function GltfLoadingFallback() {
@@ -682,31 +684,10 @@ function GltfLoadingFallback() {
         aria-live="polite"
         aria-busy="true"
         aria-label="Loading satellite twin"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '8px',
-          color: '#e2e8f0',
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-          fontSize: '11px',
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-        }}
+        className="mcc-panel od-imaging-loading flex items-center gap-2.5 px-3 py-2.5 text-[13px] font-semibold text-mcc-text"
       >
-        <div
-          aria-hidden="true"
-          style={{
-            width: '24px',
-            height: '24px',
-            borderRadius: '50%',
-            border: '2px solid rgba(148,163,184,0.3)',
-            borderTopColor: '#e2e8f0',
-            animation: 'orbitdeck-spin 0.8s linear infinite',
-          }}
-        />
-        <span>Loading twin…</span>
-        <style>{'@keyframes orbitdeck-spin { to { transform: rotate(360deg); } }'}</style>
+        <Box className="size-5 shrink-0 text-mcc-dim" aria-hidden="true" />
+        <span>Loading satellite model…</span>
       </div>
     </Html>
   );
