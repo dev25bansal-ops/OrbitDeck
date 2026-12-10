@@ -73,28 +73,29 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * turns into a per-pack load-time rejection.
  *
  * ENGINE CONSUMPTION, measured per key against src/web/src/sim/physicsEngine.ts,
- * re-measured 2026-12-10 (G2 Slice C: burst guard live; star-tracker keys descoped).
- * The twin DOES take a params argument: physicsEngine.ts:605
+ * re-measured 2026-12-10 (G2 Slice C; citations shifted +34 by the T2-B1
+ * attitude-mode fix).
+ * The twin DOES take a params argument: physicsEngine.ts:611
  * declares `injectFault(faultType, intensity = 1.0, params: InjectParams = {})`
  * and stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
  * 16 of the 16 keys below are read today, each at the line cited:
- *   friction_coeff_initial         -> physicsEngine.ts:1386
- *   friction_rate_per_sec          -> physicsEngine.ts:1387
- *   friction_coeff_terminal        -> physicsEngine.ts:1388
- *   exothermic_heating_rate_c_per_sec -> physicsEngine.ts:1459
- *   terminal_temperature_c         -> physicsEngine.ts:1460
- *   voltage_decay_rate_v_per_sec   -> physicsEngine.ts:1461
- *   tracked_stars_drop_to          -> physicsEngine.ts:1498
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1519
- *   terminal_pressure_bar          -> physicsEngine.ts:1520
- *   burst_threshold_bar            -> physicsEngine.ts:1528
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1561
- *   link_down_to_db                -> physicsEngine.ts:1562
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1601
- *   bus_voltage_floor_v            -> physicsEngine.ts:1602
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1640
- *   sensor_temp_floor_c            -> physicsEngine.ts:1641
+ *   friction_coeff_initial         -> physicsEngine.ts:1420
+ *   friction_rate_per_sec          -> physicsEngine.ts:1421
+ *   friction_coeff_terminal        -> physicsEngine.ts:1422
+ *   exothermic_heating_rate_c_per_sec -> physicsEngine.ts:1493
+ *   terminal_temperature_c         -> physicsEngine.ts:1494
+ *   voltage_decay_rate_v_per_sec   -> physicsEngine.ts:1495
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1532
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1553
+ *   terminal_pressure_bar          -> physicsEngine.ts:1554
+ *   burst_threshold_bar            -> physicsEngine.ts:1562
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1595
+ *   link_down_to_db                -> physicsEngine.ts:1596
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1635
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1636
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1674
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1675
  * ZERO inert keys remain: every allow-listed key is read by its arm (G2
  * Slices A-C, 2026-12-10 - see docs/g2-inert-parameter-plan-2026-12-10.md).
  * The INERT_FAULT_PARAMETERS table below is therefore empty for every

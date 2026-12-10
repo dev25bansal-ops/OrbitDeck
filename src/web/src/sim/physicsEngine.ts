@@ -111,6 +111,12 @@ const wrap180 = (deg: number): number => ((deg % 360) + 540) % 360 - 180;
 /** Commissioning pointing seed [roll, pitch, yaw]° — the point-hold modes
  *  steer back to these angles (matches getInitialNominalState's seed). */
 const ATT_NOMINAL_DEG: readonly [number, number, number] = [0.08, -0.04, 0.15];
+/** T2-B1 sampled-target offsets [roll, pitch, yaw]° from the commissioning
+ *  seed: the sun- and target-tracking laws hold these distinct fixed points
+ *  (reduced geometry — a sun/target vector would need ephemeris the twin does
+ *  not carry; the minimum honest form is a separate hold target per mode). */
+const ATT_SUN_OFFSET_DEG: readonly [number, number, number] = [8.0, -6.0, 20.0];
+const ATT_TARGET_OFFSET_DEG: readonly [number, number, number] = [-12.0, 10.0, -24.0];
 
 /** A usable GOES X-ray reading, in the shape the state consumes. */
 type LiveXray = {
@@ -1109,10 +1115,38 @@ export class SatelliteDigitalTwin {
       case 'SET_ATTITUDE_MODE': {
         const ALLOWED_MODES = ['SunPointing', 'NadirPointing', 'TargetTracking', 'Detumbling', 'SafeHold', 'Manual'] as const;
         type AttMode = typeof ALLOWED_MODES[number];
-        const raw = typeof params.mode === 'string' ? params.mode : 'NadirPointing';
-        const mode: AttMode = (ALLOWED_MODES as readonly string[]).includes(raw) ? raw as AttMode : 'NadirPointing';
+        // T2-B1 (pinned by sim/attitudeModes.test.ts): an unknown mode — or a
+        // non-string mode param explicitly supplied — is REFUSED, never
+        // silently mapped onto NadirPointing; the ACK must not claim a law the
+        // loop does not fly. Omitting params (or the mode key) keeps the
+        // documented NadirPointing default; supplying mode: 42 is a malformed
+        // uplink, not an omission, and is refused the same way.
+        const raw: unknown = params.mode;
+        if (raw === undefined) {
+          this.state.attitude.mode = 'NadirPointing';
+          return { success: true, message: 'CMD ACK: Attitude control mode set to NadirPointing — nadir hold (commissioning seed + orbital disturbance).' };
+        }
+        if (typeof raw !== 'string' || !(ALLOWED_MODES as readonly string[]).includes(raw)) {
+          return {
+            success: false,
+            message: `CMD REJ: Unknown attitude mode '${String(raw)}'. Supported modes: ${ALLOWED_MODES.join(', ')}. Mode unchanged.`,
+          };
+        }
+        const mode = raw as AttMode;
         this.state.attitude.mode = mode;
-        return { success: true, message: `CMD ACK: Attitude control mode set to ${mode}.` };
+        const law =
+          mode === 'SunPointing'
+            ? 'sun-track hold (sampled sun-fixed target)'
+            : mode === 'TargetTracking'
+              ? 'target-track hold (sampled target-fixed target)'
+              : mode === 'Detumbling'
+                ? 'rate nulling (no pointing)'
+                : mode === 'SafeHold'
+                  ? 'safe hold (commanded slow tumble)'
+                  : mode === 'Manual'
+                    ? 'manual (loop has no authority)'
+                    : 'nadir hold (commissioning seed + orbital disturbance)';
+        return { success: true, message: `CMD ACK: Attitude control mode set to ${mode} — ${law}.` };
       }
 
       case 'PROPULSION_PURGE_VALVE': {
@@ -1713,9 +1747,24 @@ export class SatelliteDigitalTwin {
           case 'Manual':
             cmd = att.ratesDegS[i];         // loop has no authority
             break;
+          case 'NadirPointing':
+            cmd = -kAtt * (ang[i] - ATT_NOMINAL_DEG[i]) + distAmp * Math.sin(th2 + (i * 2 * Math.PI) / 3);
+            break;
+          case 'SunPointing':
+          case 'TargetTracking': {
+            // T2-B1: sampled-target hold. The target is the commissioning seed
+            // plus a mode-specific fixed offset (sun/target geometry reduced to
+            // its minimum honest form: a distinct hold target), so these modes
+            // fly their own trajectory instead of silently riding the nadir law.
+            const targetDeg = ATT_NOMINAL_DEG[i] + (att.mode === 'SunPointing' ? ATT_SUN_OFFSET_DEG[i] : ATT_TARGET_OFFSET_DEG[i]);
+            cmd = -kAtt * (ang[i] - targetDeg);
+            break;
+          }
           default: {
-            // NadirPointing / SunPointing / TargetTracking: hold the
-            // commissioning attitude seed + orbital disturbance.
+            // Every advertised mode is modelled above (SafeHold / Detumbling /
+            // Manual) or refused at the command face; this branch is dead for
+            // any mode the command path admits. Keeping the nadir law here
+            // means a future mode can never silently fly a false ACK.
             const err = ang[i] - ATT_NOMINAL_DEG[i];
             cmd = -kAtt * err + distAmp * Math.sin(th2 + (i * 2 * Math.PI) / 3);
             break;

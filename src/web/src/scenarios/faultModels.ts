@@ -83,7 +83,7 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
     consumedParameters: [
       // physicsEngine.ts FAULT 1 — frictionInitial = fault.params.friction_coeff_initial ?? 0.011
       { key: 'friction_coeff_initial', unit: 'dimensionless', defaultValue: 0.011 },
-      // physicsEngine.ts:1387 — frictionRate = fault.params.friction_rate_per_sec ?? 0.0015
+      // physicsEngine.ts:1421 — frictionRate = fault.params.friction_rate_per_sec ?? 0.0015
       { key: 'friction_rate_per_sec', unit: '1/s', defaultValue: 0.0015 },
       // physicsEngine.ts FAULT 1 — frictionTerminal = fault.params.friction_coeff_terminal ?? 0.085
       { key: 'friction_coeff_terminal', unit: 'dimensionless', defaultValue: 0.085 },
@@ -98,11 +98,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   BATTERY_CELL2_THERMAL_RUNAWAY: {
     type: 'BATTERY_CELL2_THERMAL_RUNAWAY',
     consumedParameters: [
-      // physicsEngine.ts:1459 — heatingRate = fault.params.exothermic_heating_rate_c_per_sec ?? 0.8
+      // physicsEngine.ts:1493 — heatingRate = fault.params.exothermic_heating_rate_c_per_sec ?? 0.8
       { key: 'exothermic_heating_rate_c_per_sec', unit: '°C/s', defaultValue: 0.8 },
-      // physicsEngine.ts:1460 — terminalTempC = fault.params.terminal_temperature_c ?? 88.0
+      // physicsEngine.ts:1494 — terminalTempC = fault.params.terminal_temperature_c ?? 88.0
       { key: 'terminal_temperature_c', unit: '°C', defaultValue: 88.0 },
-      // physicsEngine.ts:1461 — voltageDecay = fault.params.voltage_decay_rate_v_per_sec ?? 0.03
+      // physicsEngine.ts:1495 — voltageDecay = fault.params.voltage_decay_rate_v_per_sec ?? 0.03
       { key: 'voltage_decay_rate_v_per_sec', unit: 'V/s', defaultValue: 0.03 },
     ],
     alarms: ['bat_cell2_critical', 'bat_cell2_warn'],
@@ -115,7 +115,7 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   STAR_TRACKER_LOCK_LOSS: {
     type: 'STAR_TRACKER_LOCK_LOSS',
     consumedParameters: [
-      // physicsEngine.ts:1498 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
+      // physicsEngine.ts:1532 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
       { key: 'tracked_stars_drop_to', unit: 'count', defaultValue: 1 },
     ],
     alarms: ['st1_loss'],
@@ -129,11 +129,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   PROPULSION_OVERPRESSURE: {
     type: 'PROPULSION_OVERPRESSURE',
     consumedParameters: [
-      // physicsEngine.ts:1519 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
+      // physicsEngine.ts:1553 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
       { key: 'pressure_ramp_rate_bar_per_sec', unit: 'bar/s', defaultValue: 0.12 },
-      // physicsEngine.ts:1520 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
+      // physicsEngine.ts:1554 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
       { key: 'terminal_pressure_bar', unit: 'bar', defaultValue: 24.5 },
-      // physicsEngine.ts:1528 — burstThreshold = fault.params.burst_threshold_bar ?? 30.0
+      // physicsEngine.ts:1562 — burstThreshold = fault.params.burst_threshold_bar ?? 30.0
       { key: 'burst_threshold_bar', unit: 'bar', defaultValue: 30.0 },
     ],
     alarms: ['prop_overpressure_warn'],

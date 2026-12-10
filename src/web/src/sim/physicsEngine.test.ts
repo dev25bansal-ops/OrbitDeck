@@ -53,12 +53,14 @@ describe('W59: attitude commands', () => {
     }
   });
 
-  it('SET_ATTITUDE_MODE falls back to NadirPointing for an unknown mode', () => {
+  it('SET_ATTITUDE_MODE refuses an unknown mode honestly (T2-B1)', () => {
+    twin.executeCommand('SET_ATTITUDE_MODE', { mode: 'SafeHold' });
     const r = twin.executeCommand('SET_ATTITUDE_MODE', { mode: 'NOT_A_MODE' });
-    expect(r.success).toBe(true);
-    expect(twin.getStateRef().attitude.mode).toBe('NadirPointing');
-    // The ACK names the mode actually applied, so the operator log is honest.
-    expect(r.message).toContain('NadirPointing');
+    // Pre-T2-B1 this silently mapped onto NadirPointing with a success ACK —
+    // a substitution the operator never asked for. Pinned by attitudeModes.test.ts.
+    expect(r.success).toBe(false);
+    expect(r.message).toContain('NOT_A_MODE');
+    expect(twin.getStateRef().attitude.mode).toBe('SafeHold');
   });
 
   it('SET_ATTITUDE_MODE defaults to NadirPointing with no params', () => {
@@ -67,8 +69,9 @@ describe('W59: attitude commands', () => {
     expect(twin.getStateRef().attitude.mode).toBe('NadirPointing');
   });
 
-  it('a non-string mode param is ignored rather than poisoning state', () => {
-    twin.executeCommand('SET_ATTITUDE_MODE', { mode: 42 as unknown as string });
+  it('a non-string mode param is refused rather than poisoning state (T2-B1)', () => {
+    const r = twin.executeCommand('SET_ATTITUDE_MODE', { mode: 42 as unknown as string });
+    expect(r.success).toBe(false);
     expect(twin.getStateRef().attitude.mode).toBe('NadirPointing');
   });
 });
