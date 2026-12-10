@@ -4,7 +4,7 @@ import {
   Terminal, Filter, CheckCircle2, AlertTriangle, X
 } from 'lucide-react';
 import { ErrorBoundary } from '../ErrorBoundary';
-import { ModalErrorPanel } from '../layout/ModalChrome';
+import { ModalErrorPanel, DialogShell } from '../layout/ModalChrome';
 // NEW-CCS-1: the RW-2 fault gate is the single exported predicate (K1-15,
 // saraswatiToolUseService.ts:118). Imported here rather than re-stated: the local
 // 2-clause copy dropped `frictionCoeff > 0.03` and so under-flagged ADCS anomalies.
@@ -341,8 +341,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
         onClose={onClose}
       />
     }>
-      <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="od-dialog-surface max-w-6xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
+      <DialogShell size="2xl" className="h-[88dvh] flex flex-col overflow-hidden text-[13px]">
           <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 sm:px-6 py-4">
             <div className="min-w-0">
               <p className="flex items-center gap-2 font-medium text-mcc-dim">
@@ -516,8 +515,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
               </section>
             </div>
           </div>
-        </div>
-      </div>
+        </DialogShell>
     </ErrorBoundary>
   );
 };

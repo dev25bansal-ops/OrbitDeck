@@ -26,7 +26,8 @@
  * this modal does not reshape into an error — see PilotReport's failure block
  * for why that state renders quietly.
  *
- * LAYOUT. The panel is `w-full max-w-4xl` inside the inset overlay's padding,
+ * LAYOUT. The panel is the DialogShell 'xl' token (`w-full max-w-5xl`, see
+ * layout/ModalChrome.tsx) inside the inset overlay's padding,
  * and its body scrolls (`overflow-y-auto`). At 375 px the panel fills the
  * viewport minus padding and never sets a fixed pixel width; the report's own
  * table region already scrolls horizontally (PilotReport), so a wide row cannot
@@ -38,6 +39,7 @@
 import React from 'react';
 import { X, FileText } from 'lucide-react';
 import { PilotReport } from './PilotReport';
+import { DialogShell } from '../layout/ModalChrome';
 import '../aar/evidence-report.css';
 
 export interface PilotReportModalProps {
@@ -46,14 +48,12 @@ export interface PilotReportModalProps {
 }
 
 export const PilotReportModal: React.FC<PilotReportModalProps> = ({ onClose }) => (
-  <div
-    data-testid="pilot-modal"
-    className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+  <DialogShell
+    size="xl"
+    className="flex max-h-[92dvh] flex-col overflow-hidden"
+    backdropProps={{ 'data-testid': 'pilot-modal' }}
+    surfaceProps={{ 'data-testid': 'pilot-modal-panel' }}
   >
-    <div
-      data-testid="pilot-modal-panel"
-      className="od-dialog-surface flex max-h-[92dvh] w-full max-w-5xl min-w-0 flex-col overflow-hidden"
-    >
       <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
         <div className="min-w-0 space-y-1">
           <div className="evidence-kicker flex items-center gap-2"><FileText className="size-4" aria-hidden="true" /> Training evidence</div>
@@ -78,8 +78,7 @@ export const PilotReportModal: React.FC<PilotReportModalProps> = ({ onClose }) =
       <div data-testid="pilot-modal-body" className="evidence-body flex-1 overflow-y-auto">
         <PilotReport />
       </div>
-    </div>
-  </div>
+  </DialogShell>
 );
 
 export default PilotReportModal;

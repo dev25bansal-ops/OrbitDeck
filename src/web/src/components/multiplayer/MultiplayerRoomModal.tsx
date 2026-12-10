@@ -71,6 +71,7 @@ import { getActiveFaultSelection } from '../../data/channelResolver';
 import { faultSelectionProblem } from '../../scenarios/faultRouting';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { showToast } from '../../utils/toast';
+import { DialogShell } from '../layout/ModalChrome';
 
 /** Uplinkable commands — single-sourced from the shared flight vocabulary
  *  (the SARASWATI tool enum and the debrief branch editor use the same list). */
@@ -480,9 +481,15 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   };
 
   return (
-    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
-      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface bg-mcc-panel flex w-full max-w-3xl max-h-[calc(100dvh-2rem)] flex-col overflow-hidden text-sm">
+    <DialogShell
+      backdropProps={{
+        role: hostedByModal ? undefined : 'dialog',
+        'aria-modal': hostedByModal ? undefined : true,
+        'aria-labelledby': hostedByModal ? undefined : headingId,
+      }}
+      size="md"
+      className="bg-mcc-panel flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden text-sm"
+    >
         <div className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="min-w-0">
             <h2 id={headingId} className="text-xl font-semibold leading-tight">Multiplayer training room</h2>
@@ -771,7 +778,6 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

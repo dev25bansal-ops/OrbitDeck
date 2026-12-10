@@ -5,7 +5,7 @@ import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAI
 import { getJoinedRoomId } from '../../services/socketService';
 import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import { ErrorBoundary } from '../ErrorBoundary';
-import { ModalErrorPanel } from '../layout/ModalChrome';
+import { DialogShell, ModalErrorPanel } from '../layout/ModalChrome';
 import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
 import {
   distinctEvaluationDates,
@@ -500,8 +500,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         onRetry={retry}
       />
     }>
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface w-full max-w-5xl h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
+    <DialogShell size="xl" className="h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
         <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
           <div>
             <p className="flex items-center gap-2 font-medium text-mcc-dim"><BrainCircuit className="size-4" aria-hidden="true" /> Telemetry analysis</p>
@@ -888,8 +887,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         </div>
         )}
 
-      </div>
-    </div>
+    </DialogShell>
     </ErrorBoundary>
   );
 };

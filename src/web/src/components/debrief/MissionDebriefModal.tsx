@@ -30,6 +30,7 @@ import { runCounterfactualAsync, type BranchResult, type BranchEvent } from '../
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import { showToast } from '../../utils/toast';
+import { DialogShell } from '../layout/ModalChrome';
 
 const HORIZON_OPTIONS_S = [60, 120, 300];
 
@@ -306,8 +307,7 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
   }, [result]);
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface flex max-h-[92dvh] w-full max-w-4xl min-w-0 flex-col overflow-hidden">
+    <DialogShell size="lg" className="flex max-h-[92dvh] flex-col overflow-hidden">
         <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
           <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <p className="evidence-kicker">Counterfactual analysis</p>
@@ -490,7 +490,6 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
             </fieldset>
           )}
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

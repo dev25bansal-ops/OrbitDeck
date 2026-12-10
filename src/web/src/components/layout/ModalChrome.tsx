@@ -197,6 +197,65 @@ const ToolMenuRow: React.FC<{ def: ModalDef; onOpenDialog: (id: ModalId) => void
   );
 };
 
+/**
+ * DialogShell — the ONE backdrop + surface composition every modal body
+ * renders. Before this, each of the 17 bodies hand-rolled
+ * `<div className="od-dialog-backdrop fixed inset-0 …"><div className="od-dialog-surface …">`
+ * with its own width/height classes, so the size scale lived in 17 places
+ * and drifted (`max-h-[92dvh]` here, `h-[88dvh]` there). The shell owns the
+ * two-div structure and the width scale; bodies keep their height/layout
+ * classes via `className` and their full inner markup untouched.
+ *
+ * The backdrop div carries the same `od-dialog-backdrop` class the <Modal>
+ * primitive matches on for press+release dismissal, so the contract is
+ * unchanged. Width tokens map to the exact Tailwind widths the bodies
+ * already used — this migration changes no pixels, it centralises the
+ * choice so a future size change is one edit and a ratchet test
+ * (dialogShellRatchet.test.ts) can forbid raw widths on surfaces again.
+ */
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+
+export const DIALOG_WIDTHS: Record<DialogSize, string> = {
+  sm: 'max-w-md',
+  md: 'max-w-3xl',
+  lg: 'max-w-4xl',
+  xl: 'max-w-5xl',
+  '2xl': 'max-w-6xl',
+};
+
+export const DialogShell: React.FC<{
+  /** Width token from DIALOG_WIDTHS. */
+  size: DialogSize;
+  /** The body's own height/layout/text classes for the surface div
+   *  (e.g. 'flex max-h-[92dvh] flex-col overflow-hidden'). */
+  className?: string;
+  /** Extra classes for the backdrop div (most bodies need none; the
+   *  brief-paper surfaces add sm:p-6 there). */
+  backdropClassName?: string;
+  /** Extra attributes forwarded to the backdrop div for the bodies that
+   *  carry them (aria-labelledby when standalone-hosted). Class is owned
+   *  by the shell — do not pass className here. */
+  backdropProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string>;
+  /** Ref forwarded to the backdrop div (the standalone-hosted bodies focus
+   *  it on mount). Refs cannot ride in backdropProps' object spread under
+   *  React 19 types, hence the dedicated prop. */
+  backdropRef?: React.Ref<HTMLDivElement>;
+  /** Extra attributes forwarded to the surface div (data-testid pins in
+   *  tests). Class is owned by the shell — do not pass className here. */
+  surfaceProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string>;
+  children: React.ReactNode;
+}> = ({ size, className, backdropClassName, backdropProps, backdropRef, surfaceProps, children }) => (
+  <div
+    ref={backdropRef}
+    {...backdropProps}
+    className={`od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4${backdropClassName ? ` ${backdropClassName}` : ''}`}
+  >
+    <div {...surfaceProps} className={`od-dialog-surface w-full ${DIALOG_WIDTHS[size]} min-w-0 ${className ?? ''}`.trim()}>
+      {children}
+    </div>
+  </div>
+);
+
 export const ToolLoading: React.FC<{ title?: string }> = ({ title }) => (
   <div role="status" className="od-dialog-surface pointer-events-none fixed inset-x-4 bottom-4 z-40 flex items-center gap-3 px-4 py-3 sm:left-6 sm:right-auto sm:w-80">
     <PanelsTopLeft className="size-5 shrink-0 text-mcc-info" aria-hidden="true" />

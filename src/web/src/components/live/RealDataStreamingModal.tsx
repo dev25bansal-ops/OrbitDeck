@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { liveTelemetryService, LiveStreamData, FleetTle, EsaAdbCatalog, EsaAdbTaxonomy, probeDatasetPresence, DatasetPresence } from '../../services/liveTelemetryService';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
+import { DialogShell } from '../layout/ModalChrome';
 import {
   Database, CheckCircle2,
   Satellite, SunMedium, X, Activity, Wind, Radio, HardDriveDownload
@@ -629,8 +630,7 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
   const liveHeader = liveHeaderBadge(liveStreams, streamError, streamPollSettled, esaCacheStale);
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface w-full max-w-5xl h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
+    <DialogShell size="xl" className="h-[min(88dvh,60rem)] flex flex-col overflow-hidden text-[13px]">
         <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
           <div>
             <p className="flex items-center gap-2 font-medium text-mcc-dim"><Database className="size-4" aria-hidden="true" /> Source monitor</p>
@@ -885,7 +885,6 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
           )}
           <p className="border-t border-mcc-line pt-4 text-mcc-dim">Dataset licences are reported by the source feeds. No Synthetic Interpolation.</p>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

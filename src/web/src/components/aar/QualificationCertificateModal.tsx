@@ -27,6 +27,7 @@ import { buildCertificateHashInput, computeCertificateHash, sanitizePdfName } fr
 // W59 (ISS-14): the shared basis qualifier, so this certificate and the AAR debrief
 // panel cannot describe the same planning estimate differently.
 import { baselineQualifier } from './aarEvaluatorObservations';
+import { DialogShell } from '../layout/ModalChrome';
 
 export const QualificationCertificateModal: React.FC<QualificationCertificateModalProps> = ({
   record,
@@ -377,8 +378,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   };
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface certificate-print-root max-h-[92dvh] w-full max-w-3xl min-w-0 overflow-y-auto">
+    <DialogShell size="md" className="certificate-print-root max-h-[92dvh] overflow-y-auto">
         <header className="od-dialog-header flex items-start justify-between gap-3 px-4 py-4 sm:px-7 print:hidden">
           <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <div className="evidence-kicker flex items-center gap-2"><Award className="size-4 shrink-0" aria-hidden="true" /> Training evidence</div>
@@ -528,7 +528,6 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
             </button>
           </div>
         </footer>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

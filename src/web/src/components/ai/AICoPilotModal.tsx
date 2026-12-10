@@ -26,6 +26,7 @@ import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 // co-pilot the operator is watching stayed NOMINAL until 40 °C. Same
 // single-source discipline as `isRw2Fault` above (NEW-AIC-1).
 import { isFodBatteryWarning } from '@shared/fodThresholds';
+import { DialogShell } from '../layout/ModalChrome';
 
 /** Membership test over the shared closed flight vocabulary that keeps the literal
  *  union intact. `FLIGHT_COMMANDS.includes(x as never)` type-checks for ANY string,
@@ -474,8 +475,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
   };
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface w-full max-w-4xl h-[min(86dvh,52rem)] max-h-full overflow-y-auto flex flex-col text-[13px]">
+    <DialogShell size="lg" className="h-[min(86dvh,52rem)] max-h-full overflow-y-auto flex flex-col text-[13px]">
         <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-medium text-mcc-dim"><Brain className="size-4" aria-hidden="true" /> Flight analysis</p>
@@ -627,7 +627,6 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

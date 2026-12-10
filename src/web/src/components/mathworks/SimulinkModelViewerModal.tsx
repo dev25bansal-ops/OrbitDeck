@@ -9,6 +9,7 @@ import {
 // engine classifies with, so the page cannot disagree with the simulation.
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
 import { THRESHOLDS } from '../../sim/physicsEngine';
+import { DialogShell } from '../layout/ModalChrome';
 
 interface SimulinkModelViewerModalProps {
   onClose: () => void;
@@ -31,8 +32,7 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
   const tabIdBase = useId();
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface max-w-5xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
+    <DialogShell size="xl" className="h-[88dvh] flex flex-col overflow-hidden text-[13px]">
         <header className="od-dialog-header flex items-start justify-between gap-3 px-4 sm:px-6 py-4 shrink-0">
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-medium text-mcc-dim">
@@ -350,7 +350,6 @@ export const SimulinkModelViewerModal: React.FC<SimulinkModelViewerModalProps> =
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

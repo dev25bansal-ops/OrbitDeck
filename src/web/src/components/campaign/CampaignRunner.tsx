@@ -16,6 +16,7 @@ import { queryFocusable, tabWrapTarget } from '../layout/modalFocusTrap';
 // rather than wired, since adding a transport step is a feature, not a lint fix.
 import { Clock, Play, Pause, Award, X, Satellite } from 'lucide-react';
 import campaignJson from '../../data/pslv-c59.json';
+import { DialogShell } from '../layout/ModalChrome';
 
 const CAMPAIGN = campaignJson as unknown as Campaign;
 const _CampaignCheck = (null as unknown as typeof CAMPAIGN) satisfies Campaign;
@@ -233,9 +234,18 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
   };
 
   return (
-    <div ref={dialogRef} tabIndex={hostedByModal ? undefined : -1} role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
-      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 focus:outline-none">
-      <div className="od-dialog-surface bg-mcc-panel max-w-5xl w-full h-[min(86dvh,52rem)] min-w-0 flex flex-col overflow-hidden text-sm">
+    <DialogShell
+      backdropRef={dialogRef}
+      backdropProps={{
+        tabIndex: hostedByModal ? undefined : -1,
+        role: hostedByModal ? undefined : 'dialog',
+        'aria-modal': hostedByModal ? undefined : true,
+        'aria-labelledby': hostedByModal ? undefined : headingId,
+      }}
+      size="xl"
+      className="bg-mcc-panel h-[min(86dvh,52rem)] flex flex-col overflow-hidden text-sm"
+      backdropClassName="focus:outline-none"
+    >
         <div className="od-dialog-header px-4 sm:px-6 py-4 flex items-start justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="mcc-inset p-2.5 text-mcc-info shrink-0 hidden sm:block">
@@ -370,7 +380,6 @@ export const CampaignRunner: React.FC<CampaignRunnerProps> = ({ twinRef, onAAR, 
               tests/unit/campaignYamlParity.test.ts. */}
           <span>Campaign source of truth: <code className="mcc-inset px-1.5 py-0.5 text-mcc-text">campaigns/pslv-c59.yaml</code> • this runner executes the bundled JSON, compiled from campaigns/pslv-c59.yaml (parity pinned in CI) • Compressed 12h→120s</span>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

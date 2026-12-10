@@ -3,6 +3,7 @@ import {
   Book, AlertTriangle, X, Search
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
+import { DialogShell } from '../layout/ModalChrome';
 
 /**
  * K4-21: the battery-cell runaway numbers shown in FOD-EPS-01 are rendered FROM
@@ -133,8 +134,7 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
   });
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface max-w-5xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
+    <DialogShell size="xl" className="h-[88dvh] flex flex-col overflow-hidden text-[13px]">
         <header className="od-dialog-header flex items-start justify-between gap-3 shrink-0 px-4 sm:px-6 py-4">
           <div className="min-w-0">
             <p data-testid="rulebook-provenance" className="flex items-center gap-2 font-medium text-mcc-dim">
@@ -239,7 +239,6 @@ export const FlightOpsRulebookModal: React.FC<FlightOpsRulebookModalProps> = ({ 
             </p>
           </footer>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

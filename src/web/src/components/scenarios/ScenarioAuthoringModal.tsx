@@ -17,6 +17,7 @@ import { publishScenarioPack } from '../../services/scenarioPackService';
 import { twinStore } from '../../state/twinStore';
 // ADV-06: flight-test the pack against the headless twin before publish.
 import { flightTestScenarioAsync, type FlightTestReport } from '../../sim/packFlightTest';
+import { DialogShell } from '../layout/ModalChrome';
 
 interface ScenarioAuthoringModalProps {
   /** ModalLayer owns the role and focus when this tool is hosted there. */
@@ -394,9 +395,15 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   };
 
   return (
-    <div role={hostedByModal ? undefined : "dialog"} aria-modal={hostedByModal ? undefined : true}
-      aria-labelledby={hostedByModal ? undefined : headingId} className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface bg-mcc-panel flex h-[min(90dvh,58rem)] w-full max-w-6xl min-w-0 flex-col overflow-hidden text-sm">
+    <DialogShell
+      backdropProps={{
+        role: hostedByModal ? undefined : 'dialog',
+        'aria-modal': hostedByModal ? undefined : true,
+        'aria-labelledby': hostedByModal ? undefined : headingId,
+      }}
+      size="2xl"
+      className="bg-mcc-panel flex h-[min(90dvh,58rem)] flex-col overflow-hidden text-sm"
+    >
         <div className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 items-start gap-3">
             <span className="mcc-inset hidden shrink-0 p-2.5 text-mcc-info sm:block"><FileCode className="size-5" aria-hidden="true" /></span>
@@ -569,7 +576,6 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
             </section>
           </div>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

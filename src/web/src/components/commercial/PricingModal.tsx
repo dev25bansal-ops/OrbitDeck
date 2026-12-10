@@ -62,6 +62,7 @@ import {
   trialEntitlements,
 } from '../../services/commercialService';
 import { PlanBadge } from './PlanBadge';
+import { DialogShell } from '../layout/ModalChrome';
 
 export interface PricingModalProps {
   /** Close the surface (the host wires this to the modal store). */
@@ -349,8 +350,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ onClose }) => {
       : `Named seats: ${seat.namedSeatsTotal} · ${seat.namedSeatsUsed} in use`;
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
-      <div className="od-dialog-surface od-public flex max-h-[min(56rem,calc(100dvh-2rem))] w-full max-w-6xl flex-col overflow-hidden border-brief-line bg-brief-paper text-brief-ink [color-scheme:light]">
+    <DialogShell size="2xl" className="od-public flex max-h-[min(56rem,calc(100dvh-2rem))] flex-col overflow-hidden border-brief-line bg-brief-paper text-brief-ink [color-scheme:light]" backdropClassName="sm:p-6">
         <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 border-brief-line bg-brief-sheet px-4 py-4 sm:gap-6 sm:px-6 sm:py-5">
           <div className="min-w-0">
             <p className="mb-1 flex items-center gap-2 text-sm font-semibold text-brief-mark">
@@ -476,8 +476,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({ onClose }) => {
             records for as long as the platform store keeps them.
           </p>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };
 

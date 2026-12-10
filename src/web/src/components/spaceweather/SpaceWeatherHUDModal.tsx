@@ -1,6 +1,7 @@
 import React from 'react';
 import { SatelliteState } from '../../types/satellite';
 import { useTelemetryStore, selectF107, selectSolarWind, selectTelemetryFeed, selectFeedFreshness, type FeedFreshness } from '../../state/telemetryStore';
+import { DialogShell } from '../layout/ModalChrome';
 import {
   SunMedium, ShieldAlert, X
 } from 'lucide-react';
@@ -172,8 +173,7 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
   })();
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface w-full max-w-4xl max-h-[86dvh] flex flex-col overflow-hidden text-[13px] text-mcc-text">
+    <DialogShell size="lg" className="max-h-[86dvh] flex flex-col overflow-hidden text-[13px] text-mcc-text">
         <header className="od-dialog-header shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 sm:px-6 py-4">
           <div>
             <p className="flex items-center gap-2 font-medium text-mcc-dim"><SunMedium className="size-4" aria-hidden="true" /> Environment monitor</p>
@@ -279,7 +279,6 @@ export const SpaceWeatherHUDModal: React.FC<SpaceWeatherHUDModalProps> = ({ stat
           </section>
           <p className="border-t border-mcc-line pt-4 text-mcc-dim">SWPC observations are read from source feeds; radiation estimates are part of the rehearsal. There is no compensation model in this build.</p>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

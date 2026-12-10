@@ -25,6 +25,7 @@ import {
 } from 'recharts';
 import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
 import { verifyJournalChain, verifySignedJournal, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
+import { DialogShell } from '../layout/ModalChrome';
 
 const JWK_IMPORT = (key: { kty?: string; n?: string; e?: string; alg?: string; use?: string }): JsonWebKey => ({
   ...key,
@@ -387,8 +388,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
   }, [mirrors]);
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface flex max-h-[92dvh] w-full max-w-4xl min-w-0 flex-col overflow-hidden">
+    <DialogShell size="lg" className="flex max-h-[92dvh] flex-col overflow-hidden">
         <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
           <div className="min-w-0 space-y-1">
             <p className="evidence-kicker">Room recordings</p>
@@ -537,7 +537,6 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
             </>
           )}
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };

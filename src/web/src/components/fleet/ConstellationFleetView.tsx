@@ -12,6 +12,7 @@
  */
 import React, { useState } from 'react';
 import { SpacecraftModel } from '../../types/satellite';
+import { DialogShell } from '../layout/ModalChrome';
 import {
   Satellite, X, ChevronRight
 } from 'lucide-react';
@@ -167,8 +168,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
   const firstWatch = conjunctions[0];
 
   return (
-    <div className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="od-dialog-surface max-w-6xl w-full min-w-0 h-[88dvh] flex flex-col overflow-hidden text-[13px]">
+    <DialogShell size="2xl" className="h-[88dvh] flex flex-col overflow-hidden text-[13px]">
         <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 sm:px-6 py-4">
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-medium text-mcc-dim">
@@ -393,8 +393,7 @@ export const ConstellationFleetView: React.FC<ConstellationFleetViewProps> = ({
             </span>
           </footer>
         </div>
-      </div>
-    </div>
+      </DialogShell>
   );
 };
 
