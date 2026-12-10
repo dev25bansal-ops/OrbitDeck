@@ -34,7 +34,7 @@ An alias table accepts common synonyms and maps them onto those seven — among 
 
 3. **For each aliasable row, check the assumption.** A `PROP_TANK_LEAK` aliased onto `PROPULSION_OVERPRESSURE` gives you a pressure problem, not a propellant-loss problem. The rehearsal teaches pressure response, which may or may not be the thing you wanted.
 
-4. **For each representable row, check which parameters actually do anything.** The router allow-lists twenty-one parameter keys, and only ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, `drop_rate_db_per_sec`, `link_down_to_db`, `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`. The remaining thirteen clear validation and are inert. A pack that sets `thermal_coupling_c_per_amp` looks tuned and is not; do not build a training exercise around a parameter that does nothing.
+4. **For each representable row, check which parameters actually do anything.** The router allow-lists sixteen parameter keys across the seven faults, and every one is read by the physics engine (`src/web/src/scenarios/faultRouting.ts`). Seven keys that used to be allow-listed but never read — `motor_torque_constant_kt`, `thermal_coupling_c_per_amp`, `noise_variance_rpm`, `current_ripple_amps`, `internal_short_resistance_ohm`, `corrupted_pattern_matching`, `quaternion_noise_sigma` — were descoped in December 2026; a pack declaring one is rejected at load rather than silently ignoring it. So check the allow-list before you tune: anything on it does something, anything off it does not load.
 
 5. **Accept the out-of-scope rows as engine work.** If a failure mode matters enough to rehearse, it matters enough to implement. See [contributing](contribute-and-support) for how a new fault joins the vocabulary.
 
@@ -42,7 +42,7 @@ An alias table accepts common synonyms and maps them onto those seven — among 
 
 **Seven faults is the whole vocabulary.** A realistic small-satellite FMECA has dozens of failure modes. Most of yours will not map, and the ones that do map through an alias will map with a changed modelling assumption. Plan for that before you promise a rehearsal programme.
 
-**Thirteen of twenty-three fault parameters are accepted but inert.** This is the trap that costs teams the most time: a well-tuned-looking YAML file that behaves exactly like the default because the engine only reads ten keys.
+**The parameter allow-list is exact — and it used to not be.** Until December 2026, a majority of the allow-listed fault parameters were accepted but never read: a well-tuned-looking YAML file behaved exactly like the default. Those keys have since been wired into their engine arms (six) or removed from the allow-list (seven), so today every allow-listed key changes behaviour and every other key is rejected at load. Check your packs against the current list in `faultRouting.ts` before you promise a sweep measures anything.
 
 **`inject.target_component` is schema-declared but never read.** It is documentation metadata; setting it changes nothing.
 

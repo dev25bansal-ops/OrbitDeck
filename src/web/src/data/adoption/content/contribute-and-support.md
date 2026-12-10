@@ -22,7 +22,7 @@ This section is how to contribute without tripping those gates, and where to ask
 
 ## What needs more care
 
-**A new fault** is a code change across the shared package (`src/shared/faultNames.ts`), the router (`src/web/src/scenarios/faultRouting.ts`) and the physics engine. It also needs the parameter allow-list extended and, if it should be usable in multiplayer, the room-validation list updated.
+**A new fault** follows the contribution contract in `docs/g2-fault-contribution-spec.md` §3: a shared-vocabulary name, a registry entry in `src/web/src/scenarios/faultModels.ts`, an engine arm that reads at least one declared parameter, a rulebook-gated alarm, and a recovery command — each obligation enforced by `src/web/tests/unit/g2FaultContribution.test.ts` and `src/web/src/scenarios/faultModelsEffect.test.ts`, not by reviewer vigilance. If it should be usable in multiplayer, its library pack also joins the room-validation list.
 
 **A new deployment topology** touches `docker-compose.yml`, `deploy/nginx.conf` and `docs/installation.md` together; the comments in those files explain why each choice was made.
 

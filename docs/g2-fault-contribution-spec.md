@@ -1,12 +1,18 @@
 # G2 — The fault-model contribution path
 
-**Status**: design spike (spec + failing contract test). No production implementation.
-**Branch**: `spike/g2-fault-contribution` · **Date**: 2026-11-26
-**Strategy row**: `docs/startup-strategy.md:104` (G2)
+**Status**: IMPLEMENTED (2026-12-10). The registry (`faultModels.ts`), D1 gate
+enforcement, and all three contributed families shipped in the 2026-11-26 wave;
+the inert-parameter tail closed in G2 Slices A–C (`a533e3d3`, `e6c648e8`,
+`c7511b4f` — see `docs/g2-inert-parameter-plan-2026-12-10.md`): 6 keys wired,
+7 descoped, partition now 16 allow-listed / 16 live / 0 inert. §1 below is the
+spike-time audit, kept as the historical record; its counts are superseded by
+the Slice A–C measurements in `faultRouting.ts`'s consumption comment.
+**Branch**: `spike/g2-fault-contribution` · **Date**: 2026-11-26 (audit); completed 2026-12-10
+**Strategy row**: `docs/startup-strategy.md:75` (G2)
 **Harmonises with**: `docs/g1-spacecraft-profile-spec.md` §3 (D3-faults)
-**Executable half**: `src/web/tests/unit/g2FaultContribution.test.ts` — fails with
-module-not-found until the first implementation wave ships
-`src/web/src/scenarios/faultModels.ts`.
+**Executable half**: `src/web/tests/unit/g2FaultContribution.test.ts` +
+`src/web/src/scenarios/faultModelsEffect.test.ts` +
+`src/web/src/scenarios/faultRouting.test.ts` (partition scraper).
 
 Every claim below is cited to `file:line` against the tree at this branch's tip.
 Where a number in the strategy document is wrong, this document corrects it.

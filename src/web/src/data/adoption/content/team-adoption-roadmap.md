@@ -54,7 +54,7 @@ Three roles run over Socket.IO with JWT auth and role-gated commands: instructor
 ## Honest limits
 
 - **Not flight control.** Rehearsal only; not a command authority, and it does not fly anyone's spacecraft ([what-orbitdeck-is-not](what-orbitdeck-is-not.md)).
-- **Seven faults, narrowly tunable.** Of the 23 allow-listed `inject.parameters` keys, ten are read by the physics engine: `friction_rate_per_sec`, `tracked_stars_drop_to`, `pressure_ramp_rate_bar_per_sec`, `terminal_pressure_bar`, the comms arm's `drop_rate_db_per_sec` and `link_down_to_db`, and the power-rail arm's `rail_drop_rate_v_per_sec` and `bus_voltage_floor_v`; the other 13 are inert, and `inject.target_component` is never read (`src/web/src/scenarios/faultRouting.ts`:121-152).
+- **Seven faults, narrowly tunable.** Of the 16 allow-listed `inject.parameters` keys, all sixteen are read by the physics engine (`src/web/src/scenarios/faultRouting.ts`); `inject.target_component` is never read. Seven keys that were once allow-listed but inert were descoped in December 2026 and are now rejected at load.
 - **No ingest.** CCSDS support is a synthetic frame generator and inspector, not a parser or telecommand encoder.
 - **Journals are in-memory.** Hash-chained and membership-gated, but the archive is bounded and a gateway restart clears it (`README.md`:50-59).
 - **Determinism is split.** The JS engine is primary; the C++ twin is reference-only, and JS↔C++ parity is not established — gate G6 is red by design, differing in exactly three fields per step (`README.md`:103-114).
