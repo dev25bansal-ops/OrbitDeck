@@ -1,0 +1,150 @@
+.od-imaging {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+
+.od-imaging > :not(.od-imaging-plate) { flex: none; }
+
+/* Keep command chrome out of the optical viewport. The canvas gets a useful
+   minimum height even in a short console pane; the pane scrolls, not the page width. */
+.od-imaging-plate {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  flex: 1 0 auto;
+  background: var(--color-mcc-void);
+}
+
+.od-imaging-canvas {
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 16rem;
+}
+
+.od-imaging-canvas > * { position: absolute; inset: 0; }
+
+.od-imaging-control.od-control {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.125rem;
+  padding: 0.25rem 0.5rem;
+  line-height: 1.25;
+  font-size: 0.8125rem;
+}
+
+.od-imaging-control.od-control[aria-pressed='true'] {
+  background: var(--color-mcc-info);
+  border-color: var(--color-mcc-info);
+  color: var(--color-mcc-void);
+  font-weight: 700;
+}
+
+.od-imaging-control svg { flex: none; }
+.od-imaging-control:disabled { cursor: not-allowed; }
+
+.od-imaging-toolbar {
+  position: relative;
+  z-index: 11;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  background: var(--color-mcc-panel);
+  border-block: 1px solid var(--color-mcc-line);
+}
+
+.od-imaging-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  min-width: 0;
+}
+
+.od-imaging-summary::after {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: -0.2rem 0.1rem 0 0.1rem;
+  transform: rotate(45deg);
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+}
+
+.od-imaging-tools[open] .od-imaging-summary::after {
+  transform: rotate(225deg);
+  margin-top: 0.25rem;
+}
+
+.od-imaging-popover {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  inset-inline-end: 0.75rem;
+  width: min(18rem, calc(100% - 1.5rem));
+  max-height: min(16rem, 45vh);
+  overflow: auto;
+  box-shadow: 0 8px 24px #0005;
+}
+
+.od-imaging-tools[open] { z-index: 1; }
+.od-imaging-tools[open] .od-imaging-popover { z-index: 2; }
+.od-imaging-summary::-webkit-details-marker { display: none; }
+
+.od-imaging-pins {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  display: grid;
+  width: min(10.75rem, calc(100% - 1.5rem));
+}
+
+.od-imaging-pin.od-control {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  min-width: 0;
+  gap: 0.125rem 0.5rem;
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--color-mcc-line);
+  background: transparent;
+}
+
+.od-imaging-pin.od-control:hover { background: var(--color-mcc-panel2); }
+.od-imaging-pin.od-control:focus-visible { position: relative; z-index: 1; }
+.od-imaging-legacy-caption { display: inline-block; text-transform: lowercase; }
+.od-imaging-legacy-caption::first-letter { text-transform: uppercase; }
+
+@container (max-width: 420px) {
+  .od-imaging-pins {
+    position: static;
+    width: auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+    border-inline: none;
+    border-block-end: none;
+    border-radius: 0;
+  }
+
+  .od-imaging-pin.od-control {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    border-inline-start: 1px solid var(--color-mcc-line);
+  }
+
+  .od-imaging-pin:nth-child(2) { border-inline-start: none; }
+}
+
+.od-imaging-loading {
+  width: max-content;
+  max-width: min(14rem, 60vw);
+  pointer-events: none;
+}

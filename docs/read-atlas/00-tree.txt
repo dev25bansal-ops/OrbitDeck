@@ -1,0 +1,1625 @@
+# OrbitDeck complete tree — 2026-12-02T20:36Z
+
+## Tracked files (git ls-files), 1429 files / 521,789 lines
+```
+.adoption-drafts/facts/F01.json
+.adoption-drafts/facts/F02.json
+.adoption-drafts/facts/F03.json
+.adoption-drafts/facts/F04.json
+.adoption-drafts/facts/F05.json
+.adoption-drafts/facts/F06.json
+.adoption-drafts/facts/F07.json
+.adoption-drafts/facts/F08.json
+.adoption-drafts/facts/F09.json
+.adoption-drafts/facts/F10.json
+.adoption-drafts/sections/aar-post-anomaly.md
+.adoption-drafts/sections/accessibility-classroom.md
+.adoption-drafts/sections/assessment-grading.md
+.adoption-drafts/sections/capstone-cubesat.md
+.adoption-drafts/sections/ccsds-integration.md
+.adoption-drafts/sections/connect-your-telemetry.md
+.adoption-drafts/sections/contribute-and-support.md
+.adoption-drafts/sections/counterfactual-mishap.md
+.adoption-drafts/sections/course-labs.md
+.adoption-drafts/sections/curriculum-integration.md
+.adoption-drafts/sections/digital-twin-library.md
+.adoption-drafts/sections/fault-taxonomy-mapping.md
+.adoption-drafts/sections/federated-across-teams.md
+.adoption-drafts/sections/fmeca-to-scenario.md
+.adoption-drafts/sections/instructor-authoring.md
+.adoption-drafts/sections/integration-with-existing-mcs.md
+.adoption-drafts/sections/lab-deployment.md
+.adoption-drafts/sections/leop-campaign-rehearsal.md
+.adoption-drafts/sections/licensing-costs.md
+.adoption-drafts/sections/mission-theater-audit.md
+.adoption-drafts/sections/ml-on-your-telemetry.md
+.adoption-drafts/sections/multiseat-classroom.md
+.adoption-drafts/sections/orbit-groundstation-config.md
+.adoption-drafts/sections/security-procurement.md
+.adoption-drafts/sections/student-data-privacy.md
+.adoption-drafts/sections/team-adoption-roadmap.md
+.adoption-drafts/sections/thesis-research.md
+.adoption-drafts/sections/what-orbitdeck-is-not.md
+.adoption-drafts/sections/why-adopt.md
+.adoption-drafts/sections/workstation-classroom.md
+.claude/agents/asset-release-lead.md
+.claude/agents/asset-worker.md
+.claude/agents/cpp-twin-worker.md
+.claude/agents/docs-truth-worker.md
+.claude/agents/fleet-commander.md
+.claude/agents/od-reviewer.md
+.claude/agents/od-scout.md
+.claude/agents/parity-worker.md
+.claude/agents/physics-worker.md
+.claude/agents/platform-division-lead.md
+.claude/agents/qa-worker.md
+.claude/agents/scene-contract-worker.md
+.claude/agents/server-worker.md
+.claude/agents/twin-division-lead.md
+.claude/agents/unity-build-runner.md
+.claude/agents/unity-csharp-worker.md
+.claude/agents/unity-division-lead.md
+.claude/agents/web-console-worker.md
+.claude/audit_findings.json
+.claude/fleet/reports/wave-1-baseline.md
+.claude/fleet/reports/wave-12-adoption.md
+.claude/fleet/reports/wave-3-twin-01.md
+.claude/fleet/reports/wave-4-g4-named-seats.md
+.claude/fleet/reports/wave-6-g1-spike.md
+.claude/fleet/reports/wave-7-g1-impl.md
+.claude/fleet/reports/wave-8-g1-wiring.md
+.claude/fleet/reports/wave-9-g2-scoping.md
+.claude/fleet/state.json
+.claude/launch.json
+.claude/plan/datasets-streaming.md
+.dockerignore
+.gitattributes
+.github/workflows/ci.yml
+.github/workflows/srd-protocol.yml
+.gitignore
+.hfignore
+.t10_srv_test.exit
+.t10_web_test.exit
+.vitest/json/output.json
+.w56_ALL.done
+.w56_gates.ps1
+.w56_srv_test.log.done
+.w56_srv_test.log.exit
+.w56_srv_tsc.log.done
+.w56_srv_tsc.log.exit
+.w56_web_build.log.done
+.w56_web_build.log.exit
+.w56_web_lint.log.done
+.w56_web_lint.log.exit
+.w56_web_test.log.done
+.w56_web_test.log.exit
+.w56_web_tsc.log.done
+.w56_web_tsc.log.exit
+.w56_web_tsc_tests.log.done
+.w56_web_tsc_tests.log.exit
+.w65-partial-wave.patch
+.w65b-partial-wave.patch
+AGENT_FLEET.md
+CODE_OF_CONDUCT.md
+COLLABORATION.md
+CONTRIBUTING.md
+Dockerfile
+FLEET_OPS.md
+GRAND_FLEET.md
+HF_PUSH_AUDIT_2026-11-05.md
+ISSUES_AND_REQUIRED_FIXES.md
+ISSUES_CATALOG_v4_2026-09-17.md
+LICENSE
+OrbitDeckVault/.obsidian/app.json
+OrbitDeckVault/10 Research/Constellation Fleet Specifications.md
+OrbitDeckVault/10 Research/Corrected Claims v2.md
+OrbitDeckVault/10 Research/Data Assets.md
+OrbitDeckVault/10 Research/Evidence Base.md
+OrbitDeckVault/10 Research/Global Landscape Report.md
+OrbitDeckVault/10 Research/India Market Snapshot.md
+OrbitDeckVault/10 Research/North America Scan (run 1).md
+OrbitDeckVault/10 Research/Space Weather & SAA Environment.md
+OrbitDeckVault/20 Concept Note/Concept Note v1 Extracts.md
+OrbitDeckVault/30 Competitors/Global Competitor Matrix.md
+OrbitDeckVault/30 Competitors/Slingshot Watch.md
+"OrbitDeckVault/40 Build/Build Plan \342\200\224 Technical.md"
+OrbitDeckVault/40 Build/Build Plan.md
+OrbitDeckVault/40 Build/CCSDS Telemetry Architecture.md
+OrbitDeckVault/40 Build/FOD Malfunction Rulebook.md
+OrbitDeckVault/40 Build/MCC Transformation 2026-09-18.md
+OrbitDeckVault/40 Build/OrbitDeck Implementation Specification.md
+"OrbitDeckVault/40 Build/OrbitDeck \342\200\224 Comprehensive System Analysis, Technical Remediation & Strategic Roadmap.md"
+OrbitDeckVault/50 Analysis/3D Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Advanced Features Roadmap 2026-09-05.md
+OrbitDeckVault/50 Analysis/Beyond the Brief 2026-09-05.md
+OrbitDeckVault/50 Analysis/Comprehensive Analysis 2026-09-05.md
+OrbitDeckVault/50 Analysis/Enhancement Recommendations 2026-09-05.md
+OrbitDeckVault/50 Analysis/Issue Catalog 2026-09-05.md
+OrbitDeckVault/50 Analysis/MCC Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Models Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/New Additions 2026-09-05.md
+OrbitDeckVault/50 Analysis/Scenarios Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Server Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Services Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Shared Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Sim Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/State Folder Audit 2026-09-23.md
+OrbitDeckVault/50 Analysis/Strategic Opportunities 2026-09-05.md
+OrbitDeckVault/50 Analysis/Verification & Testing Strategy 2026-09-05.md
+OrbitDeckVault/50 Analysis/Wave 51 Master Catalog 2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A1-worker-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A2-viewer-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A3-textures-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A4-perf-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A5-tests-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A6-environment-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A7-rig-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A8-gltf-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave52-A9-model-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave53-A3-mirror-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave53-A4-tle-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave53-A5-journal-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave53-A6-failover-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave54-M2-command-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave54-M3-panels-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave54-M5-e2e-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave54-M6-timeline-report-2026-09-24.md
+OrbitDeckVault/50 Analysis/Wave54-M8-seats-report-2026-09-24.md
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Console UI.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Data, Twin And ML.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Defect Register.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Doc Accuracy Register.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Governance And Fleet.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Server Gateway.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Shared Contracts.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 System Overview.md"
+"OrbitDeckVault/60 Codebase Map/Codebase Map \342\200\224 Testing And Gates.md"
+OrbitDeckVault/90 Archive/Archive Manifest.md
+OrbitDeckVault/90 Archive/apac_scan.json
+OrbitDeckVault/90 Archive/claim_verdicts.json
+OrbitDeckVault/90 Archive/europe_scan.json
+OrbitDeckVault/90 Archive/groundsegment_scan.json
+OrbitDeckVault/90 Archive/huggingface_scan.json
+OrbitDeckVault/90 Archive/india_deepdive.json
+OrbitDeckVault/90 Archive/northamerica_gapfill.json
+OrbitDeckVault/90 Archive/opssat_datasets_scan.json
+OrbitDeckVault/90 Archive/simtwin_scan.json
+OrbitDeckVault/90 Archive/xr_audit.json
+OrbitDeckVault/Home.md
+OrbitDeckVault/Index.md
+OrbitDeckVault/map-of-content/MOC - Analysis & Issues.md
+OrbitDeckVault/map-of-content/MOC - Anomaly Detection & ML.md
+OrbitDeckVault/map-of-content/MOC - Codebase Map.md
+OrbitDeckVault/map-of-content/MOC - Market & Competitors.md
+OrbitDeckVault/map-of-content/MOC - Mission Control Product.md
+OrbitDeckVault/map-of-content/MOC - Operations Docs.md
+OrbitDeck_Concept_Note.pdf
+PRIORITY_IMPLEMENTATION_PLAN.md
+README.md
+SECURITY.md
+SESSION_HANDOFF.md
+_archive/ADVANCED_FEATURES_2026-09-10.md
+_archive/COMPLETE_CODEBASE_INVENTORY.md
+_archive/COMPREHENSIVE_ANALYSIS_2026-09-17.md
+_archive/DATA_ML_SWEEP_2026-10-07.md
+_archive/DATA_ML_SWEEP_2026-10-08.md
+_archive/ENHANCEMENTS_AND_MODIFICATIONS.md
+_archive/FLEET_TASKS.md
+_archive/ISSUES_AND_FIXES.md
+_archive/ISSUES_CATALOG_2026-09-12.md
+_archive/MCC_FLEET.md
+_archive/ORBITDECK_READ_REPORT.md
+_archive/PROJECT_RATING.md
+_archive/SERVICES_HARDENING_REPORT.md
+_archive/SESSION_HANDOFF_FOLDERS.md
+_archive/STATION_B_TODO.md
+_archive/SWEEP_REPORT_SHARED-W.md
+_archive/WAVE1_TEAM_REPORT.md
+_archive/WAVE234_REPORT.md
+_w56_t2_ci_snippet.yml
+ax.md
+datasets/LICENSE_NOTE.md
+datasets/provenance.yaml
+deploy/nginx.conf
+docker-compose.yml
+docs/ARCHITECTURE_REDESIGN.md
+docs/STARTUP_LOOP_PROMPT.md
+docs/adoption-programme.md
+docs/builder-one-pager.md
+docs/competitive-research-2026-11-29.md
+docs/continuous-build/ENHANCEMENTS_FEATURES_AND_TESTING.md
+docs/continuous-build/health.json
+docs/g1-spacecraft-profile-spec.md
+docs/g2-fault-contribution-spec.md
+docs/installation.md
+docs/market-research.md
+docs/open-source-licenses.md
+docs/pricing.md
+docs/salient-features.md
+docs/senior-engineer-review-2026-12-01.md
+docs/startup-strategy.md
+docs/technical-stack.md
+docs/twin-srd-audit-2026-10-17.md
+outputs/ISSUES_CATALOG_v4_2026-09-17.md
+outputs/git-integrity-check.txt
+outputs/validate_issue_catalog.py
+renovate.json
+research/ENGINEERING-ASSESSMENT-2026-10-17.md
+research/FLEET_REPORTS_2026-10-17/03_vault-build-analysis.md
+research/FLEET_REPORTS_2026-10-17/09_models.md
+research/FLEET_REPORTS_2026-10-17/11_vault-competitors.md
+research/FLEET_REPORTS_2026-10-17/12_research-docs.md
+research/FOLDER-SWEEP-REPORT-2026-10-17-round1.md
+research/FOLDER-SWEEP-REPORT-2026-10-17.md
+research/GLOBAL_LANDSCAPE_REPORT.md
+research/README.md
+research/RESEARCH-PROMPT-v2.md
+research/RESEARCH_SWEEP_2026-10-17.md
+research/claim_verdicts.json
+research/giec-evidence-audit/FINDINGS-2026-10-16.md
+research/giec-evidence-audit/fields.yaml
+research/giec-evidence-audit/outline.yaml
+research/giec-evidence-audit/results/Benchmark_paper_doi.json
+research/giec-evidence-audit/results/Bruno_et_al_citation.json
+research/giec-evidence-audit/results/CyberRTS_new_entrant.json
+research/giec-evidence-audit/results/CyberRTS_reverified.json
+research/giec-evidence-audit/results/ESA-ADB_licence.json
+research/giec-evidence-audit/results/ESA-ADB_new_benchmark.json
+research/giec-evidence-audit/results/First_Orbit_depth_check.json
+research/giec-evidence-audit/results/Foundation_models_licence_sweep.json
+research/giec-evidence-audit/results/GMV_CGI_trainer.json
+research/giec-evidence-audit/results/India_onboarding_benchmark.json
+research/giec-evidence-audit/results/India_ops_cost.json
+research/giec-evidence-audit/results/Kayhan_product_suite.json
+research/giec-evidence-audit/results/Moirai_2.0_licence.json
+research/giec-evidence-audit/results/Moirai_licence.json
+research/giec-evidence-audit/results/NITE-STAR_contract.json
+research/giec-evidence-audit/results/NITE-STAR_task_orders.json
+research/giec-evidence-audit/results/Nominal_Systems_Zendir.json
+research/giec-evidence-audit/results/OPSSAT-AD_canonical_record.json
+research/giec-evidence-audit/results/Pricing_anchors.json
+research/giec-evidence-audit/results/Slingshot_SOIA_rebrand.json
+research/giec-evidence-audit/results/Slingshot_watch_recheck.json
+research/giec-evidence-audit/results/Slingshot_watch_triggers_2_to_5.json
+research/giec-evidence-audit/results/StartupTN_XR_challenge.json
+research/northamerica_scan.md
+research/result_1_Hugging_Face_satellite_spacecraft_teleme.json
+research/result_2_EUROPE_country-by-country_scan
+research/result_2_EUROPE_scan.json
+research/result_3_Public_spacecraft_telemetry_anomaly_data.json
+research/v2_result_1.json
+research/v2_result_2.json
+research/v2_result_3.json
+research/v2_result_7.json
+research/v2_result_8.json
+research/v2_result_9.json
+src/campaigns/pslv-c59.json
+src/campaigns/pslv-c59.yaml
+src/models/ml/__pycache__/convert_esaadb.cpython-314.pyc
+src/models/ml/__pycache__/train_on_real_data.cpython-314.pyc
+src/models/ml/convert_esaadb.py
+src/models/ml/detector_adcs.joblib
+src/models/ml/detector_power_eps.joblib
+src/models/ml/detector_sensor_solar.joblib
+src/models/ml/detector_thermal.joblib
+src/models/ml/mlMetadataHonesty.ts
+src/models/ml/onnx/detector_adcs.onnx
+src/models/ml/onnx/detector_power_eps.onnx
+src/models/ml/onnx/detector_sensor_solar.onnx
+src/models/ml/onnx/detector_thermal.onnx
+src/models/ml/test_convert_esaadb.py
+src/models/ml/test_convert_valuecolumn_bug.py
+src/models/ml/test_train_evaluation_preservation.py
+src/models/ml/test_train_nan_channel.py
+src/models/ml/test_train_nan_guard_extended.py
+src/models/ml/test_train_pipeline_helpers.py
+src/models/ml/train_on_real_data.py
+src/models/twin/CMakeLists.txt
+src/models/twin/README.md
+src/models/twin/orbitdeck_twin_model.cpp
+src/models/twin/orbitdeck_twin_model.h
+src/models/twin/parity_golden.txt
+src/models/twin/parity_golden_ts.txt
+src/models/twin/tools/ts_parity_dump.test.ts
+src/models/twin/tools/ts_parity_fallback.test.ts
+src/models/twin/tools/vitest.parity-dump.config.ts
+src/models/twin/verify_twin.cpp
+src/models/twin/verify_twin.exe
+src/scenarios/README.md
+src/scenarios/adcs/ADCS-RW-001.yaml
+src/scenarios/adcs/ADCS-ST-003.yaml
+src/scenarios/eps/EPS-BAT-002.yaml
+src/scenarios/propulsion/PROP-VALVE-004.yaml
+src/scenarios/validate_archival_packs.ts
+src/server/.env.example
+src/server/k6-load.js
+src/server/keys/.gitignore
+src/server/keys/README.md
+src/server/keys/rotate-keys.sh
+src/server/package-lock.json
+src/server/package.json
+src/server/src/aarIndex.ts
+src/server/src/auth.ts
+src/server/src/commercial/accounts.ts
+src/server/src/commercial/billing.ts
+src/server/src/commercial/entitlements.ts
+src/server/src/logger.ts
+src/server/src/observability.ts
+src/server/src/paths.ts
+src/server/src/persistence.ts
+src/server/src/rateLimiter.ts
+src/server/src/rateLimiting.ts
+src/server/src/roomAdmission.ts
+src/server/src/rooms/sessionStore.ts
+src/server/src/routes/commercial.ts
+src/server/src/routes/metrics.ts
+src/server/src/routes/telemetry.ts
+src/server/src/server.ts
+src/server/src/streams/liveStreams.ts
+src/server/src/streams/spaceWeatherParser.ts
+src/server/src/util.ts
+src/server/tests/aar.test.ts
+src/server/tests/aarHashOrderIndependence.test.ts
+src/server/tests/aarIndex.test.ts
+src/server/tests/aarIndexBootGuard.test.ts
+src/server/tests/aarIndexRetention.test.ts
+src/server/tests/aarIndexTrimTiebreak.test.ts
+src/server/tests/aarReadIndexed.test.ts
+src/server/tests/aarReadLimit.test.ts
+src/server/tests/aarSignedExport.test.ts
+src/server/tests/auth.test.ts
+src/server/tests/authNegative.test.ts
+src/server/tests/authorization.test.ts
+src/server/tests/commandVocabularyDepth.test.ts
+src/server/tests/commandVocabularyValidation.test.ts
+src/server/tests/commercialAccounts.test.ts
+src/server/tests/commercialAuditPagination.test.ts
+src/server/tests/commercialEntitlements.test.ts
+src/server/tests/commercialRoutes.test.ts
+src/server/tests/cspMediaSrc.test.ts
+src/server/tests/dataDirShipping.test.ts
+src/server/tests/esaAdbBeyondEof.test.ts
+src/server/tests/esaAdbIndex.test.ts
+src/server/tests/esaAdbIndexCache.test.ts
+src/server/tests/esaAdbReadFailure.test.ts
+src/server/tests/esaAdbTaxonomy.test.ts
+src/server/tests/f3Regression.test.ts
+src/server/tests/f5MintSignerDelegation.test.ts
+src/server/tests/faultNamesDepth.test.ts
+src/server/tests/federatedHydrationOrder.test.ts
+src/server/tests/federatedRounds.test.ts
+src/server/tests/federatedRoundsDepth.test.ts
+src/server/tests/federatedStorePersistence.test.ts
+src/server/tests/g4NamedTraineeSeats.test.ts
+src/server/tests/gateCodes.test.ts
+src/server/tests/hostRelay.test.ts
+src/server/tests/journalArchiveRetention.test.ts
+src/server/tests/journalByteCeiling.test.ts
+src/server/tests/journalChurnBudget.test.ts
+src/server/tests/journalPagination.test.ts
+src/server/tests/journalParamCaps.test.ts
+src/server/tests/journalSigning.test.ts
+src/server/tests/journalTamperEvidence.test.ts
+src/server/tests/journalTrustVerification.test.ts
+src/server/tests/jwt.test.ts
+src/server/tests/jwtSecretFailClosed.test.ts
+src/server/tests/k6ServerHardening.test.ts
+src/server/tests/liveStreams.test.ts
+src/server/tests/liveStreamsHardening.test.ts
+src/server/tests/metrics.test.ts
+src/server/tests/missionJournal.test.ts
+src/server/tests/mlMetadataHonesty.test.ts
+src/server/tests/noaaFetchDedup.test.ts
+src/server/tests/operatorCredentials.test.ts
+src/server/tests/persistenceDepth.test.ts
+src/server/tests/persistenceDurability.test.ts
+src/server/tests/prodTestSurface.test.ts
+src/server/tests/rateLimiter.test.ts
+src/server/tests/rateLimiterDepth.test.ts
+src/server/tests/rateLimiterRefundExpiry.test.ts
+src/server/tests/rateLimiterRefundWipeDefect.test.ts
+src/server/tests/redisReadThrough.test.ts
+src/server/tests/roomAdmission.test.ts
+src/server/tests/rooms.test.ts
+src/server/tests/rotateKeysOrdering.test.ts
+src/server/tests/rs256HalfPairGuard.test.ts
+src/server/tests/s2Hygiene.test.ts
+src/server/tests/scenarioPackErrorDisclosure.test.ts
+src/server/tests/scenarioPackValidationCache.test.ts
+src/server/tests/scenarioPacks.test.ts
+src/server/tests/scenarioSchemaDepth.test.ts
+src/server/tests/sec01OperatorIdSpoofing.test.ts
+src/server/tests/sec08LimiterPrune.test.ts
+src/server/tests/serverBootSmoke.test.ts
+src/server/tests/setup.ts
+src/server/tests/shutdownCheckpoint.test.ts
+src/server/tests/socketHandlers.test.ts
+src/server/tests/socketHandshakeMetrics.test.ts
+src/server/tests/spaceweatherFreshness.test.ts
+src/server/tests/streams.test.ts
+src/server/tests/streamsTleFleetDrift.test.ts
+src/server/tests/streamsTleMergeDefect.test.ts
+src/server/tests/successCriteria.test.ts
+src/server/tests/successCriteriaMalformedNumber.test.ts
+src/server/tests/successCriteriaWiring.test.ts
+src/server/tests/sweep24hDetach.test.ts
+src/server/tests/telecommandParamCaps.test.ts
+src/server/tests/telemetryPathDisclosure.test.ts
+src/server/tests/telemetryRateLimit.test.ts
+src/server/tests/telemetryRoutes.test.ts
+src/server/tests/tleChecksumEdgeCases.test.ts
+src/server/tests/tleRoute.test.ts
+src/server/tests/w53LeadServer.test.ts
+src/server/tests/w56FailoverCheckpoint.test.ts
+src/server/tests/w56JournalSigning.test.ts
+src/server/tests/w56JournalWal.test.ts
+src/server/tests/w56MetricsAuth.test.ts
+src/server/tests/w56RoomSeizure.test.ts
+src/server/tests/w59CheckpointRestore.test.ts
+src/server/tests/w59CommandVocabulary.test.ts
+src/server/tests/w59JournalResurrection.test.ts
+src/server/tests/walBounding.test.ts
+src/server/tests/wave13RoleGates.test.ts
+src/server/tests/wave1SharedContractGuards.test.ts
+src/server/tsconfig.json
+src/server/vitest.config.ts
+src/shared/aarCanonicalization.ts
+src/shared/commandVocabulary.ts
+src/shared/commandVocabularyValidation.ts
+src/shared/commercial.ts
+src/shared/faultNames.ts
+src/shared/federatedRounds.ts
+src/shared/fodThresholds.ts
+src/shared/missionJournal.ts
+src/shared/package.json
+src/shared/roomEvents.ts
+src/shared/scenarioSchema.ts
+src/shared/successCriteria.ts
+src/shared/successCriteriaWiring.ts
+src/shared/tleRegistry.ts
+src/shared/tsconfig.json
+src/vitest_web_out.txt
+src/web/.cov-report.mjs
+src/web/.fixfs.py
+src/web/.gitignore
+src/web/.oxlintrc.json
+src/web/.tmp-cov-C-json/coverage-final.json
+src/web/.trim.py
+src/web/ISSUES_AND_REQUIRED_FIXES.md
+src/web/OD-CERT-700000-TN26.pdf
+src/web/README.md
+src/web/covbase3d/coverage-summary.json
+src/web/docs/demo-script.md
+src/web/finalgate.txt
+src/web/g4.txt
+src/web/gate3.txt
+src/web/gate_build.txt
+src/web/gate_tsc.txt
+src/web/gate_vitest.txt
+src/web/index.html
+src/web/package-lock.json
+src/web/package.json
+src/web/playwright.config.ts
+src/web/public/favicon.svg
+src/web/public/fonts/jetbrains-mono-latin.woff2
+src/web/public/fonts/plus-jakarta-sans-latin.woff2
+src/web/public/fonts/space-grotesk-latin.woff2
+src/web/public/icons.svg
+src/web/public/manifest.webmanifest
+src/web/public/models/onnx/detector_adcs.onnx
+src/web/public/models/onnx/detector_power_eps.onnx
+src/web/public/models/onnx/detector_sensor_solar.onnx
+src/web/public/models/onnx/detector_thermal.onnx
+src/web/public/models/satellite/satellite-lod1.glb
+src/web/public/models/satellite/satellite.glb
+src/web/public/profiles/default.yaml
+src/web/public/profiles/example-cubesat.yaml
+src/web/public/robots.txt
+src/web/public/sitemap.xml
+src/web/public/textures/earth/earth_atmos_2048.jpg
+src/web/public/textures/earth/earth_clouds_2048.png
+src/web/public/textures/earth/earth_lights_2048.png
+src/web/public/textures/earth/earth_normal_2048.jpg
+src/web/public/textures/earth/earth_roughness_2048.jpg
+src/web/scripts/build-adoption.mjs
+src/web/scripts/build-limits-register.mjs
+src/web/scripts/export-satellite-lod1-glb.mjs
+src/web/scripts/optimize-satellite-glb.mjs
+src/web/scripts/vite-plugin-perf01-vendor-dynamic-import.ts
+src/web/src/App.tsx
+src/web/src/assets/hero.png
+src/web/src/assets/react.svg
+src/web/src/assets/vite.svg
+src/web/src/components/3d/CommandEchoLayer.test.tsx
+src/web/src/components/3d/CommandEchoLayer.tsx
+src/web/src/components/3d/ConstellationFleetView.test.tsx
+src/web/src/components/3d/ConstellationFleetView.tsx
+src/web/src/components/3d/FrameBudgetOverlay.tsx
+src/web/src/components/3d/GroundStationBeams.tsx
+src/web/src/components/3d/GroundStationCones.test.tsx
+src/web/src/components/3d/GroundStationCones.tsx
+src/web/src/components/3d/GuidanceVectors.test.tsx
+src/web/src/components/3d/GuidanceVectors.tsx
+src/web/src/components/3d/GuidanceVectorsSun.test.ts
+src/web/src/components/3d/OrbitalMotionRig.frame.test.tsx
+src/web/src/components/3d/OrbitalMotionRig.tsx
+src/web/src/components/3d/README.md
+src/web/src/components/3d/RealisticSpaceEnvironment.lvlhRoll.test.tsx
+src/web/src/components/3d/RealisticSpaceEnvironment.ringTilt.test.tsx
+src/web/src/components/3d/RealisticSpaceEnvironment.tsx
+src/web/src/components/3d/Satellite3DViewerR3F.keymap.test.tsx
+src/web/src/components/3d/Satellite3DViewerR3F.tsx
+src/web/src/components/3d/SatelliteModel.seam.test.tsx
+src/web/src/components/3d/SatelliteModel.tsx
+src/web/src/components/3d/SatelliteModelGLTF.tsx
+src/web/src/components/3d/ViewerContext.tsx
+src/web/src/components/3d/commandEchoPool.test.ts
+src/web/src/components/3d/commandEchoPool.ts
+src/web/src/components/3d/constellationFleetMath.test.ts
+src/web/src/components/3d/constellationFleetMath.ts
+src/web/src/components/3d/earthFrameLoopContract.test.ts
+src/web/src/components/3d/earthFrameMath.test.ts
+src/web/src/components/3d/earthFrameMath.ts
+src/web/src/components/3d/earthNoiseSeedParity.test.ts
+src/web/src/components/3d/frameStatsStore.ts
+src/web/src/components/3d/frameStatsWindow.test.ts
+src/web/src/components/3d/gpuCapabilities.test.ts
+src/web/src/components/3d/gpuCapabilities.ts
+src/web/src/components/3d/groundStationConeGeometry.ts
+src/web/src/components/3d/groundStationFootprint.test.ts
+src/web/src/components/3d/groundStationFootprint.ts
+src/web/src/components/3d/guidanceVectorMath.ts
+src/web/src/components/3d/orbitalMotionPhase.test.ts
+src/web/src/components/3d/orbitalMotionPhase.ts
+src/web/src/components/3d/proceduralTextures.earth.ts
+src/web/src/components/3d/proceduralTextures.test.ts
+src/web/src/components/3d/proceduralTextures.ts
+src/web/src/components/3d/proceduralTextures.worker.ts
+src/web/src/components/3d/proceduralTexturesWorker.test.ts
+src/web/src/components/3d/proceduralTexturesWorker.ts
+src/web/src/components/3d/proceduralTexturesWorkerHarness.test.ts
+src/web/src/components/3d/qualityTiers.ts
+src/web/src/components/3d/r3fHostConfig.test.ts
+src/web/src/components/3d/r3fHostConfigPlacement.test.tsx
+src/web/src/components/3d/satelliteGltfPipeline.ts
+src/web/src/components/3d/satelliteModelFrameContract.test.ts
+src/web/src/components/3d/satelliteModelMath.test.ts
+src/web/src/components/3d/satelliteModelMath.ts
+src/web/src/components/3d/sceneSunState.test.ts
+src/web/src/components/3d/sceneSunState.ts
+src/web/src/components/3d/spatialSeatModel.test.ts
+src/web/src/components/3d/spatialSeatModel.ts
+src/web/src/components/3d/thermalPalette.test.ts
+src/web/src/components/3d/thermalPalette.ts
+src/web/src/components/3d/tuning.ts
+src/web/src/components/3d/viewerContexts.test.tsx
+src/web/src/components/3d/viewerContexts.ts
+src/web/src/components/3d/viewerKeymap.test.ts
+src/web/src/components/3d/viewerKeymap.ts
+src/web/src/components/ErrorBoundary.tsx
+src/web/src/components/ErrorBoundary/RouteErrorBoundary.tsx
+src/web/src/components/ErrorBoundary/errorBoundary.test.tsx
+src/web/src/components/aar/AfterActionReviewModal.test.tsx
+src/web/src/components/aar/AfterActionReviewModal.tsx
+src/web/src/components/aar/QualificationCertificateModal.test.tsx
+src/web/src/components/aar/QualificationCertificateModal.tsx
+src/web/src/components/aar/aarEvaluatorObservations.ts
+src/web/src/components/aar/aarHonestyParity.test.tsx
+src/web/src/components/aar/certificateHash.ts
+src/web/src/components/adoption/AdoptionWorkspace.tsx
+src/web/src/components/adoption/FmecaMappingModal.tsx
+src/web/src/components/adoption/adoptionContent.ts
+src/web/src/components/adoption/adoptionProgramme.test.tsx
+src/web/src/components/adoption/adoptionSectionRouting.test.tsx
+src/web/src/components/adoption/markdown.tsx
+src/web/src/components/adoption/markdownParse.ts
+src/web/src/components/ai/AICoPilotModal.test.tsx
+src/web/src/components/ai/AICoPilotModal.tsx
+src/web/src/components/ai/AICoPilotModal.w68.test.tsx
+src/web/src/components/campaign/CampaignRunner.test.tsx
+src/web/src/components/campaign/CampaignRunner.tsx
+src/web/src/components/ccsds/CCSDSPacketInspectorModal.crcfail.test.tsx
+src/web/src/components/ccsds/CCSDSPacketInspectorModal.frame.test.tsx
+src/web/src/components/ccsds/CCSDSPacketInspectorModal.test.tsx
+src/web/src/components/ccsds/CCSDSPacketInspectorModal.thresholds.test.tsx
+src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx
+src/web/src/components/ccsds/ccsdsFrameRules.ts
+src/web/src/components/commercial/PlanBadge.tsx
+src/web/src/components/commercial/PricingModal.tsx
+src/web/src/components/commercial/planBadge.test.tsx
+src/web/src/components/commercial/pricingSurface.test.tsx
+src/web/src/components/console/OrbitGroundTrackMap.test.ts
+src/web/src/components/console/OrbitGroundTrackMap.test.tsx
+src/web/src/components/console/OrbitGroundTrackMap.tsx
+src/web/src/components/console/ReactionWheelChart.test.tsx
+src/web/src/components/console/ReactionWheelChart.tsx
+src/web/src/components/console/ReactionWheelSparkline.test.tsx
+src/web/src/components/console/ReactionWheelSparkline.tsx
+src/web/src/components/console/TelemetryDashboard.test.tsx
+src/web/src/components/console/TelemetryDashboard.tsx
+src/web/src/components/console/TelemetryDashboardA11y.test.tsx
+src/web/src/components/console/groundTrackPolyline.ts
+src/web/src/components/console/groundTrackProjection.test.ts
+src/web/src/components/d43ModalChromeContract.test.tsx
+src/web/src/components/debrief/MissionDebriefModal.chartIntegrity.test.tsx
+src/web/src/components/debrief/MissionDebriefModal.debrief1.test.tsx
+src/web/src/components/debrief/MissionDebriefModal.test.tsx
+src/web/src/components/debrief/MissionDebriefModal.tsx
+src/web/src/components/debrief/MissionDebriefModal.w59.test.tsx
+src/web/src/components/dialogSemantics.test.tsx
+src/web/src/components/fdir/FDIRChecklistPanel.tsx
+src/web/src/components/fdir/FDIRChecklistPanel.w59.test.tsx
+src/web/src/components/fdir/subsystemHealth.nan.test.ts
+src/web/src/components/fdir/subsystemHealth.ts
+src/web/src/components/fleet/ConstellationFleetView.nan.test.tsx
+src/web/src/components/fleet/ConstellationFleetView.test.tsx
+src/web/src/components/fleet/ConstellationFleetView.tsx
+src/web/src/components/fleet/fleetSelectors.test.ts
+src/web/src/components/fleet/fleetSelectors.ts
+src/web/src/components/fod/FlightOpsRulebookModal.test.tsx
+src/web/src/components/fod/FlightOpsRulebookModal.tsx
+src/web/src/components/fod/FlightOpsRulebookModal.w68.test.tsx
+src/web/src/components/instructor/InstructorControlPanel.test.tsx
+src/web/src/components/instructor/InstructorControlPanel.tsx
+src/web/src/components/landing/FaultRehearsalPreview.test.tsx
+src/web/src/components/landing/FaultRehearsalPreview.tsx
+src/web/src/components/landing/LandingView.test.tsx
+src/web/src/components/landing/LandingView.tsx
+src/web/src/components/landing/LandingViewActTwoLazy.src.test.tsx
+src/web/src/components/landing/landingMedia.ts
+src/web/src/components/landing/viewRouting.test.ts
+src/web/src/components/landing/viewRouting.ts
+src/web/src/components/layout/ColdEntryBanner.test.tsx
+src/web/src/components/layout/ColdEntryBanner.tsx
+src/web/src/components/layout/MissionHeader.tsx
+src/web/src/components/layout/MissionHeaderWorkspaceGrid.test.tsx
+src/web/src/components/layout/Modal.test.tsx
+src/web/src/components/layout/Modal.tsx
+src/web/src/components/layout/ModalChrome.tsx
+src/web/src/components/layout/ModalLayer.tsx
+src/web/src/components/layout/VoiceIOButton.test.tsx
+src/web/src/components/layout/VoiceIOButton.tsx
+src/web/src/components/layout/WorkspaceGrid.tsx
+src/web/src/components/layout/WorkspaceGridUplinkRouting.test.tsx
+src/web/src/components/layout/modalFocusTrap.ts
+src/web/src/components/layout/modalLayerRegistry.test.tsx
+src/web/src/components/layout/modalRegistry.tsx
+src/web/src/components/live/RealDataStreamingModal.test.tsx
+src/web/src/components/live/RealDataStreamingModal.tsx
+src/web/src/components/live/RealDataStreamingModal.w59.test.tsx
+src/web/src/components/live/opssatDoiConvention.test.ts
+src/web/src/components/mathworks/SimulinkModelViewerModal.download.test.tsx
+src/web/src/components/mathworks/SimulinkModelViewerModal.test.tsx
+src/web/src/components/mathworks/SimulinkModelViewerModal.tsx
+src/web/src/components/mcc/AlarmHistoryModal.test.tsx
+src/web/src/components/mcc/AlarmHistoryModal.tsx
+src/web/src/components/mcc/CommandConsole.test.tsx
+src/web/src/components/mcc/CommandConsole.tsx
+src/web/src/components/mcc/ConsoleLayout.test.tsx
+src/web/src/components/mcc/ConsoleLayout.tsx
+src/web/src/components/mcc/ConsoleLayoutAltitude.test.tsx
+src/web/src/components/mcc/GoNoGoPoll.test.tsx
+src/web/src/components/mcc/GoNoGoPoll.tsx
+src/web/src/components/mcc/GroundTrackWall.test.tsx
+src/web/src/components/mcc/GroundTrackWall.tsx
+src/web/src/components/mcc/LaunchSequencer.test.tsx
+src/web/src/components/mcc/LaunchSequencer.tsx
+src/web/src/components/mcc/MasterAlarmPanel.test.tsx
+src/web/src/components/mcc/MasterAlarmPanel.tsx
+src/web/src/components/mcc/MccWorkspace.test.tsx
+src/web/src/components/mcc/MccWorkspace.tsx
+src/web/src/components/mcc/MissionTimeline.component.test.tsx
+src/web/src/components/mcc/MissionTimeline.test.ts
+src/web/src/components/mcc/MissionTimeline.tsx
+src/web/src/components/mcc/PassLutTable.test.tsx
+src/web/src/components/mcc/PassLutTable.tsx
+src/web/src/components/mcc/StackedStripPanel.test.tsx
+src/web/src/components/mcc/StackedStripPanel.tsx
+src/web/src/components/mcc/StripAnnotationLayer.test.tsx
+src/web/src/components/mcc/StripAnnotationLayer.tsx
+src/web/src/components/mcc/StripChart.test.tsx
+src/web/src/components/mcc/StripChart.tsx
+src/web/src/components/mcc/SubsystemStrip.recording.test.tsx
+src/web/src/components/mcc/SubsystemStrip.test.tsx
+src/web/src/components/mcc/SubsystemStrip.tsx
+src/web/src/components/mcc/TeletypeWindow.test.tsx
+src/web/src/components/mcc/TeletypeWindow.tsx
+src/web/src/components/mcc/TrendRecorder.test.tsx
+src/web/src/components/mcc/TrendRecorder.tsx
+src/web/src/components/mcc/TrendRecorderPanel.test.tsx
+src/web/src/components/mcc/VideoWall.test.tsx
+src/web/src/components/mcc/VideoWall.tsx
+src/web/src/components/mcc/VoiceLoop.test.tsx
+src/web/src/components/mcc/VoiceLoop.tsx
+src/web/src/components/mcc/WindowFrame.test.tsx
+src/web/src/components/mcc/WindowFrame.tsx
+src/web/src/components/mcc/WindowManagerShell.chrome.test.tsx
+src/web/src/components/mcc/WindowManagerShell.focus.test.tsx
+src/web/src/components/mcc/WindowManagerShell.test.ts
+src/web/src/components/mcc/WindowManagerShell.tsx
+src/web/src/components/mcc/alarmAnnounce.test.ts
+src/web/src/components/mcc/alarmAnnounce.ts
+src/web/src/components/mcc/alarmHistory.test.ts
+src/web/src/components/mcc/alarmHistory.ts
+src/web/src/components/mcc/alarmLogic.test.ts
+src/web/src/components/mcc/alarmLogic.ts
+src/web/src/components/mcc/annotationPointY.test.ts
+src/web/src/components/mcc/annotationPointY.ts
+src/web/src/components/mcc/commandConsoleLogic.test.ts
+src/web/src/components/mcc/commandConsoleLogic.ts
+src/web/src/components/mcc/consolePositions.test.ts
+src/web/src/components/mcc/consolePositions.ts
+src/web/src/components/mcc/defaultPollConsoles.test.ts
+src/web/src/components/mcc/defaultPollConsoles.ts
+src/web/src/components/mcc/flyoutFocus.test.ts
+src/web/src/components/mcc/flyoutFocus.ts
+src/web/src/components/mcc/groundWallMath.test.ts
+src/web/src/components/mcc/groundWallMath.ts
+src/web/src/components/mcc/keyboardFocusTarget.ts
+src/web/src/components/mcc/launchGoNoGoCorrelation.test.ts
+src/web/src/components/mcc/launchGoNoGoCorrelation.ts
+src/web/src/components/mcc/launchSequence.test.ts
+src/web/src/components/mcc/launchSequence.ts
+src/web/src/components/mcc/mccReactHygiene.test.tsx
+src/web/src/components/mcc/mccWorkspaceAria.test.tsx
+src/web/src/components/mcc/missionClockFormat.test.ts
+src/web/src/components/mcc/missionClockFormat.ts
+src/web/src/components/mcc/ownedSweepClock.test.ts
+src/web/src/components/mcc/ownedSweepClock.ts
+src/web/src/components/mcc/panelRegistry.ts
+src/web/src/components/mcc/panelSampling.test.ts
+src/web/src/components/mcc/panelSampling.ts
+src/web/src/components/mcc/seatOccupancy.test.ts
+src/web/src/components/mcc/seatOccupancy.ts
+src/web/src/components/mcc/stackedStripPanelLogic.ts
+src/web/src/components/mcc/stripChartLapBreak.test.ts
+src/web/src/components/mcc/stripChartWrapBreak.ts
+src/web/src/components/mcc/stripMath.test.ts
+src/web/src/components/mcc/stripMath.ts
+src/web/src/components/mcc/stripPaperCache.test.ts
+src/web/src/components/mcc/stripPaperCache.ts
+src/web/src/components/mcc/subSatPoint.ts
+src/web/src/components/mcc/teletypeLog.test.ts
+src/web/src/components/mcc/teletypeLog.ts
+src/web/src/components/mcc/timelineMath.test.ts
+src/web/src/components/mcc/timelineMath.ts
+src/web/src/components/mcc/trendRecorder.test.ts
+src/web/src/components/mcc/ttyExport.test.ts
+src/web/src/components/mcc/ttyExport.ts
+src/web/src/components/mcc/voiceLoopLogic.test.ts
+src/web/src/components/mcc/voiceLoopLogic.ts
+src/web/src/components/mcc/voiceUplink.tsx
+src/web/src/components/mcc/windowUiMath.test.ts
+src/web/src/components/mcc/windowUiMath.ts
+src/web/src/components/mccPaletteContract.test.ts
+src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx
+src/web/src/components/ml/MLAnomalyMonitorModal.tsx
+src/web/src/components/multiplayer/MultiplayerRoomModal.test.tsx
+src/web/src/components/multiplayer/MultiplayerRoomModal.tsx
+src/web/src/components/multiplayer/MultiplayerRoomModal.w59.test.tsx
+src/web/src/components/multiplayer/MultiplayerRoomModal.w68.test.tsx
+src/web/src/components/pilot/PilotReport.test.tsx
+src/web/src/components/pilot/PilotReport.tsx
+src/web/src/components/pilot/PilotReportModal.test.tsx
+src/web/src/components/pilot/PilotReportModal.tsx
+src/web/src/components/replay/RecordingImportButton.tsx
+src/web/src/components/replay/TelemetryReplayBar.lifecycle.test.tsx
+src/web/src/components/replay/TelemetryReplayBar.recordingClock.test.tsx
+src/web/src/components/replay/TelemetryReplayBar.tsx
+src/web/src/components/scenarios/ScenarioAuthoringModal.copy.test.tsx
+src/web/src/components/scenarios/ScenarioAuthoringModal.test.tsx
+src/web/src/components/scenarios/ScenarioAuthoringModal.tsx
+src/web/src/components/scenarios/ScenarioAuthoringModal.w59.test.tsx
+src/web/src/components/spaceweather/SpaceWeatherHUDModal.lane4.test.tsx
+src/web/src/components/spaceweather/SpaceWeatherHUDModal.tsx
+src/web/src/components/spaceweather/SpaceWeatherHUDModal.w59.test.tsx
+src/web/src/components/theater/MissionTheaterModal.chainverdict.test.tsx
+src/web/src/components/theater/MissionTheaterModal.chartIntegrity.test.tsx
+src/web/src/components/theater/MissionTheaterModal.load.test.tsx
+src/web/src/components/theater/MissionTheaterModal.test.tsx
+src/web/src/components/theater/MissionTheaterModal.tsx
+src/web/src/components/ui/ConsoleButton.tsx
+src/web/src/components/ui/SeverityChip.tsx
+src/web/src/components/ui/uiPrimitives.test.tsx
+src/web/src/components/w59SmallFolders.test.tsx
+src/web/src/data/adoption/adoptionRegistry.ts
+src/web/src/data/adoption/content/__limits__.md
+src/web/src/data/adoption/content/aar-post-anomaly.md
+src/web/src/data/adoption/content/accessibility-classroom.md
+src/web/src/data/adoption/content/assessment-grading.md
+src/web/src/data/adoption/content/builder-one-pager.md
+src/web/src/data/adoption/content/capstone-cubesat.md
+src/web/src/data/adoption/content/ccsds-integration.md
+src/web/src/data/adoption/content/connect-your-telemetry.md
+src/web/src/data/adoption/content/contribute-and-support.md
+src/web/src/data/adoption/content/counterfactual-mishap.md
+src/web/src/data/adoption/content/course-labs.md
+src/web/src/data/adoption/content/curriculum-integration.md
+src/web/src/data/adoption/content/digital-twin-library.md
+src/web/src/data/adoption/content/fault-taxonomy-mapping.md
+src/web/src/data/adoption/content/federated-across-teams.md
+src/web/src/data/adoption/content/fmeca-to-scenario.md
+src/web/src/data/adoption/content/instructor-authoring.md
+src/web/src/data/adoption/content/integration-with-existing-mcs.md
+src/web/src/data/adoption/content/lab-deployment.md
+src/web/src/data/adoption/content/leop-campaign-rehearsal.md
+src/web/src/data/adoption/content/licensing-costs.md
+src/web/src/data/adoption/content/manifest.json
+src/web/src/data/adoption/content/mission-theater-audit.md
+src/web/src/data/adoption/content/ml-on-your-telemetry.md
+src/web/src/data/adoption/content/multiseat-classroom.md
+src/web/src/data/adoption/content/orbit-groundstation-config.md
+src/web/src/data/adoption/content/security-procurement.md
+src/web/src/data/adoption/content/student-data-privacy.md
+src/web/src/data/adoption/content/team-adoption-roadmap.md
+src/web/src/data/adoption/content/thesis-research.md
+src/web/src/data/adoption/content/what-orbitdeck-is-not.md
+src/web/src/data/adoption/content/why-adopt.md
+src/web/src/data/adoption/content/workstation-classroom.md
+src/web/src/data/channelCatalog.test.ts
+src/web/src/data/channelCatalog.ts
+src/web/src/data/channelExtractorContract.test.ts
+src/web/src/data/channelExtractorReturnContract.test.ts
+src/web/src/data/channelResolver.ts
+src/web/src/data/fmecaMapping.ts
+src/web/src/data/geoDataIntegrity.test.ts
+src/web/src/data/groundStations.freeze.test.ts
+src/web/src/data/groundStations.ts
+src/web/src/data/mccCoastlines.test.ts
+src/web/src/data/mccCoastlines.ts
+src/web/src/data/mlTrainedModelsMetadata.json
+src/web/src/data/mlTrainedModelsMetadata.json.integrity.test.ts
+src/web/src/data/profileLoader.ts
+src/web/src/data/pslv-c59.integrity.test.ts
+src/web/src/data/pslv-c59.json
+src/web/src/data/sampleAarRecord.ts
+src/web/src/data/spacecraftProfile.ts
+src/web/src/data/subsystems.ts
+src/web/src/data/telemetryRecording.ts
+src/web/src/hooks/useMissionClock.test.tsx
+src/web/src/hooks/useMissionClock.ts
+src/web/src/hooks/usePollSequencer.test.tsx
+src/web/src/hooks/usePollSequencer.ts
+src/web/src/hooks/useSatelliteState.test.tsx
+src/web/src/hooks/useSatelliteState.ts
+src/web/src/hooks/useSeatOccupancy.test.tsx
+src/web/src/hooks/useSeatOccupancy.ts
+src/web/src/hooks/useTrendRecorder.test.tsx
+src/web/src/hooks/useTrendRecorder.ts
+src/web/src/index.css
+src/web/src/lib/cn.test.ts
+src/web/src/lib/cn.ts
+src/web/src/main.tsx
+src/web/src/scenarios/campaignOrchestrator.test.ts
+src/web/src/scenarios/campaignOrchestrator.ts
+src/web/src/scenarios/epsStPackCriteria.test.ts
+src/web/src/scenarios/faultModels.ts
+src/web/src/scenarios/faultModelsEffect.test.ts
+src/web/src/scenarios/faultRouting.test.ts
+src/web/src/scenarios/faultRouting.ts
+src/web/src/scenarios/library/01_ADCS-RW-001.yaml
+src/web/src/scenarios/library/02_EPS-BAT-002.yaml
+src/web/src/scenarios/library/03_ADCS-ST-003.yaml
+src/web/src/scenarios/library/04_PROP-VALVE-004.yaml
+src/web/src/scenarios/library/05_EPS-SHED-005.yaml
+src/web/src/scenarios/library/06_ADCS-RW-006.yaml
+src/web/src/scenarios/library/07_PROP-PURGE-007.yaml
+src/web/src/scenarios/library/08_ADCS-ST-008.yaml
+src/web/src/scenarios/library/09_EPS-CELL-009.yaml
+src/web/src/scenarios/library/10_ADCS-FOD-010.yaml
+src/web/src/scenarios/loader.test.ts
+src/web/src/scenarios/loader.ts
+src/web/src/scenarios/propPackCriteria.test.ts
+src/web/src/scenarios/scenario.schema.json
+src/web/src/scenarios/scenarioLibrary.ts
+src/web/src/scenarios/scoring.ts
+src/web/src/scenarios/sensorRailDropout.test.ts
+src/web/src/services/aarHistory.ts
+src/web/src/services/aarPersist.ts
+src/web/src/services/apiAuth.deadline.test.ts
+src/web/src/services/apiAuth.latch.test.ts
+src/web/src/services/apiAuth.test.ts
+src/web/src/services/apiAuth.ts
+src/web/src/services/commercialService.test.ts
+src/web/src/services/commercialService.ts
+src/web/src/services/federatedLearningService.test.ts
+src/web/src/services/federatedLearningService.ts
+src/web/src/services/httpDeadline.test.ts
+src/web/src/services/httpDeadline.ts
+src/web/src/services/liveTelemetryService.esaAdb.test.ts
+src/web/src/services/liveTelemetryService.outage.test.ts
+src/web/src/services/liveTelemetryService.ts
+src/web/src/services/mlAnomalyDetectorService.ts
+src/web/src/services/mlInference.worker.ts
+src/web/src/services/mlWorkerProtocol.ts
+src/web/src/services/saraswatiToolUseService.test.ts
+src/web/src/services/saraswatiToolUseService.ts
+src/web/src/services/scenarioPackService.packs.test.ts
+src/web/src/services/scenarioPackService.ts
+src/web/src/services/socketService.joinFailure.test.ts
+src/web/src/services/socketService.test.ts
+src/web/src/services/socketService.ts
+src/web/src/services/telemetryExport.test.ts
+src/web/src/services/telemetryExport.ts
+src/web/src/services/voiceIOOwnedUtterances.test.ts
+src/web/src/services/voiceIOService.test.ts
+src/web/src/services/voiceIOService.ts
+src/web/src/sim/batteryTopology.test.ts
+src/web/src/sim/branchSimulator.test.ts
+src/web/src/sim/branchSimulator.ts
+src/web/src/sim/checkpointContract.test.ts
+src/web/src/sim/eclipseEpochDoy.test.ts
+src/web/src/sim/fallbackOrbitModel.test.ts
+src/web/src/sim/groundStationSeed.test.ts
+src/web/src/sim/groundStationSeed.ts
+src/web/src/sim/healthPenaltyTruth.test.ts
+src/web/src/sim/orbitPropagator.test.ts
+src/web/src/sim/orbitPropagator.ts
+src/web/src/sim/packFlightTest.test.ts
+src/web/src/sim/packFlightTest.ts
+src/web/src/sim/physics.worker.test.ts
+src/web/src/sim/physics.worker.ts
+src/web/src/sim/physicsEngine.lane4.test.ts
+src/web/src/sim/physicsEngine.test.ts
+src/web/src/sim/physicsEngine.ts
+src/web/src/sim/physicsTickCloneBudget.test.ts
+src/web/src/sim/propulsionRecovery.test.ts
+src/web/src/sim/recoveryTailRestore.test.ts
+src/web/src/sim/rw2DebounceWindow.test.ts
+src/web/src/sim/spacecraftModels.ts
+src/web/src/sim/starTrackerRecovery.test.ts
+src/web/src/sim/twinCheckpointEpoch.test.ts
+src/web/src/sim/twinTransport.test.ts
+src/web/src/sim/twinTransport.ts
+src/web/src/state/en6FollowerFrameContract.test.ts
+src/web/src/state/missionClock.publish.test.ts
+src/web/src/state/missionClock.test.ts
+src/web/src/state/missionClock.ts
+src/web/src/state/modalStore.test.ts
+src/web/src/state/modalStore.ts
+src/web/src/state/pollSequencer.test.ts
+src/web/src/state/pollSequencer.ts
+src/web/src/state/recordingStore.ts
+src/web/src/state/snapshotStability.test.ts
+src/web/src/state/telemetryStore.lane4.test.ts
+src/web/src/state/telemetryStore.polling.test.ts
+src/web/src/state/telemetryStore.test.ts
+src/web/src/state/telemetryStore.ts
+src/web/src/state/trendRecorder.test.ts
+src/web/src/state/trendRecorder.ts
+src/web/src/state/twinStore.aarIntegrity.test.ts
+src/web/src/state/twinStore.boot.test.ts
+src/web/src/state/twinStore.commandVocabulary.test.ts
+src/web/src/state/twinStore.staleRefs.test.ts
+src/web/src/state/twinStore.ts
+src/web/src/state/twinStoreHooks.stability.test.tsx
+src/web/src/state/twinStoreHooks.test.tsx
+src/web/src/state/twinStoreHooks.ts
+src/web/src/state/windowManager.test.ts
+src/web/src/state/windowManager.ts
+src/web/src/types/channels.ts
+src/web/src/types/console.ts
+src/web/src/types/react-three-fiber-internal.d.ts
+src/web/src/types/replay.ts
+src/web/src/types/satellite.ts
+src/web/src/types/satelliteTypes.test.ts
+src/web/src/utils/audioManager.test.ts
+src/web/src/utils/audioManager.ts
+src/web/src/utils/audioSynthesis.test.ts
+src/web/src/utils/groundPassPlanner.test.ts
+src/web/src/utils/groundPassPlanner.ts
+src/web/src/utils/groundTrack.test.ts
+src/web/src/utils/groundTrack.ts
+src/web/src/utils/mccTones.audio.test.ts
+src/web/src/utils/mccTones.test.ts
+src/web/src/utils/mccTones.ts
+src/web/src/utils/mccTrack.test.ts
+src/web/src/utils/mccTrack.ts
+src/web/src/utils/orbitalGeometry.test.ts
+src/web/src/utils/orbitalGeometry.ts
+src/web/src/utils/passLut.test.ts
+src/web/src/utils/passLut.ts
+src/web/src/utils/sunGeometry.test.ts
+src/web/src/utils/sunGeometry.ts
+src/web/src/utils/telemetryRingBuffer.test.ts
+src/web/src/utils/telemetryRingBuffer.ts
+src/web/src/utils/toast.test.ts
+src/web/src/utils/toast.ts
+src/web/src/utils/webxrManager.test.ts
+src/web/src/utils/webxrManager.ts
+src/web/src/utils/webxrVoiceCommands.test.ts
+src/web/tests/e2e/_fixtures.ts
+src/web/tests/e2e/campaign-runner.spec.ts
+src/web/tests/e2e/fdir.spec.ts
+src/web/tests/e2e/launch-sequencer-e2e.spec.ts
+src/web/tests/e2e/mcc-keyboard.spec.ts
+src/web/tests/e2e/mcc-view.spec.ts
+src/web/tests/e2e/mcc-visual-regression.spec.ts
+src/web/tests/e2e/mission-timeline.spec.ts
+src/web/tests/e2e/perf.spec.ts
+src/web/tests/e2e/remount-soak.spec.ts
+src/web/tests/e2e/scenario-authoring.spec.ts
+src/web/tests/e2e/strip-motion.spec.ts
+src/web/tests/e2e/trend-recorder.spec.ts
+src/web/tests/e2e/video-wall.spec.ts
+src/web/tests/e2e/visual-regression.spec.ts
+src/web/tests/e2e/wm-toggle.spec.ts
+src/web/tests/helpers/r3fHarness.ts
+src/web/tests/helpers/r3fHostConfig.ts
+src/web/tests/helpers/workerHarness.ts
+src/web/tests/setup.ts
+src/web/tests/unit/3dScene.test.ts
+src/web/tests/unit/__vacuityProbe.mjs
+src/web/tests/unit/aarObservations.test.ts
+src/web/tests/unit/aarPersist.test.ts
+src/web/tests/unit/adcsFaultTripThreshold.test.ts
+src/web/tests/unit/adoptionCitations.test.ts
+src/web/tests/unit/adoptionContentDrift.test.ts
+src/web/tests/unit/apiAuth.test.ts
+src/web/tests/unit/archivalPropPackSatisfiable.test.ts
+src/web/tests/unit/archivalScenarioValidation.test.ts
+src/web/tests/unit/archivalValidatorNegative.test.ts
+src/web/tests/unit/audioManager.test.ts
+src/web/tests/unit/audioWebxrLogic.test.ts
+src/web/tests/unit/branchSimulator.test.ts
+src/web/tests/unit/campaignOrchestrator.test.ts
+src/web/tests/unit/campaignYamlParity.test.ts
+src/web/tests/unit/ccsds.test.ts
+src/web/tests/unit/ccsdsSequence.test.ts
+src/web/tests/unit/certificateHash.test.ts
+src/web/tests/unit/certificateHashAgreement.test.ts
+src/web/tests/unit/coldEntryBanner.test.tsx
+src/web/tests/unit/commandEchoLayer.test.ts
+src/web/tests/unit/commandVocabulary.test.ts
+src/web/tests/unit/consolePositionsDocumented.test.ts
+src/web/tests/unit/dataModelFieldParity.test.ts
+src/web/tests/unit/determinismRun.test.ts
+src/web/tests/unit/exampleCubesatProfile.test.ts
+src/web/tests/unit/f2RenderBacklog.test.ts
+src/web/tests/unit/faultParameterContract.test.ts
+src/web/tests/unit/faultRouting.test.ts
+src/web/tests/unit/fdirChecklistCompletion.test.tsx
+src/web/tests/unit/federatedDimensionOrder.test.ts
+src/web/tests/unit/federatedLearningService.test.ts
+src/web/tests/unit/federatedRounds.test.ts
+src/web/tests/unit/fmecaMapping.test.ts
+src/web/tests/unit/fodPhysicsBehavior.test.ts
+src/web/tests/unit/fodThresholdPhysicsContract.test.ts
+src/web/tests/unit/fodThresholds.test.ts
+src/web/tests/unit/frameBudgetChip.a11y.test.tsx
+src/web/tests/unit/frameBudgetOverlay.test.ts
+src/web/tests/unit/g1SpacecraftProfile.test.ts
+src/web/tests/unit/g2FaultContribution.test.ts
+src/web/tests/unit/g2FaultGate.test.tsx
+src/web/tests/unit/gltfPipeline.test.ts
+src/web/tests/unit/gpuCapabilities.test.ts
+src/web/tests/unit/groundPassPlanner.test.ts
+src/web/tests/unit/groundStationCones.test.ts
+src/web/tests/unit/groundStations.test.ts
+src/web/tests/unit/groundTrack.test.ts
+src/web/tests/unit/groundWallCommandMediumAudit.test.ts
+src/web/tests/unit/libraryPacksFlightTest.test.ts
+src/web/tests/unit/lightSurfaceContrast.test.ts
+src/web/tests/unit/limitsRegisterFreshness.test.ts
+src/web/tests/unit/liveTelemetryService.test.ts
+src/web/tests/unit/mccCoastlines.test.ts
+src/web/tests/unit/mccTimelineStripMath.test.ts
+src/web/tests/unit/mlAnomalyDetectorService.test.ts
+src/web/tests/unit/mlWorkerHandler.test.ts
+src/web/tests/unit/mlWorkerProtocol.test.ts
+src/web/tests/unit/nginxCspParity.test.ts
+src/web/tests/unit/onnxDeployedDigests.test.ts
+src/web/tests/unit/orbitPropagator.test.ts
+src/web/tests/unit/orbitalGeometry.test.ts
+src/web/tests/unit/packFlightTest.test.ts
+src/web/tests/unit/panelRegistry.test.ts
+src/web/tests/unit/panelRegistryGroundWallAudit.test.ts
+src/web/tests/unit/parityHashTruth.test.ts
+src/web/tests/unit/physicsEngine.test.ts
+src/web/tests/unit/physicsGolden.test.ts
+src/web/tests/unit/physicsWorkerHandler.test.ts
+src/web/tests/unit/proceduralTextures.test.ts
+src/web/tests/unit/proceduralTexturesEarthGrade.test.ts
+src/web/tests/unit/proceduralTexturesParity.test.ts
+src/web/tests/unit/proceduralTexturesWorker.test.ts
+src/web/tests/unit/qualityTiers.test.ts
+src/web/tests/unit/recordingDrivesConsole.test.ts
+src/web/tests/unit/recordingImportButton.test.tsx
+src/web/tests/unit/recordingRoundTrip.test.ts
+src/web/tests/unit/rulebookCommands.test.ts
+src/web/tests/unit/sampleAarRecord.test.ts
+src/web/tests/unit/saraswatiToolUseService.test.ts
+src/web/tests/unit/satelliteViewerFrameContract.test.ts
+src/web/tests/unit/scenarioLibrary.test.ts
+src/web/tests/unit/scenarioLoader.test.ts
+src/web/tests/unit/scenarioPackService.test.ts
+src/web/tests/unit/scenarioPacksWeb.test.ts
+src/web/tests/unit/scenarioTemplates.test.ts
+src/web/tests/unit/scenarioThresholdConsistency.test.ts
+src/web/tests/unit/scenarioYamlCompiler.test.ts
+src/web/tests/unit/scoring.test.ts
+src/web/tests/unit/seatOccupancyIdentity.test.ts
+src/web/tests/unit/socketService.test.ts
+src/web/tests/unit/socketWakeReauthBudget.test.ts
+src/web/tests/unit/spacecraftModels.test.ts
+src/web/tests/unit/spacecraftProfileEquivalence.test.ts
+src/web/tests/unit/spacecraftProfileWiring.test.ts
+src/web/tests/unit/spacecraftTleIntegrity.test.ts
+src/web/tests/unit/stateHooksDefectReport.md
+src/web/tests/unit/stripChartMotion.test.tsx
+src/web/tests/unit/subsystemsGrading.test.ts
+src/web/tests/unit/telemetryCsv.test.ts
+src/web/tests/unit/telemetryFeedHealth.test.ts
+src/web/tests/unit/telemetryRecording.test.ts
+src/web/tests/unit/telemetryRingBuffer.test.ts
+src/web/tests/unit/telemetrySignaturesContract.test.ts
+src/web/tests/unit/telemetryStore.test.ts
+src/web/tests/unit/thermalPaletteParity.test.ts
+src/web/tests/unit/tickChain.test.ts
+src/web/tests/unit/tleRegistrySingleSource.test.ts
+src/web/tests/unit/toast.test.ts
+src/web/tests/unit/trendRecorder.test.ts
+src/web/tests/unit/tsCppParity.test.ts
+src/web/tests/unit/ttyExportFidelity.test.ts
+src/web/tests/unit/tuning.test.ts
+src/web/tests/unit/twinStore.test.ts
+src/web/tests/unit/twinStoreHooks.test.ts
+src/web/tests/unit/twinStoreRoom.test.ts
+src/web/tests/unit/twinStoreScenarioPackBoundary.test.ts
+src/web/tests/unit/twinStoreSuccessAssessment.test.ts
+src/web/tests/unit/twinStoreTicker.test.tsx
+src/web/tests/unit/twinTransport.test.ts
+src/web/tests/unit/unityTuningParity.test.ts
+src/web/tests/unit/viewerContextLoss.test.ts
+src/web/tests/unit/voiceIO.test.ts
+src/web/tests/unit/voiceLoopSafety.test.ts
+src/web/tests/unit/w104ContractParity.test.ts
+src/web/tests/unit/webxrManager.test.ts
+src/web/tests/unit/xrViewerContract.test.ts
+src/web/tests/unit/zz-scratch-dpr.test.tsx
+src/web/tsconfig.app.json
+src/web/tsconfig.json
+src/web/tsconfig.node.json
+src/web/tsconfig.tests.json
+src/web/vite.config.ts
+tools/blender/build_satellite.py
+tools/build_processed.py
+tools/check_dataset_provenance.py
+tools/check_vault_links.py
+tools/ensure_health_dir.cjs
+tools/fetch_datasets.py
+tools/generate_health.cjs
+tools/hf_push_public.sh
+tools/srd-mock-host/README.md
+tools/srd-mock-host/mock-host.mjs
+tools/srd-mock-host/self-test.mjs
+tools/srd-protocol-check/README.md
+tools/srd-protocol-check/harness.mjs
+tools/sync_onnx_to_public.py
+tools/test_build_processed_atomic.py
+tools/test_sync_atomicity.py
+tools/tests/test_build_processed_nan.py
+tools/tests/test_fetch_datasets.py
+tools/tests/test_validate_issue_catalog_orphan.py
+tools/tests/test_verify_ml_corpus_gating.py
+tools/vacuityProbe.mjs
+tools/validate_issue_catalog.py
+tools/verify_ml_corpus.py
+unity-srd-viewer/.gitignore
+unity-srd-viewer/Assets/DefaultVolumeProfile.asset
+unity-srd-viewer/Assets/DefaultVolumeProfile.asset.meta
+unity-srd-viewer/Assets/Editor.meta
+unity-srd-viewer/Assets/Editor/GlbImport.meta
+unity-srd-viewer/Assets/Editor/GlbImport/GlbImport.asmdef
+unity-srd-viewer/Assets/Editor/GlbImport/GlbImport.asmdef.meta
+unity-srd-viewer/Assets/Editor/GlbImport/README.md
+unity-srd-viewer/Assets/Editor/GlbImport/README.md.meta
+unity-srd-viewer/Assets/Editor/GlbImport/SatelliteAssetRef.cs
+unity-srd-viewer/Assets/Editor/GlbImport/SatelliteAssetRef.cs.meta
+unity-srd-viewer/Assets/Editor/GlbImport/SatelliteGlbImporter.cs
+unity-srd-viewer/Assets/Editor/GlbImport/SatelliteGlbImporter.cs.meta
+unity-srd-viewer/Assets/Editor/GlbImport/dump-manifest.mjs
+unity-srd-viewer/Assets/Editor/GlbImport/dump-manifest.mjs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/MainSceneFixup.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/MainSceneFixup.cs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/README.md
+unity-srd-viewer/Assets/Editor/SceneBuilder/README.md.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SatelliteRigAdder.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/SatelliteRigAdder.cs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SceneBuilder.asmdef
+unity-srd-viewer/Assets/Editor/SceneBuilder/SceneBuilder.asmdef.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdDesktopPlayGate.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdDesktopPlayGate.cs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdReplayDemoLauncher.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdReplayDemoLauncher.cs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdSceneBuilder.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdSceneBuilder.cs.meta
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdSceneSmokeGate.cs
+unity-srd-viewer/Assets/Editor/SceneBuilder/SrdSceneSmokeGate.cs.meta
+unity-srd-viewer/Assets/Editor/SrdBuild.cs
+unity-srd-viewer/Assets/Editor/SrdBuild.cs.meta
+unity-srd-viewer/Assets/Import.meta
+unity-srd-viewer/Assets/Import/Satellite.prefab
+unity-srd-viewer/Assets/Import/Satellite.prefab.meta
+unity-srd-viewer/Assets/Import/SatelliteAssetRef.asset
+unity-srd-viewer/Assets/Import/SatelliteAssetRef.asset.meta
+unity-srd-viewer/Assets/Import/satellite.glb
+unity-srd-viewer/Assets/Import/satellite.glb.meta
+unity-srd-viewer/Assets/Import/w104-manifest.json
+unity-srd-viewer/Assets/Import/w104-manifest.json.meta
+unity-srd-viewer/Assets/Resources.meta
+unity-srd-viewer/Assets/Resources/BillingMode.json
+unity-srd-viewer/Assets/Resources/BillingMode.json.meta
+unity-srd-viewer/Assets/SRDisplayUnityPlugin.meta
+unity-srd-viewer/Assets/Scenes.meta
+unity-srd-viewer/Assets/Scenes/Main.unity
+unity-srd-viewer/Assets/Scenes/Main.unity.meta
+unity-srd-viewer/Assets/Scripts.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/Editor.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/Editor/OrbitDeck.SrdViewer.Editor.asmdef
+unity-srd-viewer/Assets/Scripts/OrbitDeck/Editor/OrbitDeck.SrdViewer.Editor.asmdef.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/Editor/SrdProjectSetup.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/Editor/SrdProjectSetup.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/MiniJson.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/MiniJson.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/OrbitDeck.SrdViewer.asmdef
+unity-srd-viewer/Assets/Scripts/OrbitDeck/OrbitDeck.SrdViewer.asmdef.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/OrbitDeckState.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/OrbitDeckState.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdAudioManager.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdAudioManager.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdCinematicDirector.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdCinematicDirector.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdConnection.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdConnection.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdConstellationFleetVisualizer.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdConstellationFleetVisualizer.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDesktopCameraController.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDesktopCameraController.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDesktopOverlay.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDesktopOverlay.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDisplayFallbackController.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdDisplayFallbackController.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdEarthAtmosphere.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdEarthAtmosphere.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdExplodedViewController.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdExplodedViewController.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdFlightGauges.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdFlightGauges.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdFlirPalette.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdFlirPalette.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdGroundTrackCones.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdGroundTrackCones.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdGuidanceVectors.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdGuidanceVectors.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdInspectionController.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdInspectionController.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdKeyOwnership.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdKeyOwnership.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdMagneticTorquerVisualizer.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdMagneticTorquerVisualizer.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdObjectUtility.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdObjectUtility.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdPropulsionPlumeVisualizer.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdPropulsionPlumeVisualizer.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSatelliteRenderer.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSatelliteRenderer.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSpaceWeatherEnvironment.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSpaceWeatherEnvironment.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdStreamHealthMonitor.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdStreamHealthMonitor.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSubsystemCallouts.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSubsystemCallouts.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSunIlluminationController.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdSunIlluminationController.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdTelemetryReplayRecorder.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdTelemetryReplayRecorder.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdTelemetrySimulator.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdTelemetrySimulator.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdThermalLegend.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdThermalLegend.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdUrpMaterialUtility.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdUrpMaterialUtility.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdViewerBootstrap.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdViewerBootstrap.cs.meta
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdVolumetricOnboarding.cs
+unity-srd-viewer/Assets/Scripts/OrbitDeck/SrdVolumetricOnboarding.cs.meta
+unity-srd-viewer/Assets/Tests.meta
+unity-srd-viewer/Assets/Tests/EditMode.meta
+unity-srd-viewer/Assets/Tests/EditMode/MiniJsonTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/MiniJsonTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/OrbitDeckStateDataModelTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/OrbitDeckStateDataModelTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdAudioManagerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdAudioManagerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdCinematicDirectorTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdCinematicDirectorTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdConnectionErrorFormatTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdConnectionErrorFormatTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdConstellationFleetVisualizerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdConstellationFleetVisualizerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdDesktopAndSceneTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdDesktopAndSceneTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdEarthAtmosphereTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdEarthAtmosphereTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdExplodedViewControllerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdExplodedViewControllerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdFlightGaugesTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdFlightGaugesTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdFlirPaletteTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdFlirPaletteTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdGroundTrackConesTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdGroundTrackConesTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdGuidanceVectorsTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdGuidanceVectorsTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdInspectionControllerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdInspectionControllerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdMagneticTorquerVisualizerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdMagneticTorquerVisualizerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdProjectSettingsTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdProjectSettingsTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdPropulsionPlumeVisualizerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdPropulsionPlumeVisualizerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdSatelliteRendererWriteColorTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdSatelliteRendererWriteColorTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdSatelliteWiringTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdSatelliteWiringTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdSpaceWeatherEnvironmentTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdSpaceWeatherEnvironmentTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdStreamHealthMonitorTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdStreamHealthMonitorTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdSubsystemCalloutsTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdSubsystemCalloutsTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdSunIlluminationControllerTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdSunIlluminationControllerTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdTelemetryReplayRecorderTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdTelemetryReplayRecorderTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdTelemetrySimulatorTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdTelemetrySimulatorTests.cs.meta
+unity-srd-viewer/Assets/Tests/EditMode/SrdThermalLegendTests.cs
+unity-srd-viewer/Assets/Tests/EditMode/SrdThermalLegendTests.cs.meta
+unity-srd-viewer/Assets/Tests/README.md
+unity-srd-viewer/Assets/Tests/README.md.meta
+unity-srd-viewer/Assets/Tests/Tests.asmdef
+unity-srd-viewer/Assets/Tests/Tests.asmdef.meta
+unity-srd-viewer/Assets/URP.meta
+unity-srd-viewer/Assets/URP/Materials.meta
+unity-srd-viewer/Assets/URP/Materials/Earth_Placeholder.mat
+unity-srd-viewer/Assets/URP/Materials/Earth_Placeholder.mat.meta
+unity-srd-viewer/Assets/URP/Materials/Starfield.mat
+unity-srd-viewer/Assets/URP/Materials/Starfield.mat.meta
+unity-srd-viewer/Assets/URP/UniversalPipelineAsset.asset
+unity-srd-viewer/Assets/URP/UniversalPipelineAsset.asset.meta
+unity-srd-viewer/Assets/UniversalRenderPipelineGlobalSettings.asset
+unity-srd-viewer/Assets/UniversalRenderPipelineGlobalSettings.asset.meta
+unity-srd-viewer/Assets/UniversalRenderer.asset
+unity-srd-viewer/Assets/UniversalRenderer.asset.meta
+unity-srd-viewer/Packages/manifest.json
+unity-srd-viewer/Packages/packages-lock.json
+unity-srd-viewer/ProjectSettings/AudioManager.asset
+unity-srd-viewer/ProjectSettings/ClusterInputManager.asset
+unity-srd-viewer/ProjectSettings/DynamicsManager.asset
+unity-srd-viewer/ProjectSettings/EditorBuildSettings.asset
+unity-srd-viewer/ProjectSettings/EditorSettings.asset
+unity-srd-viewer/ProjectSettings/GraphicsSettings.asset
+unity-srd-viewer/ProjectSettings/InputManager.asset
+unity-srd-viewer/ProjectSettings/MemorySettings.asset
+unity-srd-viewer/ProjectSettings/MultiplayerManager.asset
+unity-srd-viewer/ProjectSettings/NavMeshAreas.asset
+unity-srd-viewer/ProjectSettings/PackageManagerSettings.asset
+unity-srd-viewer/ProjectSettings/Packages/com.unity.ai.assistant/Settings.json
+unity-srd-viewer/ProjectSettings/Physics2DSettings.asset
+unity-srd-viewer/ProjectSettings/PhysicsCoreProjectSettings2D.asset
+unity-srd-viewer/ProjectSettings/PresetManager.asset
+unity-srd-viewer/ProjectSettings/ProjectAuditorSettings.asset
+unity-srd-viewer/ProjectSettings/ProjectSettings.asset
+unity-srd-viewer/ProjectSettings/ProjectVersion.txt
+unity-srd-viewer/ProjectSettings/QualitySettings.asset
+unity-srd-viewer/ProjectSettings/SceneTemplateSettings.json
+unity-srd-viewer/ProjectSettings/ShaderGraphSettings.asset
+unity-srd-viewer/ProjectSettings/TagManager.asset
+unity-srd-viewer/ProjectSettings/TimeManager.asset
+unity-srd-viewer/ProjectSettings/URPProjectSettings.asset
+unity-srd-viewer/ProjectSettings/UnityConnectSettings.asset
+unity-srd-viewer/ProjectSettings/VFXManager.asset
+unity-srd-viewer/ProjectSettings/VersionControlSettings.asset
+unity-srd-viewer/QUICKSTART.md
+unity-srd-viewer/REVIEW.md
+unity-srd-viewer/SETUP.md
+unity-srd-viewer/TestResults-signal2.xml
+unity-srd-viewer/TestResults.xml
+unity-srd-viewer/run-srd-display.ps1
+```
+
+## Untracked files
+```
+?? docs/audits/
+?? docs/read-atlas/
+?? docs/startup-demo.md
+?? docs/startup-discovery.md
+?? docs/startup-launch.md
+?? docs/startup-operations.md
+?? docs/web-release-review.md
+?? src/models/twin/shared
+?? src/web/docs/design-coverage.md
+?? src/web/docs/design-system.md
+?? src/web/public/brief/
+?? src/web/public/fonts/Instrument-Sans-OFL.txt
+?? src/web/public/fonts/instrument-sans-latin.woff2
+?? src/web/scripts/export-satellite-lod1-glb.test.mjs
+?? src/web/scripts/render-spacecraft-film.mjs
+?? src/web/src/components/3d/viewer.css
+?? src/web/src/components/aar/evidence-report.css
+?? src/web/src/components/adoption/FmecaMappingModal.test.tsx
+?? src/web/src/components/landing/PilotSection.tsx
+?? src/web/src/components/landing/SpacecraftFilm.tsx
+?? src/web/src/sim/attitudeModes.test.ts
+?? src/web/src/styles/
+?? src/web/tests/e2e/spacecraft-film.spec.ts
+?? src/web/tests/e2e/startup-drill.spec.ts
+?? src/web/tests/e2e/startup-pilot.spec.ts
+?? src/web/tests/e2e/web-redesign.spec.ts
+?? src/web/tests/unit/__t2b1Capture.test.ts
+```
+
+## Modified files (working tree differs from HEAD 99d59f76)
+```
+ M .gitattributes
+ M Dockerfile
+ M README.md
+ M docker-compose.yml
+ M docs/builder-one-pager.md
+ M docs/installation.md
+ M docs/open-source-licenses.md
+ M docs/startup-strategy.md
+ M src/web/README.md
+ M src/web/index.html
+ M src/web/public/favicon.svg
+ M src/web/public/manifest.webmanifest
+ M src/web/scripts/export-satellite-lod1-glb.mjs
+ M src/web/src/App.tsx
+ M src/web/src/components/3d/FrameBudgetOverlay.tsx
+ M src/web/src/components/3d/Satellite3DViewerR3F.keymap.test.tsx
+ M src/web/src/components/3d/Satellite3DViewerR3F.tsx
+ M src/web/src/components/3d/SatelliteModelGLTF.tsx
+ M src/web/src/components/ErrorBoundary.tsx
+ M src/web/src/components/ErrorBoundary/RouteErrorBoundary.tsx
+ M src/web/src/components/aar/AfterActionReviewModal.test.tsx
+ M src/web/src/components/aar/AfterActionReviewModal.tsx
+ M src/web/src/components/aar/QualificationCertificateModal.test.tsx
+ M src/web/src/components/aar/QualificationCertificateModal.tsx
+ M src/web/src/components/adoption/AdoptionWorkspace.tsx
+ M src/web/src/components/adoption/FmecaMappingModal.tsx
+ M src/web/src/components/adoption/adoptionProgramme.test.tsx
+ M src/web/src/components/adoption/markdown.tsx
+ M src/web/src/components/ai/AICoPilotModal.test.tsx
+ M src/web/src/components/ai/AICoPilotModal.tsx
+ M src/web/src/components/campaign/CampaignRunner.test.tsx
+ M src/web/src/components/campaign/CampaignRunner.tsx
+ M src/web/src/components/ccsds/CCSDSPacketInspectorModal.frame.test.tsx
+ M src/web/src/components/ccsds/CCSDSPacketInspectorModal.test.tsx
+ M src/web/src/components/ccsds/CCSDSPacketInspectorModal.tsx
+ M src/web/src/components/commercial/PlanBadge.tsx
+ M src/web/src/components/commercial/PricingModal.tsx
+ M src/web/src/components/console/OrbitGroundTrackMap.tsx
+ M src/web/src/components/console/ReactionWheelChart.tsx
+ M src/web/src/components/console/ReactionWheelSparkline.tsx
+ M src/web/src/components/console/TelemetryDashboard.tsx
+ M src/web/src/components/d43ModalChromeContract.test.tsx
+ M src/web/src/components/debrief/MissionDebriefModal.chartIntegrity.test.tsx
+ M src/web/src/components/debrief/MissionDebriefModal.tsx
+ M src/web/src/components/dialogSemantics.test.tsx
+ M src/web/src/components/fdir/FDIRChecklistPanel.tsx
+ M src/web/src/components/fleet/ConstellationFleetView.test.tsx
+ M src/web/src/components/fleet/ConstellationFleetView.tsx
+ M src/web/src/components/fod/FlightOpsRulebookModal.test.tsx
+ M src/web/src/components/fod/FlightOpsRulebookModal.tsx
+ M src/web/src/components/instructor/InstructorControlPanel.tsx
+ M src/web/src/components/landing/FaultRehearsalPreview.test.tsx
+ M src/web/src/components/landing/FaultRehearsalPreview.tsx
+ M src/web/src/components/landing/LandingView.test.tsx
+ M src/web/src/components/landing/LandingView.tsx
+ M src/web/src/components/landing/LandingViewActTwoLazy.src.test.tsx
+ M src/web/src/components/landing/landingMedia.ts
+ M src/web/src/components/landing/viewRouting.ts
+ M src/web/src/components/layout/ColdEntryBanner.tsx
+ M src/web/src/components/layout/MissionHeader.tsx
+ M src/web/src/components/layout/MissionHeaderWorkspaceGrid.test.tsx
+ M src/web/src/components/layout/Modal.test.tsx
+ M src/web/src/components/layout/Modal.tsx
+ M src/web/src/components/layout/ModalChrome.tsx
+ M src/web/src/components/layout/ModalLayer.tsx
+ M src/web/src/components/layout/VoiceIOButton.tsx
+ M src/web/src/components/layout/WorkspaceGrid.tsx
+ M src/web/src/components/layout/modalLayerRegistry.test.tsx
+ M src/web/src/components/layout/modalRegistry.tsx
+ M src/web/src/components/live/RealDataStreamingModal.test.tsx
+ M src/web/src/components/live/RealDataStreamingModal.tsx
+ M src/web/src/components/live/RealDataStreamingModal.w59.test.tsx
+ M src/web/src/components/mathworks/SimulinkModelViewerModal.test.tsx
+ M src/web/src/components/mathworks/SimulinkModelViewerModal.tsx
+ M src/web/src/components/mcc/AlarmHistoryModal.test.tsx
+ M src/web/src/components/mcc/AlarmHistoryModal.tsx
+ M src/web/src/components/mcc/CommandConsole.tsx
+ M src/web/src/components/mcc/ConsoleLayout.test.tsx
+ M src/web/src/components/mcc/ConsoleLayout.tsx
+ M src/web/src/components/mcc/ConsoleLayoutAltitude.test.tsx
+ M src/web/src/components/mcc/GoNoGoPoll.test.tsx
+ M src/web/src/components/mcc/GoNoGoPoll.tsx
+ M src/web/src/components/mcc/GroundTrackWall.test.tsx
+ M src/web/src/components/mcc/GroundTrackWall.tsx
+ M src/web/src/components/mcc/LaunchSequencer.tsx
+ M src/web/src/components/mcc/MasterAlarmPanel.test.tsx
+ M src/web/src/components/mcc/MasterAlarmPanel.tsx
+ M src/web/src/components/mcc/MccWorkspace.test.tsx
+ M src/web/src/components/mcc/MccWorkspace.tsx
+ M src/web/src/components/mcc/MissionTimeline.tsx
+ M src/web/src/components/mcc/PassLutTable.test.tsx
+ M src/web/src/components/mcc/PassLutTable.tsx
+ M src/web/src/components/mcc/StackedStripPanel.test.tsx
+ M src/web/src/components/mcc/StackedStripPanel.tsx
+ M src/web/src/components/mcc/StripAnnotationLayer.test.tsx
+ M src/web/src/components/mcc/StripAnnotationLayer.tsx
+ M src/web/src/components/mcc/StripChart.test.tsx
+ M src/web/src/components/mcc/StripChart.tsx
+ M src/web/src/components/mcc/SubsystemStrip.test.tsx
+ M src/web/src/components/mcc/SubsystemStrip.tsx
+ M src/web/src/components/mcc/TeletypeWindow.test.tsx
+ M src/web/src/components/mcc/TeletypeWindow.tsx
+ M src/web/src/components/mcc/TrendRecorder.test.tsx
+ M src/web/src/components/mcc/TrendRecorder.tsx
+ M src/web/src/components/mcc/TrendRecorderPanel.test.tsx
+ M src/web/src/components/mcc/VideoWall.test.tsx
+ M src/web/src/components/mcc/VideoWall.tsx
+ M src/web/src/components/mcc/VoiceLoop.tsx
+ M src/web/src/components/mcc/WindowFrame.test.tsx
+ M src/web/src/components/mcc/WindowFrame.tsx
+ M src/web/src/components/mcc/WindowManagerShell.chrome.test.tsx
+ M src/web/src/components/mcc/WindowManagerShell.tsx
+ M src/web/src/components/mcc/mccReactHygiene.test.tsx
+ M src/web/src/components/mcc/mccWorkspaceAria.test.tsx
+ M src/web/src/components/mccPaletteContract.test.ts
+ M src/web/src/components/ml/MLAnomalyMonitorModal.test.tsx
+ M src/web/src/components/ml/MLAnomalyMonitorModal.tsx
+ M src/web/src/components/multiplayer/MultiplayerRoomModal.test.tsx
+ M src/web/src/components/multiplayer/MultiplayerRoomModal.tsx
+ M src/web/src/components/pilot/PilotReport.test.tsx
+ M src/web/src/components/pilot/PilotReport.tsx
+ M src/web/src/components/pilot/PilotReportModal.test.tsx
+ M src/web/src/components/pilot/PilotReportModal.tsx
+ M src/web/src/components/replay/RecordingImportButton.tsx
+ M src/web/src/components/replay/TelemetryReplayBar.recordingClock.test.tsx
+ M src/web/src/components/replay/TelemetryReplayBar.tsx
+ M src/web/src/components/scenarios/ScenarioAuthoringModal.test.tsx
+ M src/web/src/components/scenarios/ScenarioAuthoringModal.tsx
+ M src/web/src/components/scenarios/ScenarioAuthoringModal.w59.test.tsx
+ M src/web/src/components/spaceweather/SpaceWeatherHUDModal.tsx
+ M src/web/src/components/spaceweather/SpaceWeatherHUDModal.w59.test.tsx
+ M src/web/src/components/theater/MissionTheaterModal.load.test.tsx
+ M src/web/src/components/theater/MissionTheaterModal.tsx
+ M src/web/src/components/ui/ConsoleButton.tsx
+ M src/web/src/components/ui/SeverityChip.tsx
+ M src/web/src/components/ui/uiPrimitives.test.tsx
+ M src/web/src/data/fmecaMapping.ts
+ M src/web/src/data/telemetryRecording.ts
+ M src/web/src/index.css
+ M src/web/src/services/aarHistory.ts
+ M src/web/src/services/scenarioPackService.packs.test.ts
+ M src/web/src/services/scenarioPackService.ts
+ M src/web/src/services/socketService.test.ts
+ M src/web/src/services/socketService.ts
+ M src/web/src/sim/twinTransport.test.ts
+ M src/web/src/sim/twinTransport.ts
+ M src/web/src/utils/webxrManager.test.ts
+ M src/web/src/utils/webxrManager.ts
+ M src/web/tests/e2e/campaign-runner.spec.ts
+ M src/web/tests/e2e/fdir.spec.ts
+ M src/web/tests/e2e/mcc-visual-regression.spec.ts
+ M src/web/tests/e2e/mission-timeline.spec.ts
+ M src/web/tests/e2e/scenario-authoring.spec.ts
+ M src/web/tests/e2e/trend-recorder.spec.ts
+ M src/web/tests/unit/lightSurfaceContrast.test.ts
+ M src/web/tests/unit/telemetryRecording.test.ts
+```

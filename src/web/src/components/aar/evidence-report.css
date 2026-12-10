@@ -1,0 +1,64 @@
+/* Shared reading treatments for retrospective console tools. Dialog chrome comes from index.css. */
+.evidence-body {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(1rem, 3vw, 1.75rem);
+  color: var(--color-mcc-text);
+  font-size: .875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.evidence-heading { font-size: clamp(1.2rem, 3vw, 1.5rem); line-height: 1.2; font-weight: 650; }
+.evidence-kicker { color: var(--color-mcc-faint); font-size: .8125rem; font-weight: 550; }
+.evidence-section-title { font-size: 1rem; font-weight: 650; color: var(--color-mcc-text); }
+.evidence-section { min-width: 0; border-top: 1px solid var(--color-mcc-line); padding-top: 1.125rem; }
+.evidence-note { border-inline-start: 2px solid currentColor; background: var(--color-mcc-void); padding: .625rem .875rem; border-radius: 0 6px 6px 0; }
+.evidence-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.evidence-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  min-width: 0;
+  overflow: hidden;
+  gap: 1px;
+  border: 1px solid var(--evidence-metric-rule, var(--color-mcc-line));
+  border-radius: 8px;
+  background: var(--evidence-metric-rule, var(--color-mcc-line));
+}
+.evidence-metrics > div { min-width: 0; background: var(--evidence-metric-surface, var(--color-mcc-void)); padding: .75rem .875rem; }
+.evidence-metrics dt { margin-bottom: .2rem; color: var(--evidence-metric-label, var(--color-mcc-dim)); font-size: .8125rem; }
+.evidence-metrics dd { margin: 0; }
+
+.evidence-field {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.25rem;
+  border: 1px solid var(--color-mcc-line-strong);
+  border-radius: 6px;
+  padding: .375rem .625rem;
+  color: var(--color-mcc-text);
+  background: var(--color-mcc-void);
+  color-scheme: dark;
+}
+.evidence-range { min-width: 0; width: 100%; min-height: 2rem; accent-color: var(--color-mcc-info); }
+.evidence-plot { min-width: 0; height: 18rem; border: 1px solid var(--color-mcc-line); border-radius: 8px; background: var(--color-mcc-void); padding-top: 1rem; }
+.evidence-plot .recharts-legend-item-text { color: var(--color-mcc-dim) !important; }
+.evidence-plot .recharts-cartesian-axis-tick-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.evidence-plot .recharts-default-tooltip {
+  max-width: min(16rem, 64vw);
+  white-space: normal !important;
+  background: var(--color-mcc-panel2) !important;
+  border: 1px solid var(--color-mcc-line-strong) !important;
+  border-radius: 6px;
+  color: var(--color-mcc-text);
+}
+.evidence-plot .recharts-legend-item { max-width: 100%; }
+.evidence-plot .recharts-tooltip-item { white-space: normal !important; }
+
+.evidence-paper {
+  --evidence-metric-rule: var(--color-brief-line);
+  --evidence-metric-surface: var(--color-brief-tint);
+  --evidence-metric-label: var(--color-brief-muted);
+}
