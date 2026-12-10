@@ -89,7 +89,7 @@ typedef struct orbitdeck_eps_state {
     double total_current_a;      /* A — derived bus load; 0.0 = no loads commanded (TWN-2) */
     double battery_soc_pct;      /* %, integrated, clamped [10, 100] */
     double cell_voltages[4];     /* V */
-    double cell_temperatures[4]; /* deg C — thermal ODE not implemented (TWN-3) */
+    double cell_temperatures[4]; /* deg C — thermal ODE integrated in Step() (TWN-3 landed: cell balance + TS-authority node relaxation) */
     double solar_power_w;        /* W — panel model not implemented (TWN-2) */
 } orbitdeck_eps_state_t;
 

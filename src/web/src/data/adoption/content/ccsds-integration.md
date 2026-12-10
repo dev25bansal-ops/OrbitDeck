@@ -55,7 +55,9 @@ this is no longer a plan.
 - **ESA Anomaly Dataset, Mission 1** — real annotated telemetry published by
   Airbus Defence and Space, KP Labs and ESA/ESOC.
   [Zenodo DOI 10.5281/zenodo.12528696](https://doi.org/10.5281/zenodo.12528696),
-  **CC BY 3.0 IGO** (commercial use permitted, **attribution to ESA required**).
+  **no licence declared** on the Zenodo record (publicly available research
+  benchmark — attribute to ESA; commercial-use rights are not granted by a
+  licence field, so treat redistribution as a legal question, not a given).
   The dataset's own benchmark paper is Kotowski et al., *European Space Agency
   Benchmark for Anomaly Detection in Satellite Telemetry*,
   [arXiv:2406.17826](https://arxiv.org/abs/2406.17826) — worth reading if you

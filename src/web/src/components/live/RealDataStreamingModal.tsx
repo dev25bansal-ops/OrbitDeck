@@ -774,7 +774,9 @@ export const RealDataStreamingModal: React.FC<RealDataStreamingModalProps> = ({
                replay" from "this install has not loaded the dataset". Those are
                very different messages for a builder evaluating the product, and
                the honest one is the second. The dataset is real and public
-               (CC BY 3.0 IGO); what is missing is a local conversion that is
+               (no licence declared on the Zenodo records — publicly
+               available research benchmark, per datasets/LICENSE_NOTE.md);
+               what is missing is a local conversion that is
                deliberately gated behind sandboxed unpickling — see
                docs/competitive-research-2026-11-29.md round 17. */
             <section className="space-y-3" data-testid="esa-adb-not-installed" aria-label="ESA Anomaly Dataset">

@@ -28,7 +28,9 @@ datasets/LICENSE_NOTE.md. In particular:
 
 - OPSSAT-AD dataset: CC BY 4.0 (Zenodo DOI 10.5281/zenodo.15108715)
 - NASA Telemanom dataset and code: Apache-2.0 (JPL, Hundman et al., KDD 2018)
-- ESA-ADB dataset: CC BY 3.0 IGO (Zenodo records 12528696 / 15237121)
+- ESA-ADB dataset: no licence declared (Zenodo records 12528696 / 15237121;
+  publicly available research benchmark — do not describe as open data;
+  see datasets/LICENSE_NOTE.md)
 - Kelvins "The OPS-SAT case" optical imagery (if used in pitch materials):
   non-commercial clause — excluded from commercial use per
   docs/open-source-licenses.md

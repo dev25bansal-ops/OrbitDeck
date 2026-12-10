@@ -411,7 +411,8 @@ Code dependencies are MIT/Apache-2.0/BSD/ISC licensed — see
   Hundman et al., "Detecting Spacecraft Anomalies Using LSTMs and Nonparametric
   Dynamic Thresholding", KDD 2018.
 - **ESA-ADB** — anomaly-detection benchmark, Zenodo records 12528696 / 15237121,
-  CC BY 3.0 IGO.
+  no licence declared (publicly available research benchmark; do not describe
+  as open data — see `datasets/LICENSE_NOTE.md`).
 
 See `datasets/LICENSE_NOTE.md` for the full triage. The repository application code
 itself is released under the MIT License — see [`LICENSE`](LICENSE) at the
