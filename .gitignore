@@ -116,3 +116,25 @@ tmp-findings.txt
 
 # W69: agent probe scratch
 tmp-umbra/
+
+# --- 2026-12-11 hygiene pass: wave gate-markers and read-sweep scratch ----
+# Orchestrator gate sentinels that were accidentally committed in past waves
+# (untracked via `git rm --cached`); anchored to root so nothing else matches.
+.w56_*
+.w65*.patch
+.t10_*.exit
+_w56_t2_ci_snippet.yml
+# Codebase read-sweep working copies (line-by-line audit scratch, 2026-12-10).
+.read-sweep-2026-12-10/
+.sweep-extract/
+# Loose run logs that escaped the *.log rule via tracked copies.
+b06_*.log
+# Dataset payloads: keep only the tracked provenance notes (LICENSE_NOTE.md,
+# provenance.yaml); raw/processed trees are 36 GB of local-only data.
+datasets/raw/
+datasets/processed/
+# CI health-report bundle output (regenerated per run; the three tracked
+# catalog files above stay tracked until deliberately retired).
+outputs/health/
+outputs/buckets/
+outputs/__pycache__/
