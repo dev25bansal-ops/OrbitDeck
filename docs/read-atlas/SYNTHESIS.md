@@ -4,7 +4,7 @@ Date 2026-12-03. Branch `spike/g2-fault-contribution`, HEAD `99d59f76` **plus a
 substantial uncommitted working tree** (156 modified files, ~7,350 insertions
 of uncommitted redesign/startup work, ~40 untracked files). Evidence base: the
 nine slice atlases in this directory, 1,282 per-file entries over the whole
-repository, cross-checked where noted in `corrections.md`.
+repository (vintage 2026-12-03; not every on-disk file is entered — see README note), cross-checked where noted in `corrections.md`.
 
 ---
 
@@ -21,7 +21,7 @@ Three runtimes, one authority chain:
 
 | Runtime | Role | Location |
 |---|---|---|
-| TypeScript twin | **Authority.** 7 fault models, orbital/thermal/ADCS/power physics, deterministic ticks | `src/web/src/sim/physicsEngine.ts` (2,136 lines), `src/web/src/sim/` |
+| TypeScript twin | **Authority.** 7 fault models, orbital/thermal/ADCS/power physics, deterministic ticks | `src/web/src/sim/physicsEngine.ts` (2,265 lines), `src/web/src/sim/` |
 | C++ twin | Fallback/parity counterpart (G6 gate, FNV hash compare) | `src/models/twin/` |
 | Unity SRD viewer | Sony Spatial Reality Display volumetric viewer (satellite model, ground track, gauges) | `unity-srd-viewer/Assets/` (C#) |
 
@@ -41,7 +41,7 @@ an adoption/pricing/limits documentation programme under `docs/` and
  twinStore ──► scenarios (10 library ids SCN-*-NN, 4 archival packs)
         │        └─ faultRouting, successCriteria, scoring
         ▼
- components/ ── mcc (console, 100 files), 3d (R3F viewer, 67), layout (15),
+ components/ ── mcc (console, 96 files), 3d (R3F viewer, 74), layout (16),
         │        aar (8), console (12), fdir (4)          [slice 21]
         │   landing / adoption / pilot / fleet …          [slice 22]
         ▼
@@ -56,6 +56,8 @@ an adoption/pricing/limits documentation programme under `docs/` and
         ▼
  data/ (aar.jsonl, rooms/, billing-events.jsonl)   outputs/health/*.json
 ```
+
+Census note (2026-12-11 remeasure): slice 21 heads 217 files (206 tracked + 11 untracked) and slice 22 heads 92 (85 tracked + 7 untracked) — all 309 `components/` files on disk (187 `.tsx` + 119 `.ts` + 2 `.css` + 1 `.md`), with no unheaded files and no headings for deleted files. The diagram above corrects the original-snapshot (2026-12-03) figures mcc 100, 3d 67, layout 15 to the remeasured mcc 96, 3d 74, layout 16 (console 12, aar 8, fdir 4 unchanged).
 
 State flow invariants worth knowing before editing anything:
 
@@ -124,86 +126,83 @@ tree unless marked.
 
 ### P1 — correctness/honesty defects with real consequences
 
-6. **T2-B1 is half-landed and the tree is red.** The untracked
-   `src/web/src/sim/attitudeModes.test.ts` fails today (**verified: 5 failed /
-   2 passed**) — `SET_ATTITUDE_MODE` still ACKs any string as NadirPointing
-   (`physicsEngine.ts:1065-1072`), and tracked `physicsEngine.test.ts:56-73`
-   pins the old ACK-always behaviour. The stopped fixer left both files behind.
-7. **Two scenario packs can never mint a verified certificate.**
+6. **Two scenario packs can never mint a verified certificate.**
    `ADCS-ST-003.yaml:85` and `EPS-BAT-002.yaml:78` hit `unevaluable` criteria
    (`successCriteria.ts:240-243,282-285`), forcing `indeterminate` under
    `assessMissionSuccess`. Documented in the scenarios README, not surfaced in
    the campaign that uses them.
-8. **Billing replay detection is O(file) per webhook and the trail is
+7. **Billing replay detection is O(file) per webhook and the trail is
    uncapped.** `billing.ts:408-413` lists the whole `billing-events.jsonl` on
    every event; the AAR log was capped, this one wasn't.
-9. **`/api/spaceweather` restamps cache freshness from stale feeds**
+8. **`/api/spaceweather` restamps cache freshness from stale feeds**
    (`server.ts:1794`), so `/metrics` `cache_age_seconds` reports fresh for
    hours-old data — defeating the staleness observability it exists for.
-10. **A failed AAR index backfill is never retried in-process**
+9. **A failed AAR index backfill is never retried in-process**
     (`persistence.ts:466-482`): one transient disk error permanently degrades
     every AAR read to a full-file scan for the process lifetime.
-11. **Commercial signup is two non-atomic writes**
+10. **Commercial signup is two non-atomic writes**
     (`routes/commercial.ts:380-387`): seat-provision failure leaves an orphan
     account; retrying creates a second one.
-12. **A deprecated, ownership-free `deleteScenarioPack` remains exported**
+11. **A deprecated, ownership-free `deleteScenarioPack` remains exported**
     (`persistence.ts:833-845`) — one new importer re-opens arbitrary pack
     deletion with no compile-time warning.
-13. **The RS256 half-pair boot guard is duplicated verbatim**
+12. **The RS256 half-pair boot guard is duplicated verbatim**
     (`server.ts:154-197` vs `auth.ts:72-131`) — two fail-closed copies that can
     drift silently.
-14. **C++ twin header contradicts its implementation on J2 precession**
+13. **C++ twin header contradicts its implementation on J2 precession**
     (`orbitdeck_twin_model.h:190-199` says unimplemented; `.cpp:116-129` and
     README implement it). An editor following the header's own "delete
     unbacked claims" rule would delete live physics and shift the G6 hash.
-15. **The compiled twin silently ignores inclination** (`inc_deg` accepted,
+14. **The compiled twin silently ignores inclination** (`inc_deg` accepted,
     unused; latitude hard-codes 97.4° at `.cpp:136`) — a 53° GalleyEye caller
     gets an SSO ground track with no warning.
-16. **Parity documentation exists in four mutually contradictory generations**
+15. **Parity documentation exists in four mutually contradictory generations**
     (see §6) — plus `verify_twin.exe` (tracked, built 2026-10-20) predates the
     TWIN-01 model change it is used to verify.
 
 ### P2 — test-integrity and maintenance hazards
 
-17. `__t2b1Capture.test.ts` — zero-assertion "TEMPORARY" capture script ships
+16. `__t2b1Capture.test.ts` — zero-assertion "TEMPORARY" capture script ships
     in every vitest run (verified).
-18. `fdir.spec.ts:9` prose promises "<500 ms"; the assertion is
+17. `fdir.spec.ts:9` prose promises "<500 ms"; the assertion is
     `toBeLessThan(5000)` — a 9× regression passes.
-19. `tsconfig.json` solution omits `tsconfig.tests.json` and no script runs it:
-    test type-checking is unwired while `design-coverage.md:31` claims it
-    passed (verified).
-20. Vacuous pins: `missionJournal.test.ts:292-293` (`expect(200).toBe(200)`),
+18. Test type-checking is unwired locally: `tsconfig.json` solution omits
+    `tsconfig.tests.json` and no npm script runs it — but CI does
+    (`.github/workflows/ci.yml:148-149`, the "Typecheck tests" step), so the
+    gate exists in CI while a local build/test never type-checks tests.
+    *(Corrected 2026-12-11 — see corrections.md, addendum batch 6.)*
+19. Vacuous pins: `missionJournal.test.ts:292-293` (`expect(200).toBe(200)`),
     `SimulinkModelViewerModal.download.test.tsx:52-55` (`const text = ''`),
     `GroundStationCones.test.tsx:480-501` ("no accumulation" never checks
     accumulation), `s2Hygiene.test.ts:327-357` ("pool reuse" = "doesn't throw"),
     `aarIndexBootGuard`/`prodTestSurface` pass silently without `dist/`.
-21. `srd-protocol.yml:190` runs Node 20 while its comment insists it matches
+20. `srd-protocol.yml:190` runs Node 20 while its comment insists it matches
     ci.yml "EXACTLY" (ci.yml is Node 22 everywhere) — verified.
-22. Source-text guards with line/comment anchors (`rs256HalfPairGuard.test.ts:58`
+21. Source-text guards with line/comment anchors (`rs256HalfPairGuard.test.ts:58`
     700-char window, `f5MintSignerDelegation.test.ts:172` comment anchor,
     `w56MetricsAuth.test.ts:131` line citation) rot on ordinary refactors.
-23. `tsCppParity.test.ts:313-316` writes into `src/models/twin/` on first
+22. `tsCppParity.test.ts:313-316` writes into `src/models/twin/` on first
     capture — a repo-mutating test.
-24. Dead code: `stackedStripPanelLogic.ts` (zero importers, divergent local
+23. Dead code: `stackedStripPanelLogic.ts` (zero importers, divergent local
     copy in StackedStripPanel), unused server imports (`csvParse`,
     `MemoryStore`, `inspectToken`…), `trimOwner` implemented but unshipped,
     `per-run` metrics fields never rendered.
-25. Stale citations: ~20 headers across web/server cite line numbers that moved
+24. Stale citations: ~20 headers across web/server cite line numbers that moved
     (faultModels vs faultRouting is the worst pair — one is contract-checked,
     the other isn't). `commandVocabulary.ts:33-36` says 9 commands; there are 12
     (assertion updated, comment/title not).
-26. `useSeatOccupancy` async-attach subscription leak: the report
+25. `useSeatOccupancy` async-attach subscription leak: the report
     (`stateHooksDefectReport.md`, HIGH) has been since hardened with
     generation guards (`useSeatOccupancy.ts:140-185` now checks
     `generation !== connectionGeneration` in the `.then`), but **no RED test
     pins the fix** — regression is unguarded.
-27. `getEarthClouds` still uses `Math.random()` (`proceduralTextures.earth.ts:639`)
+26. `getEarthClouds` still uses `Math.random()` (`proceduralTextures.earth.ts:639`)
     — the lone non-deterministic generator after the seeded-determinism sweep.
-28. Untracked load-bearing files would vanish on a clean checkout:
+27. Untracked load-bearing files would vanish on a clean checkout:
     `src/web/src/styles/flight-brief.css` (imported by index.css),
     `PilotSection.tsx`, `SpacecraftFilm.tsx`, four redesign e2e specs, the
     Instrument Sans font, `attitudeModes.test.ts`.
-29. `src/models/twin/shared` — stray 27-byte ASCII file containing
+28. `src/models/twin/shared` — stray 27-byte ASCII file containing
     `[1/3] compile model - lib` (a shell-redirect artifact, not a directory).
     Delete it; nothing references it.
 
@@ -216,7 +215,7 @@ that matter: the entitlement checks in §4.1, the raw-command path in §4.2, the
 AR confirm bypass in §4.3, undocumented security env vars
 (`BILLING_WEBHOOK_SECRET`, `ORBITDECK_BEHIND_PROXY`, `JWT_ISSUER`,
 `JWT_AUDIENCE`, `N2YO_API_KEY` missing from `.env.example`), and the
-ownership-free pack delete in §4.12. No secrets were found in the tree; key
+ownership-free pack delete in §4.11. No secrets were found in the tree; key
 material lives in gitignored `src/server/keys/`.
 
 ## 6. Doc-truth conflicts (full list in slice 50's `## Doc conflicts`)
@@ -285,14 +284,14 @@ Plus process debris: 8 dangling `worktree-agent-*` branches pinned to old
    uncommitted work and the risk of loss is real (see the physicsEngine data-loss
    incident, slice 50 finding 2). Delete `src/models/twin/shared` and
    `__t2b1Capture.test.ts` in the same sweep.
-2. Land or revert T2-B1 (tree is red today; both files already written).
-3. Wire `checkRoomLimit`/`checkTraineeLimit` and make signup atomic.
-4. Route the FDIR checklist through `routeDashboardUplink` (one-line fix +
+2. Wire `checkRoomLimit`/`checkTraineeLimit` and make signup atomic.
+3. Route the FDIR checklist through `routeDashboardUplink` (one-line fix +
    test).
-5. Fix the WebXR confirm regex (`/^(confirm(ed)?|execute|yes|yeah|yep)$/i`).
-6. Make `SrdBuild` exit non-zero; reconcile or retire the smoke gate.
-7. Single-source the parity hash: one `PARITY.md` authority, supersede the old
+4. Fix the WebXR confirm regex (`/^(confirm(ed)?|execute|yes|yeah|yep)$/i`).
+5. Make `SrdBuild` exit non-zero; reconcile or retire the smoke gate.
+6. Single-source the parity hash: one `PARITY.md` authority, supersede the old
    audit rows, delete `verify_twin.exe` from the index.
-8. Reconcile the billing webhook suites to the shipped mount order.
-9. Wire `tsconfig.tests.json` into the build script; tighten `fdir.spec.ts` to
+7. Reconcile the billing webhook suites to the shipped mount order.
+8. Wire `tsconfig.tests.json` into a local script (CI already runs it —
+    `ci.yml:148-149`); tighten `fdir.spec.ts` to
    500 ms once flake is understood.

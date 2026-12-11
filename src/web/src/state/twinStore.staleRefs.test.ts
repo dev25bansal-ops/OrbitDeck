@@ -743,7 +743,24 @@ describe('W59-D: switching the spacecraft retires the previous run AAR record', 
  */
 describe('W59-E: the mission journal is handed out as a stable copy, not the live buffer', () => {
   function seedJournal(events: MissionEvent[]): void {
-    (twinStore as unknown as { missionEvents: MissionEvent[] }).missionEvents = events;
+    // Journal-snapshot residuals F2: seed BOTH index-aligned arrays (and the
+    // seq counter the production writer owns) — assigning only
+    // `missionEvents` left `missionEventEpochs` desynced after seeding, so
+    // `getMissionEventsForCurrentEpoch()` filtered by stale/missing tags.
+    // Seeded events are tagged with the store's CURRENT epoch, matching
+    // what `journalEvent` would have written for them. (The file's existing
+    // pattern is private-field seeding for the cap case; a
+    // handleSelectScenario reset would drag scenario/timer state into
+    // these journal-contract cases.)
+    const store = twinStore as unknown as {
+      missionEvents: MissionEvent[];
+      missionEventEpochs: number[];
+      missionEventSeq: number;
+      missionEpoch: number;
+    };
+    store.missionEvents = events;
+    store.missionEventEpochs = events.map(() => store.missionEpoch);
+    store.missionEventSeq = events.length > 0 ? events[events.length - 1]!.seq : 0;
   }
 
   function fakeEvent(seq: number): MissionEvent {
@@ -772,8 +789,21 @@ describe('W59-E: the mission journal is handed out as a stable copy, not the liv
   });
 
   it('a held reference is STABLE across a public push (the store grows its own buffer; the reader keeps its snapshot)', () => {
-    seedJournal([fakeEvent(1)]);
+    const seeded = [fakeEvent(1)];
+    seedJournal(seeded);
     const held = twinStore.getMissionEventJournal();
+
+    // Journal-snapshot residuals F2 (value pin, supersedes the length-only
+    // assertion): the seeded events are tagged with the store's CURRENT
+    // epoch, so the current-epoch view must return exactly them. The old
+    // length-only pin was leftover-state-dependent — if a prior case left
+    // `missionEventEpochs` at length 1 with a coincidentally matching tag,
+    // deleting the `missionEventEpochs` assignment in seedJournal still
+    // passed while `getMissionEventsForCurrentEpoch()` silently filtered by
+    // stale tags. The value assertion fails under that mutation regardless
+    // of leftover state: without the assignment the seeded event carries a
+    // stale/missing tag and drops out of the current-epoch view.
+    expect(twinStore.getMissionEventsForCurrentEpoch()).toEqual(seeded);
 
     // A REAL public mutation through the production path (ticker stopped in
     // this file, so no transport churn interferes).
@@ -781,6 +811,14 @@ describe('W59-E: the mission journal is handed out as a stable copy, not the liv
 
     // The STORE's timeline grew by exactly the one public inject.
     expect(twinStore.getMissionEventJournal().length).toBe(held.length + 1);
+    // Journal-snapshot residuals F2 pin: the production writer appends to
+    // BOTH index-aligned arrays, so after a seeded journal + one real
+    // inject they must still be the same length (pre-fix seed, only
+    // `missionEvents` was assigned and the epochs array lagged behind).
+    const epochs = (twinStore as unknown as { missionEventEpochs: number[] }).missionEventEpochs;
+    expect(epochs.length, 'missionEventEpochs must stay index-aligned with missionEvents').toBe(
+      twinStore.getMissionEventJournal().length,
+    );
     // The READER's captured reference is untouched: no in-place growth.
     expect(held.length, 'a held journal reference must not grow in place').toBe(1);
     expect(held[0].label).toBe('RW2_BEARING_DEGRADATION');

@@ -618,6 +618,20 @@ export class MainThreadTwinTransport implements TwinTransport {
     this.lastTickWallMs = Date.now();
   }
 
+  /**
+   * Failover-replay plumbing ONLY (finding 4): AutoTwinTransport snapshots
+   * the fallback's alarm stamps around each re-run pending command and
+   * strips stamps the re-run minted from the seed-era clock. Not part of the
+   * TwinTransport interface; `twin` stays protected for every other reader.
+   */
+  getAlarmsForReplayStrip(): AlarmItem[] {
+    return this.twin.getAlarms();
+  }
+
+  setAlarmsForReplayStrip(list: AlarmItem[]): void {
+    this.twin.setAlarms(list);
+  }
+
   onSnapshot(listener: SnapshotListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -716,12 +730,72 @@ export class MainThreadTwinTransport implements TwinTransport {
       case 'injectFault':
         this.twin.injectFault(m.fault, m.intensity, m.params);
         break;
-      case 'clearAllFaults':
+      case 'clearAllFaults': {
+        // Step-5 fix (3): a replayed clear re-runs the engine on THIS twin,
+        // whose state.timestamp at replay time is the seed-era clock — the
+        // engine would mint a clearedAt nobody recorded, fabricating the
+        // clear's T+ (and any downstream latency). The Mutation log carries
+        // no stamp: WorkerClient records the mutation BEFORE the worker mints
+        // one and the worker never echoes it back, so the original
+        // acknowledgedAt/clearedAt cannot be carried across without a wire
+        // change. Smallest honest outcome: the TRANSITION replays (alarms do
+        // clear), the replay-MINTED stamp does not — strip it so the history
+        // renders '—' instead of a fabricated time. Snapshot-diff scoped:
+        // only stamps the replay itself minted are removed; stamps the seed
+        // already carried survive untouched.
+        // Finding 1 (4d5ab5 re-review): the diff is POSITIONAL — before[i] vs
+        // after[i]. Engine clears preserve list order and length (they only
+        // flip flags in place), so position identifies the lifecycle exactly.
+        // The pre-fix Map keyed by alarm id collapsed several lifecycles of
+        // one id to a single (oldest) entry, so a replay-minted clearedAt on
+        // the NEWEST lifecycle survived the strip.
+        const beforeCleared = this.twin.getAlarms().map((a) => a.clearedAt);
         this.twin.clearAllFaults();
+        // setAlarms deep-clones, so write the stripped list back explicitly:
+        // a bare mutation of the getAlarms() clone would not reach the engine.
+        this.twin.setAlarms(
+          this.twin.getAlarms().map((a, i) => {
+            if (a.clearedAt !== undefined && beforeCleared[i] === undefined) {
+              const { clearedAt: _drop, ...rest } = a;
+              return rest;
+            }
+            return a;
+          }),
+        );
         break;
-      case 'acknowledgeAlarm':
+      }
+      case 'acknowledgeAlarm': {
+        // Step-5 fix (3), ack half — same reasoning as clearAllFaults above:
+        // the replayed ack would mint acknowledgedAt from the fallback twin's
+        // seed-era clock, silently understating ack latency. Replay the ack,
+        // strip the replay-minted stamp (seed-carried stamps survive).
+        // Finding 2 (4d5ab5 re-review): strip POSITIONALLY. The engine acks
+        // the first entry WITH THIS ID iff it is unacknowledged
+        // (physicsEngine.acknowledgeAlarm uses find(a => a.id === id) and
+        // checks only !acknowledged — no cleared guard), and never reorders
+        // the list, so the acked slot is the first pre-replay entry with
+        // this id. The pre-fix strip keyed `before` by that first match but
+        // applied the strip to EVERY same-id entry, deleting genuine seed
+        // acknowledgedAt stamps from older lifecycles.
+        const beforeList = this.twin.getAlarms();
+        const ackIndex = beforeList.findIndex((a) => a.id === m.id);
         this.twin.acknowledgeAlarm(m.id);
+        this.twin.setAlarms(
+          this.twin.getAlarms().map((a, i) => {
+            if (
+              i === ackIndex &&
+              !beforeList[i]?.acknowledged &&
+              a.acknowledgedAt !== undefined &&
+              beforeList[i]?.acknowledgedAt === undefined
+            ) {
+              const { acknowledgedAt: _drop, ...rest } = a;
+              return rest;
+            }
+            return a;
+          }),
+        );
         break;
+      }
       case 'setSpacecraftModel':
         this.twin.setSpacecraftModel(m.model);
         break;
@@ -902,9 +976,43 @@ export class AutoTwinTransport implements TwinTransport {
     this.mutationsReplayed = this.mutations.length;
     this.mutations = [];
     for (const cmd of pending) {
+      // Finding 4 (4d5ab5 re-review): a re-run command can internally clear
+      // faults (ADCS_SWITCH_WHEEL_SPARE, EPS_ISOLATE_BATTERY_CELL, …) and the
+      // fallback engine mints clearedAt from its seed-era clock — the same
+      // fabrication the mutation replay strips above. Wrap each re-run in
+      // the same snapshot-diff strip, aligned by (id, raise-timestamp)
+      // occurrence: the n-th same-id entry carrying a given raise stamp in
+      // `after` corresponds to the n-th such entry in `before`. Occurrence
+      // alignment (not raw index) because a re-run command may addAlarm new
+      // entries (unshifted to the head), shifting every pre-existing entry's
+      // index; entries with no `before` counterpart are the command's own
+      // fresh raises and keep whatever the command minted on them.
+      const beforeAlarms = fallback.getAlarmsForReplayStrip();
       void fallback.executeCommand(
         cmd.args[0] as string, cmd.args[1] as Record<string, unknown>
-      ).then(cmd.resolve, cmd.reject);
+      ).then((result) => {
+        const after = fallback.getAlarmsForReplayStrip();
+        const seen = new Map<string, number>();
+        const stripped = after.map((a) => {
+          const key = `${a.id} ${a.timestamp}`;
+          const n = seen.get(key) ?? 0;
+          seen.set(key, n + 1);
+          const prev = beforeAlarms.filter((b) => b.id === a.id && b.timestamp === a.timestamp)[n];
+          if (!prev) return a;
+          let next = a;
+          if (a.clearedAt !== undefined && prev.clearedAt === undefined) {
+            const { clearedAt: _drop, ...rest } = next;
+            next = rest;
+          }
+          if (next.acknowledgedAt !== undefined && prev.acknowledgedAt === undefined) {
+            const { acknowledgedAt: _drop2, ...rest } = next;
+            next = rest;
+          }
+          return next;
+        });
+        if (stripped.some((a, i) => a !== after[i])) fallback.setAlarmsForReplayStrip(stripped);
+        cmd.resolve(result);
+      }, cmd.reject);
     }
     if (this.tickerWanted) fallback.startTicker();
     // One immediate snapshot so consumers re-sync from the fallback twin now.

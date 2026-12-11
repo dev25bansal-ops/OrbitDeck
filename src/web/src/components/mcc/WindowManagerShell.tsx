@@ -126,9 +126,11 @@ const SAVE_DEBOUNCE_MS = 500;
 // n3 (A01 audit): the pre-measure fallback is the store's own
 // DEFAULT_VIEWPORT — one source of truth (was a divergent 1280×720 copy).
 
-/** m7 (A01 audit): keyboard-focus ring on the taskbar chrome buttons. */
+/** WCAG gap #7: ring-2 (not the 1px hairline the rest of the console dropped —
+ *  same rationale as WindowFrame.tsx FOCUS_RING) so the taskbar chrome focus
+ *  indicator meets the 2px-equivalent visibility the audit requires. */
 const FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mcc-info';
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-info';
 
 // ── W5: tiling + keyboard WM tables ────────────────────────────────────────
 

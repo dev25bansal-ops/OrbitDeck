@@ -82,10 +82,13 @@ for (const size of screenSizes) {
   });
 }
 
+// Note: backend lone-function is not asserted for backend tools (chrome/degradation only),
+// multiplayer included — this loop checks dialog chrome, legibility, and focus restoration
+// with no gateway listening, not that any backend-backed tool works end-to-end.
 const toolOpeners = [
   'Open SARASWATI AI co-pilot', 'Open NASA-trained ML anomaly monitor', 'Open real-time ingest feeds',
   'Open PSLV-C59 campaign orchestrator', 'Open alarm history review', 'Open space weather monitor',
-  'Open flight operations rulebook', 'Open CCSDS telemetry packet inspector', 'Open Simulink aerospace architecture viewer',
+  'Open flight operations rulebook', 'Open CCSDS packet visualiser', 'Open Simulink aerospace architecture viewer',
   'Open multiplayer training room', 'Open mission theater session replay', 'Open pilot report',
 ];
 
@@ -101,15 +104,16 @@ for (const size of screenSizes) {
     ]);
     // The feed tool must remain operable when its public sources are unavailable.
     await page.route((url) => unavailableFeeds.has(url.pathname), (route) => route.fulfill({ status: 503 }));
-    const launcher = page.getByRole('button', { name: 'Open tools menu', exact: true });
+    const launcher = page.getByRole('button', { name: 'Tools', exact: true });
     await expect(launcher).toBeInViewport();
     for (const name of toolOpeners) {
       await test.step(name, async () => {
         await launcher.click();
         await page.getByRole('menuitem', { name, exact: true }).click();
         const dialog = page.getByRole('dialog');
-        await expect(dialog).toHaveCount(1);
-        await expect(dialog.getByRole('button', { name: /^close\b/i }).first()).toBeInViewport();
+        // Cold lazy-chunk transform under load can exceed the 5s default before the dialog mounts.
+        await expect(dialog).toHaveCount(1, { timeout: 30_000 });
+        await expect(dialog.getByRole('button', { name: /^close\b/i }).first()).toBeInViewport({ timeout: 30_000 });
         await noPageOverflow(page);
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);

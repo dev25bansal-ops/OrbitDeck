@@ -3,10 +3,13 @@
  *
  * THE DEFECT. `src/server/src/auth.ts` checks at module load whether `keys/`
  * holds exactly one half of the RS256 pair and calls `process.exit(1)` if so.
- * `jwt_public.pem` is COMMITTED while `jwt_private.pem` is gitignored
- * (`src/server/keys/.gitignore`), so every fresh clone, CI checkout and git
- * worktree has public-without-private by construction. Importing `auth.ts`
- * therefore killed the process before a single test ran:
+ * Neither half is committed — `jwt_public.pem` is gitignored exactly like
+ * `jwt_private.pem` (root .gitignore `*.pem` + `keys/`; `src/server/keys/`
+ * tracks only .gitignore / README.md / rotate-keys.sh) — so a fresh clone,
+ * CI checkout and git worktree are balanced-absent by construction, and
+ * deployments / CI mint per-run pairs locally. A half pair arises only if
+ * one half is provisioned or restored locally. Importing `auth.ts` therefore
+ * must not be killed by the guard in that case:
  *
  *   $ npx vitest run tests/jwt.test.ts
  *   FAIL  tests/jwt.test.ts
@@ -50,7 +53,7 @@ describe('FRESH-CLONE-1 — RS256 half-pair guard is test-mode exempt', () => {
     const guard = /if\s*\(\s*hasPrivateFile\s*!==\s*hasPublicFile\s*&&\s*!isTest\s*\)/.exec(AUTH_SRC);
     expect(
       guard,
-      'the half-pair guard must be `hasPrivateFile !== hasPublicFile && !isTest` — without `!isTest` a fresh clone (public committed, private gitignored) exits 1 during import and no server test can run',
+      'the half-pair guard must be `hasPrivateFile !== hasPublicFile && !isTest` — without `!isTest` a locally provisioned half pair (neither half is committed; deployments/CI mint per-run pairs) exits 1 during import and no server test can run',
     ).not.toBeNull();
   });
 

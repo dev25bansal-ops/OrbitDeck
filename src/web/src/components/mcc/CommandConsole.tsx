@@ -81,6 +81,7 @@ import {
   sendTelecommand,
 } from '../../services/socketService';
 import { useMissionClock } from '../../hooks/useMissionClock';
+import { missionClock } from '../../state/missionClock';
 import {
   appendLog,
   classifyRoomError,
@@ -109,6 +110,12 @@ export interface CommandConsoleProps {
   /** Window-sized tile: log + input only. */
   compact?: boolean;
 }
+
+/**
+ * Item 3: ↑/↓ recall history cap — matches the scrollback ring's LOG_CAP
+ * (commandConsoleLogic.ts:298). Drop-oldest, dedupe preserved in submit().
+ */
+const HISTORY_CAP = 200;
 
 const OUTCOME_CLASS: Record<CommandLogEntry['outcome'], string> = {
   OK: 'text-mcc-nominal',
@@ -186,8 +193,37 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
   const submit = useCallback(async () => {
     const raw = draft.trim();
     if (!raw || busyRef.current) return;
-    const tMs = Number.isFinite(clock.metSeconds)
-      ? Math.round(clock.metSeconds * 1000)
+    // Item 2 (solo-operator clock): missionClock is armed ONLY by
+    // LaunchSequencer's BEGIN COUNTDOWN (LaunchSequencer.tsx:312). A solo
+    // operator who never opens that panel otherwise lives on a PRELAUNCH
+    // clock with metSeconds pinned to 0, so every scrollback line stamped
+    // T+000:00:00 while the twin's own missionTimeSeconds advanced. When
+    // the mission clock is unarmed (never liftoff-referenced), fall back
+    // to the twin's mission time — the same source TelemetryDashboard
+    // stamps its strip axis with (TelemetryDashboard.tsx:284) — so the
+    // stamp is real mission time. An ARMED clock still wins unchanged:
+    // deriveClock (missionClock.ts:137) only produces a live MET once
+    // liftoffAtMs is set, so liftoffReached / tMinusSeconds!==null /
+    // liftoffAtMs!==null all mean the sequencer's clock is live and its
+    // value is authoritative (including a genuine held/zero MET). We read
+    // the singleton imperatively at submit — never arm it from render.
+    // Item 5: `running` alone must NOT count as armed. A startMission-only
+    // clock sets running=true with liftoffAtMs still null (deriveClock then
+    // pins metSeconds to 0, missionClock.ts:150), so counting it suppressed
+    // the twin fallback and stamped T+000:00:00 forever. LaunchSequencer
+    // arms exclusively via startCountdown (:312), which sets liftoffAtMs —
+    // so the surviving three arms cover every real sequencer state.
+    const snap = missionClock.getSnapshot();
+    const clockArmed =
+      snap.liftoffReached || snap.tMinusSeconds !== null || snap.liftoffAtMs !== null;
+    const fallbackSeconds = twinStore.getLastState().missionTimeSeconds;
+    const effectiveSeconds = clockArmed
+      ? clock.metSeconds
+      : Number.isFinite(fallbackSeconds)
+        ? fallbackSeconds
+        : clock.metSeconds;
+    const tMs = Number.isFinite(effectiveSeconds)
+      ? Math.round(effectiveSeconds * 1000)
       : // MET is not finite (twin not yet reporting). Stamping the line with the
         // raw product would render "T+NaN:NaN" in the scrollback — a fabricated
         // mission time on the record of the shift. 0 keeps the row honestly
@@ -211,7 +247,11 @@ export const CommandConsole: React.FC<CommandConsoleProps> = ({ className = '', 
     }
     // Grammar history: every non-empty line the operator sent is recallable,
     // accepted or not — TCC history logs attempts, not just successes.
-    setHistory((h) => (h[h.length - 1] === raw ? h : [...h, raw]));
+    setHistory((h) => {
+      if (h[h.length - 1] === raw) return h;
+      const next = [...h, raw];
+      return next.length > HISTORY_CAP ? next.slice(next.length - HISTORY_CAP) : next;
+    });
     setHistCursor(-1);
     setDraft('');
     setCompletions([]);

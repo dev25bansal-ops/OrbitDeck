@@ -21,7 +21,7 @@ import {
   type AdoptionSection,
 } from '../../data/adoption/adoptionRegistry';
 import { Markdown } from './markdown';
-import { GraduationCap, Rocket, ExternalLink, ChevronRight, ShieldAlert, ClipboardCheck } from 'lucide-react';
+import { GraduationCap, Rocket, ExternalLink, ChevronRight, ChevronLeft, ChevronDown, ShieldAlert, ClipboardCheck } from 'lucide-react';
 import { openModalId } from '../../state/modalStore';
 
 /** Lazily reachable bodies — kept out of the entry chunk like every other view. */
@@ -81,7 +81,7 @@ function evidenceLabel(path: string): string {
     'LICENSE': 'Licence',
     'docker-compose.yml': 'Deployment',
     'Dockerfile': 'Container build',
-    'COLLABORATION.md': 'Contributing guide',
+    'CONTRIBUTING.md': 'Contributing guide',
   };
   if (known[base]) return known[base];
   const dir = path.split('/').slice(0, -1).join(' / ');
@@ -109,6 +109,49 @@ function requestedSlug(): string | null {
   }
 }
 
+/**
+ * Short rail labels. The registry is generated from manifest.json
+ * (scripts/build-adoption.mjs), so a `navLabel` field cannot be added to the
+ * generated entries from here; this overlay maps the long titles to the short
+ * names the rail and the prev/next footer show. Entries not listed fall back
+ * to their full `title` (the article heading always shows the full title).
+ */
+export const NAV_LABELS: Readonly<Record<string, string>> = {
+  'why-adopt': 'Why rehearse?',
+  'curriculum-integration': 'Curriculum integration',
+  'course-labs': 'Course labs',
+  'capstone-cubesat': 'Capstone CubeSat',
+  'thesis-research': 'Thesis & research',
+  'instructor-authoring': 'Instructor authoring',
+  'assessment-grading': 'Assessment & grading',
+  'multiseat-classroom': 'Multi-seat classroom',
+  'accessibility-classroom': 'Accessibility & lab hardware',
+  'student-data-privacy': 'Student data & privacy',
+  'licensing-costs': 'Licensing & cost',
+  'lab-deployment': 'Lab deployment',
+  'workstation-classroom': 'No-server classroom',
+  'security-procurement': 'Security review',
+  'team-adoption-roadmap': '90-day adoption plan',
+  'connect-your-telemetry': 'Map your telemetry',
+  'fault-taxonomy-mapping': 'Map your FDIR',
+  'fmeca-to-scenario': 'FMECA → scenario',
+  'ccsds-integration': 'CCSDS downlink',
+  'ml-on-your-telemetry': 'Anomaly detectors',
+  'leop-campaign-rehearsal': 'LEOP rehearsal',
+  'aar-post-anomaly': 'Post-anomaly review',
+  'counterfactual-mishap': 'Counterfactual debrief',
+  'mission-theater-audit': 'Mission Theater audit',
+  'federated-across-teams': 'Federated detection',
+  'orbit-groundstation-config': 'Orbit & ground stations',
+  'digital-twin-library': 'C++ twin library',
+  'integration-with-existing-mcs': 'Next to your MCS',
+};
+
+/** Short label for the rail and prev/next footer; full title when none is listed. */
+export function sectionNavLabel(section: AdoptionSection): string {
+  return NAV_LABELS[section.slug] ?? section.title;
+}
+
 export const AdoptionWorkspace: React.FC = () => {
   const [audience, setAudience] = useState<AdoptionAudience>('universities');
   const [activeSlug, setActiveSlug] = useState<string>(initialSlug);
@@ -123,6 +166,52 @@ export const AdoptionWorkspace: React.FC = () => {
     [activeSlug],
   );
   const firstSection = path[0];
+
+  // Collapsible rail groups. Every group starts closed except the one holding
+  // the section open on arrival; opening a section (rail click, deep link,
+  // audience switch, prev/next footer) always opens its group — see the effect
+  // below. A group the visitor closes by hand stays closed while it holds the
+  // active section, until they reopen it or navigate elsewhere.
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<string>>(() => {
+    const arrivedGroup = ADOPTION_SECTIONS.find((s) => s.slug === initialSlug())?.group;
+    return new Set(ADOPTION_GROUPS.map((g) => g.id).filter((id) => id !== arrivedGroup));
+  });
+  const toggleGroup = (groupId: string) =>
+    setClosedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupId)) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+  const isGroupOpen = (groupId: string) => !closedGroups.has(groupId);
+
+  // The section the reader is looking at, for rail highlighting + wayfinding:
+  // the limits register and the not-found pane keep the last real section
+  // highlighted, exactly as the rail always has.
+  const displaySlug = showLimits || sectionNotFound ? lastSectionSlug : activeSlug;
+  const displayIndex = path.findIndex((s) => s.slug === displaySlug);
+  const displaySection = displayIndex >= 0 ? path[displayIndex] : undefined;
+  const activeGroupId = displaySection?.group;
+
+  // Navigating into a section opens its rail group (deep links, audience
+  // switches and the popstate sync all land here through activeSlug).
+  React.useEffect(() => {
+    if (!activeGroupId) return;
+    setClosedGroups((prev) => {
+      if (!prev.has(activeGroupId)) return prev;
+      const next = new Set(prev);
+      next.delete(activeGroupId);
+      return next;
+    });
+  }, [activeGroupId]);
+
+  // Prev/next wayfinding follows the audience path — the registry `order`
+  // the reader walks the guide in — so the neighbours are always sections
+  // the current audience path actually contains.
+  const prevSection = displayIndex > 0 ? path[displayIndex - 1] : undefined;
+  const nextSection =
+    displayIndex >= 0 && displayIndex < path.length - 1 ? path[displayIndex + 1] : undefined;
+  const railBaseId = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   const selectSlug = (slug: string) => {
     if (!ADOPTION_SECTIONS.some((s) => s.slug === slug)) {
@@ -261,32 +350,53 @@ export const AdoptionWorkspace: React.FC = () => {
             {ADOPTION_GROUPS.map((group) => {
               const items = path.filter((s) => s.group === group.id);
               if (items.length === 0) return null;
+              const open = isGroupOpen(group.id);
+              const panelId = `${railBaseId}-group-${group.id}`;
               return (
                 <div key={group.id} className="py-4">
-                  <h3 className="text-sm font-semibold">{group.title}</h3>
-                  <p className="mb-2 mt-1 text-sm leading-snug text-brief-muted">{group.blurb}</p>
-                  <ul className="space-y-0.5">
-                    {items.map((s) => {
-                      const isActive = s.slug === (showLimits || sectionNotFound ? lastSectionSlug : activeSlug);
-                      return (
-                        <li key={s.slug}>
-                          <button
-                            type="button"
-                            onClick={() => selectSlug(s.slug)}
-                            aria-current={isActive ? 'true' : undefined}
-                            className={`flex min-h-10 w-full items-start gap-2 rounded-md border-l-2 px-2 py-2 text-left text-sm leading-snug focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brief-mark ${
-                              isActive
-                                ? 'border-brief-mark bg-brief-tint font-semibold text-brief-mark'
-                                : 'border-transparent text-brief-ink hover:bg-brief-paper'
-                            }`}
-                          >
-                            <ChevronRight className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                            {s.title}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <h3>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      aria-expanded={open}
+                      aria-controls={panelId}
+                      className="flex min-h-8 w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brief-mark"
+                    >
+                      <ChevronDown
+                        className={`size-4 shrink-0 transition-transform ${open ? '' : '-rotate-90'}`}
+                        aria-hidden="true"
+                      />
+                      {group.title}
+                    </button>
+                  </h3>
+                  {open && (
+                    <div id={panelId}>
+                      <p className="mb-2 mt-1 text-sm leading-snug text-brief-muted">{group.blurb}</p>
+                      <ul className="space-y-0.5">
+                        {items.map((s) => {
+                          const isActive = s.slug === displaySlug;
+                          return (
+                            <li key={s.slug}>
+                              <button
+                                type="button"
+                                onClick={() => selectSlug(s.slug)}
+                                aria-current={isActive ? 'true' : undefined}
+                                title={s.title}
+                                className={`flex min-h-10 w-full items-start gap-2 rounded-md border-l-2 px-2 py-2 text-left text-sm leading-snug focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brief-mark ${
+                                  isActive
+                                    ? 'border-brief-mark bg-brief-tint font-semibold text-brief-mark'
+                                    : 'border-transparent text-brief-ink hover:bg-brief-paper'
+                                }`}
+                              >
+                                <ChevronRight className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                                {sectionNavLabel(s)}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -328,12 +438,46 @@ export const AdoptionWorkspace: React.FC = () => {
                   <h1 className="font-display text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{active.title}</h1>
                   <p className="mt-3 text-lg leading-relaxed text-brief-muted">{active.summary}</p>
                 </header>
-                <footer className="sr-only">Adoption guide</footer>
                 <RouteErrorBoundary routeName={`/adopt/${active.slug}`}>
                   <Suspense fallback={<p role="status" className="text-base text-brief-muted">Loading section…</p>}>
                     <AdoptionBody slug={active.slug} onNavigateSection={selectSlug} />
                   </Suspense>
                 </RouteErrorBoundary>
+                {(prevSection || nextSection) && (
+                  <nav
+                    aria-label="Section wayfinding"
+                    className="mt-8 flex flex-wrap items-stretch justify-between gap-3 border-t border-brief-line pt-6"
+                  >
+                    {prevSection ? (
+                      <button
+                        type="button"
+                        onClick={() => selectSlug(prevSection.slug)}
+                        className="od-public-button min-w-0"
+                      >
+                        <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
+                        <span className="text-left">
+                          <span className="block text-xs font-semibold uppercase tracking-wide text-brief-muted">Previous</span>
+                          <span className="block truncate">{sectionNavLabel(prevSection)}</span>
+                        </span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    {nextSection && (
+                      <button
+                        type="button"
+                        onClick={() => selectSlug(nextSection.slug)}
+                        className="od-public-button od-public-primary min-w-0"
+                      >
+                        <span className="text-right">
+                          <span className="block text-xs font-semibold uppercase tracking-wide opacity-80">Next</span>
+                          <span className="block truncate">{sectionNavLabel(nextSection)}</span>
+                        </span>
+                        <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
+                  </nav>
+                )}
               </>
             )}
 

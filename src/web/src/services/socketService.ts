@@ -247,7 +247,8 @@ export function configureRoomRole(role: MissionRole, secret?: string, credential
  *
  * The exact codes the gateway emits on the join path
  * (src/server/src/server.ts — join_room / canJoinRoom):
- *   UNAUTHENTICATED, ROOM_NOT_FOUND, ROOM_HAS_INSTRUCTOR,
+ *   UNAUTHENTICATED, UNAUTHORIZED (GAP-4 stale-session revalidation, which
+ *   runs before the join handler), ROOM_NOT_FOUND, ROOM_HAS_INSTRUCTOR,
  *   HANDOVER_NOT_AUTHORIZED, NO_INSTRUCTOR,
  *   ROOM_FULL, JOIN_DENIED, VALIDATION_ERROR, CAPACITY
  * and NOT_IN_ROOM / FORBIDDEN / RATE_LIMITED are NOT join failures.
@@ -261,6 +262,7 @@ export function configureRoomRole(role: MissionRole, secret?: string, credential
  */
 const ROOM_ADMISSION_CODES = [
   'UNAUTHENTICATED',
+  'UNAUTHORIZED',
   'ROOM_NOT_FOUND',
   'ROOM_HAS_INSTRUCTOR',
   'HANDOVER_NOT_AUTHORIZED',

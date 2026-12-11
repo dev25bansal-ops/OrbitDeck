@@ -69,6 +69,82 @@ function alarmsWith(ids: readonly string[]): Alarm[] {
 }
 
 /**
+ * Step-5 evidence pack: ack/clear stamps on the raise clock. The raise
+ * timestamp is `state.timestamp` (wall-clock epoch ms, set in update()); the
+ * ack/clear stamps must read that SAME source so latency = ackAt − raisedAt
+ * is meaningful, and must be omitted while the transition has not happened.
+ */
+describe('7. step-5 stamps: acknowledgedAt/clearedAt on the raise clock', () => {
+  it('a freshly raised alarm omits both stamps (omission-when-absent)', () => {
+    const raised = raiseFault('STAR_TRACKER_LOCK_LOSS', ['st1_loss'], 200);
+    expect(raised.acknowledgedAt).toBeUndefined();
+    expect(raised.clearedAt).toBeUndefined();
+    // structuredClone drops undefined-valued keys — the wire shape must omit them.
+    expect('acknowledgedAt' in raised).toBe(false);
+    expect('clearedAt' in raised).toBe(false);
+  });
+
+  it('acknowledgeAlarm stamps acknowledgedAt from state.timestamp — ack latency derivable', () => {
+    const raised = raiseFault('STAR_TRACKER_LOCK_LOSS', ['st1_loss'], 200);
+    // Advance the mission clock past the raise so the latency is non-zero and checkable.
+    twin.update(DT);
+    const ackClock = twin.getStateRef().timestamp;
+
+    twin.acknowledgeAlarm(raised.id);
+
+    const entry = alarmsWith(['st1_loss']).find((a) => a.id === raised.id)!;
+    expect(entry.acknowledged).toBe(true);
+    expect(entry.acknowledgedAt).toBe(ackClock);
+    expect(entry.acknowledgedAt! - entry.timestamp).toBe(ackClock - raised.timestamp);
+    expect(entry.acknowledgedAt! - entry.timestamp).toBeGreaterThanOrEqual(0);
+  });
+
+  it('a second acknowledgeAlarm keeps the FIRST stamp (first-ack wins)', () => {
+    const raised = raiseFault('STAR_TRACKER_LOCK_LOSS', ['st1_loss'], 200);
+    twin.update(DT);
+    twin.acknowledgeAlarm(raised.id);
+    const first = alarmsWith(['st1_loss']).find((a) => a.id === raised.id)!.acknowledgedAt;
+
+    twin.update(DT);
+    twin.update(DT);
+    twin.acknowledgeAlarm(raised.id);
+
+    const entry = alarmsWith(['st1_loss']).find((a) => a.id === raised.id)!;
+    expect(entry.acknowledgedAt).toBe(first);
+  });
+
+  it('clearFault stamps clearedAt from state.timestamp and leaves ack state untouched', () => {
+    raiseFault('STAR_TRACKER_LOCK_LOSS', ['st1_loss'], 200);
+    const clearClock = twin.getStateRef().timestamp;
+
+    twin.clearFault('STAR_TRACKER_LOCK_LOSS');
+
+    const entry = alarmsWith(['st1_loss'])[0]!;
+    expect(entry.cleared).toBe(true);
+    expect(entry.clearedAt).toBe(clearClock);
+    expect(entry.acknowledged).toBe(false);
+    expect(entry.acknowledgedAt).toBeUndefined();
+  });
+
+  it('acknowledge then clear stamps BOTH, each on the raise clock', () => {
+    const raised = raiseFault('STAR_TRACKER_LOCK_LOSS', ['st1_loss'], 200);
+    twin.update(DT);
+    const ackClock = twin.getStateRef().timestamp;
+    twin.acknowledgeAlarm(raised.id);
+    twin.update(DT);
+    const clearClock = twin.getStateRef().timestamp;
+
+    twin.clearAllFaults();
+
+    const entry = alarmsWith(['st1_loss']).find((a) => a.id === raised.id)!;
+    expect(entry.acknowledgedAt).toBe(ackClock);
+    expect(entry.clearedAt).toBe(clearClock);
+    expect(entry.acknowledgedAt! - entry.timestamp).toBe(ackClock - raised.timestamp);
+    expect(entry.clearedAt! - entry.timestamp).toBe(clearClock - raised.timestamp);
+  });
+});
+
+/**
  * Ticks until an UNCLEARED alarm with one of `ids` is present, or `undefined`
  * within the horizon. Returns the raised entry (a clone — re-read via
  * `alarmsWith` after any mutation under test).

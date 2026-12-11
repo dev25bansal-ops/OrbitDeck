@@ -319,6 +319,83 @@ describe('OrbitGroundTrackMap — coordinate badge formatting', () => {
   });
 });
 
+describe('OrbitGroundTrackMap — memo keys TLE identity, not just spacecraft id', () => {
+  // Real public ISS TLE (same fixture as OrbitGroundTrackMap.test.ts, epoch
+  // 2008-09-20.5178) and a same-satellite reload one epoch later: identical
+  // id 25544 / international designator, mean anomaly advanced 2° — a fresh
+  // TLE for the SAME spacecraft. The old memo deps [memoKey, id, twinEpochMs]
+  // were unchanged by such a reload within a 10s bucket, so the map served
+  // the previous TLE's track for up to 10 s. The fix keys on the raw TLE lines.
+  const ISS_A_L1 = '1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927';
+  const ISS_A_L2 = '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.4981554441302';
+  const ISS_B_L2 = '2 25544  51.6416 247.4627 0006703 130.5360 327.0288 15.4981554551303';
+
+  const trackPoints = (container: HTMLElement): string =>
+    [...container.querySelectorAll('polyline')]
+      .map((p) => p.getAttribute('points') ?? '')
+      .join(' ');
+
+  it('same id, changed TLE, same 10s bucket → recomputes instead of serving the stale track', () => {
+    const modelA = {
+      id: 'tle-test',
+      name: 'TLE Test Sat',
+      tleLine1: ISS_A_L1,
+      tleLine2: ISS_A_L2,
+    } as unknown as SatelliteState['spacecraftModel'];
+    const modelB = {
+      id: 'tle-test', // SAME id — only the TLE content changed
+      name: 'TLE Test Sat',
+      tleLine1: ISS_A_L1,
+      tleLine2: ISS_B_L2,
+    } as unknown as SatelliteState['spacecraftModel'];
+    const stateA = { ...baseState, missionTimeSeconds: 1234.5, spacecraftModel: modelA };
+    // Same 10s bucket (123.45 → 123), so memoKey cannot be what flips it.
+    const stateB = { ...stateA, spacecraftModel: modelB };
+    expect(Math.floor(stateA.missionTimeSeconds / 10)).toBe(
+      Math.floor(stateB.missionTimeSeconds / 10),
+    );
+
+    const { container, rerender } = render(<OrbitGroundTrackMap state={stateA} />);
+    const first = trackPoints(container);
+    expect(first.split(' ').filter(Boolean).length).toBeGreaterThanOrEqual(10);
+
+    rerender(<OrbitGroundTrackMap state={stateB} />);
+    const second = trackPoints(container);
+    expect(
+      second,
+      'same-spacecraft TLE reload in the same 10s bucket still served the previous track from memo',
+    ).not.toBe(first);
+  });
+
+  it('identical TLE in the same bucket is still a memo hit (the fix does not defeat the 10s memo)', () => {
+    const modelA = {
+      id: 'tle-test',
+      name: 'TLE Test Sat',
+      tleLine1: ISS_A_L1,
+      tleLine2: ISS_A_L2,
+    } as unknown as SatelliteState['spacecraftModel'];
+    const { container, rerender } = render(
+      <OrbitGroundTrackMap state={{ ...baseState, missionTimeSeconds: 1234.5, spacecraftModel: modelA }} />,
+    );
+    const first = trackPoints(container);
+    // String equality alone would stay green whenever a recompute's 1-decimal
+    // points coincide with the cached ones, so count the fallback builder's
+    // one-per-recompute Date.now() read (twin is unregistered in this fixture)
+    // across the rerender: a memo miss calls it, a memo hit does not.
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      const callsBefore = nowSpy.mock.calls.length;
+      rerender(
+        <OrbitGroundTrackMap state={{ ...baseState, missionTimeSeconds: 1239.9, spacecraftModel: modelA }} />,
+      );
+      expect(nowSpy.mock.calls.length - callsBefore).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
+    expect(trackPoints(container)).toBe(first);
+  });
+});
+
 describe('OrbitGroundTrackMap — pass claims must follow geometry, not the rehearsal countdown (A2-Ticket-2)', () => {
   // isInPass is a pure elapsed-time rehearsal countdown (groundStationSeed +
   // physicsEngine tick). Elevation is recomputed honestly every tick and the RF

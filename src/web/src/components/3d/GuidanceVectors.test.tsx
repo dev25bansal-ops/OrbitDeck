@@ -2,8 +2,8 @@
  * Behavioural suite for `GuidanceVectors.tsx` — the REAL component body driven
  * through `tests/helpers/r3fHarness`, not a source scan.
  *
- * What is actually exercised here (real Vector3 / ArrowHelper math runs, so a
- * NaN written into an arrow is observable in an assertion):
+ * What is actually exercised here (real Vector3 / mesh math runs, so a NaN
+ * written into an arrow is observable in an assertion):
  *  - the frame loop re-orients the sun arrow from the LIVE attitude,
  *  - the mission-time fallback runs when `sceneSunState.live` is false,
  *  - the nadir arrow is always body -Z, the velocity arrow always body +Y,
@@ -15,18 +15,17 @@
  *    `sceneSunState.dir` is never written through,
  *  - the arrows are mount-stable and the `showVectors` toggle is a VISIBILITY
  *    write, not a remount,
- *  - all six ArrowHelpers are disposed on unmount (the A16-M4 leak).
+ *  - all six mesh arrows' materials are disposed on unmount (the A16-M4 leak).
  *
- * ACCESSOR — WHY `three` IS PARTIALLY MOCKED HERE: R3F's `<primitive>` renders
- * as an unknown DOM tag under the harness, so the handed objects cannot be read
- * off the container the way drei host intrinsics can. The repo has already been
- * bitten twice on this: three's ESM namespace is non-configurable, so
- * `vi.spyOn(THREE, 'ArrowHelper')` records zero calls. The fix is to mock the
- * MODULE (whose exports vitest can replace) and override exactly one symbol —
- * `ArrowHelper` — with a recording subclass whose `super` is the REAL one. Every
- * other three symbol (`Vector3`, `Quaternion`, `Euler`, `MathUtils`, …) is the
- * real one by spread, so the maths, the NaN propagation and `ArrowHelper`'s own
- * `setDirection` / `setLength` / `dispose` behaviour are all genuine.
+ * ACCESSOR — `<primitive>` renders as an unknown DOM tag under the harness,
+ * so the handed objects cannot be read off the container the way drei host
+ * intrinsics can. The objects are reached through the recording jsxDEV
+ * wrapper below (which captures the props R3F would read), and their pose
+ * is read off the real three objects: the arrow group's quaternion IS its
+ * direction (+Y canonical spun onto dir), the shaft mesh's scale.y is the
+ * shaft span, the cone mesh's position.y is the tip. Meshes/geometries/
+ * materials are REAL (three is unmocked) — a NaN written into a scale or
+ * quaternion is observable, which is the whole point.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
@@ -60,46 +59,18 @@ vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
   };
 });
 
-// Per-test registry, read by the recording subclass below. Lives in vi.hoisted
-// because the `vi.mock` factory runs before this file's imports.
-const rec = vi.hoisted(() => ({
-  /**
-   * The arrows this layer built, in creation order. Typed as `ArrowHelper[]`
-   * rather than `unknown[]`: every reader here narrows it again by hand
-   * (`dir(h)`, `headOffset(h)`), and recording it as `unknown` pushed that
-   * narrowing onto each call site instead of onto the one producer that knows.
-   */
-  built: [] as import('three').ArrowHelper[],
-  disposed: [] as unknown[],
-  /**
-   * When this returns true for an instance, dispose() records but does NOT run.
-   *
-   * Takes the instance so a test can single one out. Explicitly `boolean`-typed:
-   * inferred from the `() => false` literal the parameter would be an implicit
-   * `any` and the return a `false` literal, so a test assigning `() => true` — the
-   * whole point of the flag — would not compile.
-   */
-  skipDispose: (_instance: unknown): boolean => false,
-}));
+// The arrow type the component builds. Structural (not the component's
+// private class): a Group whose children are the shaft + cone meshes and
+// which carries setDirection/setLength/dispose.
+interface GuidanceArrowStub {
+  quaternion: THREE.Quaternion;
+  dispose(): void;
+  shaft: THREE.Mesh;
+  cone: THREE.Mesh;
+}
 
 vi.mock('@react-three/fiber', () => import('../../../tests/helpers/r3fHarness')
   .then((m) => m.makeR3FMock((h.r = m.createR3FHarness()))));
-
-vi.mock('three', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('three')>();
-  class RecordedArrowHelper extends actual.ArrowHelper {
-    constructor(...args: ConstructorParameters<typeof actual.ArrowHelper>) {
-      super(...args);
-      rec.built.push(this);
-    }
-    override dispose(): void {
-      rec.disposed.push(this);
-      if (rec.skipDispose(this)) return;
-      super.dispose();
-    }
-  }
-  return { ...actual, ArrowHelper: RecordedArrowHelper };
-});
 
 import type { R3FHarness } from '../../../tests/helpers/r3fHarness';
 import { GuidanceVectors } from './GuidanceVectors';
@@ -123,15 +94,21 @@ function makeState(over: Partial<SatelliteState> = {}): SatelliteState {
   } as unknown as SatelliteState;
 }
 
-/** The six helpers the component owns, in construction order:
- *  [sun, nadir, vel, xAxis, yAxis, zAxis]. */
-function helpers(): THREE.ArrowHelper[] {
-  expect(rec.built).toHaveLength(6);
-  return rec.built as THREE.ArrowHelper[];
+/**
+ * The six arrows the component handed to R3F, in render order:
+ * [sun, nadir, vel, xAxis, yAxis, zAxis]. Read off the recorded
+ * `<primitive object>` props — identity-stable across re-renders, which is
+ * what the mount-stability assertions check. The recorder accumulates one
+ * entry per render pass, so the CURRENT tree is the last six recorded.
+ */
+function helpers(): GuidanceArrowStub[] {
+  const prims = renderedPrimitives();
+  expect(prims.length).toBeGreaterThanOrEqual(6);
+  return prims.slice(-6) as unknown as GuidanceArrowStub[];
 }
 
 /** The three guidance arrows only. */
-function guidance(): [THREE.ArrowHelper, THREE.ArrowHelper, THREE.ArrowHelper] {
+function guidance(): [GuidanceArrowStub, GuidanceArrowStub, GuidanceArrowStub] {
   const [sun, nadir, vel] = helpers();
   return [sun, nadir, vel];
 }
@@ -139,35 +116,37 @@ function guidance(): [THREE.ArrowHelper, THREE.ArrowHelper, THREE.ArrowHelper] {
 /**
  * The world direction each arrow is currently posed along.
  *
- * three's `ArrowHelper` keeps NO `direction` field: `setDirection(dir)` rotates
- * the helper's OWN quaternion (a +Y-aligned canonical arrow spun onto `dir`), and
- * `setLength` writes only `line.scale` / `cone.scale` / `cone.position.y`. So the
- * orientation the renderer draws is the arrow's quaternion applied to +Y. That
- * also means an ARROW'S OWN quaternion is exactly its direction (modulo the
- * half-turn symmetry of the 180° case), which is what these assertions read.
+ * A guidance arrow keeps NO `direction` field: `setDirection(dir)` rotates
+ * the arrow's OWN quaternion (a +Y-aligned canonical arrow spun onto `dir`),
+ * and `setLength` writes only `shaft.scale` / `cone.scale` /
+ * `cone.position.y`. So the orientation the renderer draws is the arrow's
+ * quaternion applied to +Y. That also means an ARROW'S OWN quaternion is
+ * exactly its direction (modulo the half-turn symmetry of the 180° case),
+ * which is what these assertions read.
  */
-function dir(a: THREE.ArrowHelper): THREE.Vector3 {
+function dir(a: GuidanceArrowStub): THREE.Vector3 {
   return new THREE.Vector3(0, 1, 0).applyQuaternion(a.quaternion).normalize();
 }
 
 /** Where the arrow's HEAD sits, in the arrow's own frame — proves setLength ran. */
-function headOffset(a: THREE.ArrowHelper): number {
-  return (a as unknown as { cone: THREE.Mesh }).cone.position.y;
+function headOffset(a: GuidanceArrowStub): number {
+  return a.cone.position.y;
 }
 
-function line(a: THREE.ArrowHelper): THREE.Line {
-  return (a as unknown as { line: THREE.Line }).line;
+function shaft(a: GuidanceArrowStub): THREE.Mesh {
+  return a.shaft;
 }
 
-function cone(a: THREE.ArrowHelper): THREE.Mesh {
-  return (a as unknown as { cone: THREE.Mesh }).cone;
+function cone(a: GuidanceArrowStub): THREE.Mesh {
+  return a.cone;
 }
 
 /**
- * `Mesh.material` is `Material | Material[]`. These helpers hold one material
- * each, so resolve it here — once — rather than casting at every listener site.
+ * `Mesh.material` is `Material | Material[]`. Shaft and cone share ONE
+ * material each, so resolve it here — once — rather than casting at every
+ * listener site.
  */
-function singleMaterial(m: THREE.Line | THREE.Mesh): THREE.Material {
+function singleMaterial(m: THREE.Mesh): THREE.Material {
   if (Array.isArray(m.material)) {
     throw new Error(`expected a single material, got ${m.material.length}`);
   }
@@ -195,9 +174,6 @@ beforeEach(() => {
   h.r!.reset();
   cleanup();
   hosts.length = 0;
-  rec.built.length = 0;
-  rec.disposed.length = 0;
-  rec.skipDispose = () => false;
   // `sceneSunState` is a module-level singleton the environment component writes
   // in production; restore its seeded state per test.
   sceneSunState.live = false;
@@ -211,16 +187,18 @@ afterEach(() => {
 
 // ==========================================================================
 describe('GuidanceVectors — mount contract', () => {
-  it('hands six ArrowHelpers to the scene: 3 guidance + 3 body axes', () => {
+  it('hands six mesh arrows to the scene: 3 guidance + 3 body axes', () => {
     render(<GuidanceVectors stateRef={{ current: makeState() }} showVectors={false} />);
-    expect(rec.built).toHaveLength(6);
-    // The six constructed helpers are exactly the six R3F was handed.
-    expect(renderedPrimitives()).toEqual(helpers());
-    for (const a of helpers()) {
-      expect(a.type).toBe('ArrowHelper');
-      // Each helper owns a Line + a Cone, i.e. 6*2 = 12 renderable children.
-      expect((a as unknown as { line: unknown }).line).toBeTruthy();
-      expect((a as unknown as { cone: unknown }).cone).toBeTruthy();
+    const all = helpers();
+    expect(all).toHaveLength(6);
+    // Each arrow is a cylinder shaft + cone head MESH pair (no Line stroke).
+    for (const a of all) {
+      expect(a.shaft).toBeTruthy();
+      expect(a.cone).toBeTruthy();
+      expect(a.shaft.geometry.type).toBe('CylinderGeometry');
+      expect(a.cone.geometry.type).toBe('ConeGeometry');
+      // One shared material per arrow (the head shades with the shaft).
+      expect(singleMaterial(a.shaft)).toBe(singleMaterial(a.cone));
     }
   });
 
@@ -242,13 +220,15 @@ describe('GuidanceVectors — mount contract', () => {
   it('showVectors=true flips ONLY the visibility flag — same six objects, no remount', () => {
     const ref = { current: makeState() };
     const { rerender } = render(<GuidanceVectors stateRef={ref} showVectors={false} />);
-    const before = rec.built.slice();
+    const before = helpers().slice();
 
     rerender(<GuidanceVectors stateRef={ref} showVectors />);
 
-    // Identity-stable: a remount would have rebuilt all six ArrowHelpers.
-    expect(rec.built).toHaveLength(6);
-    for (let i = 0; i < 6; i++) expect(rec.built[i]).toBe(before[i]);
+    // Identity-stable: a remount would have rebuilt all six arrows. The
+    // handed objects are the same instances in the same order.
+    const after = helpers();
+    expect(after).toHaveLength(6);
+    for (let i = 0; i < 6; i++) expect(after[i]).toBe(before[i]);
     expect(groupVisibility('OrbitalVectors')).toBe(true);
     expect(groupVisibility('BodyAxes')).toBe(true);
 
@@ -261,7 +241,9 @@ describe('GuidanceVectors — mount contract', () => {
 
     // Toggling back is also pure visibility: still six, still the same six.
     rerender(<GuidanceVectors stateRef={ref} showVectors={false} />);
-    expect(rec.built).toHaveLength(6);
+    const again = helpers();
+    expect(again).toHaveLength(6);
+    for (let i = 0; i < 6; i++) expect(again[i]).toBe(before[i]);
     expect(groupVisibility('OrbitalVectors')).toBe(false);
     expect(groupVisibility('BodyAxes')).toBe(false);
   });
@@ -390,30 +372,30 @@ describe('GuidanceVectors — the frame loop', () => {
     const ref = { current: makeState() };
     render(<GuidanceVectors stateRef={ref} showVectors />);
     const [, , vel] = guidance();
-    // three's setLength(l, headLength, headWidth) sets line.scale.y = l -
-    // headLength and cone.scale.y = headLength. With the component's base 2.0
-    // and 0.35 head ratio, that is (2.0 - 0.35) * s = 1.65 * s.
-    const shaft = () => line(vel).scale.y;
+    // setLength(l, headLength, headWidth) writes shaft.scale.y = l - headLength
+    // and cone.scale.y = headLength, cone at y = l. With the component's base
+    // 2.0 and 0.35 head, that is (2.0 - 0.35) * s = 1.65 * s.
+    const shaftSpan = () => shaft(vel).scale.y;
     const head = () => cone(vel).scale.y;
 
     ref.current = makeState({ velocityKmS: VELOCITY_REF_KMS }); // t = 1
     h.r!.frame(0.016);
-    expect(shaft()).toBeCloseTo(1.65, 6);
+    expect(shaftSpan()).toBeCloseTo(1.65, 6);
     expect(head()).toBeCloseTo(0.35, 6);
     expect(headOffset(vel)).toBeCloseTo(2.0, 6); // cone sits at the arrow tip
 
     ref.current = makeState({ velocityKmS: VELOCITY_REF_KMS * 4 }); // t = 4 -> max clamp
     h.r!.frame(0.016);
-    expect(shaft()).toBeCloseTo(1.65 * VELOCITY_ARROW_MAX_SCALE, 6);
+    expect(shaftSpan()).toBeCloseTo(1.65 * VELOCITY_ARROW_MAX_SCALE, 6);
 
     ref.current = makeState({ velocityKmS: 0 }); // t = 0 -> min clamp
     h.r!.frame(0.016);
-    expect(shaft()).toBeCloseTo(1.65 * VELOCITY_ARROW_MIN_SCALE, 6);
+    expect(shaftSpan()).toBeCloseTo(1.65 * VELOCITY_ARROW_MIN_SCALE, 6);
 
     // An intermediate value really does track, rather than saturating at once.
     ref.current = makeState({ velocityKmS: VELOCITY_REF_KMS / 2 });
     h.r!.frame(0.016);
-    expect(shaft()).toBeCloseTo(1.65 * 0.5, 6);
+    expect(shaftSpan()).toBeCloseTo(1.65 * 0.5, 6);
   });
 
   it.each([
@@ -428,13 +410,13 @@ describe('GuidanceVectors — the frame loop', () => {
       h.r!.frame(0.016);
       const [, , vel] = guidance();
       for (const s of [
-        line(vel).scale.x, line(vel).scale.y, line(vel).scale.z,
+        shaft(vel).scale.x, shaft(vel).scale.y, shaft(vel).scale.z,
         cone(vel).scale.x, cone(vel).scale.y, cone(vel).scale.z,
         headOffset(vel),
       ]) {
         expect(Number.isFinite(s)).toBe(true);
       }
-      expect(line(vel).scale.y).toBeCloseTo(1.65 * VELOCITY_ARROW_MIN_SCALE, 6);
+      expect(shaft(vel).scale.y).toBeCloseTo(1.65 * VELOCITY_ARROW_MIN_SCALE, 6);
       // The arrow still re-poses normally — the direction write is unconditional.
       expect(dir(vel).y).toBeCloseTo(1, 6);
     },
@@ -554,7 +536,7 @@ describe('GuidanceVectors — the frame loop', () => {
     sceneSunState.dir.set(0.6, 0.6, 0.6).normalize();
     h.r!.frame(0.016);
     const [sun, nadir, vel] = guidance();
-    // Each ArrowHelper owns its own quaternion object; sharing one would make
+    // Each arrow owns its own quaternion object; sharing one would make
     // the LAST write (velocity, +Y) overwrite the nadir pose.
     expect(sun.quaternion).not.toBe(nadir.quaternion);
     expect(nadir.quaternion).not.toBe(vel.quaternion);
@@ -596,17 +578,20 @@ describe('GuidanceVectors — the frame loop', () => {
     expect(dir(az).x).toBeCloseTo(0, 6);
   });
 
-  it('constructs nothing new across 200 frames (no per-frame ArrowHelper churn)', () => {
+  it('constructs nothing new across 200 frames (no per-frame arrow churn)', () => {
     const ref = { current: makeState() };
     render(<GuidanceVectors stateRef={ref} showVectors />);
+    const first = helpers();
     sceneSunState.live = true;
     for (let i = 0; i < 200; i++) {
       sceneSunState.dir.set(Math.sin(i), 0.5, Math.cos(i)).normalize();
       h.r!.frame(0.016);
     }
     // The pool is fixed at six for the lifetime of the mount.
-    expect(rec.built).toHaveLength(6);
-    for (const a of helpers()) expect(dir(a).length()).toBeCloseTo(1, 6);
+    const last = helpers();
+    expect(last).toHaveLength(6);
+    for (let i = 0; i < 6; i++) expect(last[i]).toBe(first[i]);
+    for (const a of last) expect(dir(a).length()).toBeCloseTo(1, 6);
   });
 
   it('a zero-length published sun direction cannot put NaN on the arrow', () => {
@@ -630,7 +615,7 @@ describe('GuidanceVectors — the frame loop', () => {
    * slot — the exact state the environment's own `lonFinite` guard and the
    * OrbitalMotionRig seed guard both defend against) walked through
    * `sunDirectionFromMissionTime` and its `.normalize()` as an all-NaN
-   * direction, which `ArrowHelper.setDirection` wrote as an all-NaN sun-arrow
+   * direction, which `setDirection` wrote as an all-NaN sun-arrow
    * quaternion. three.js never recomputes that matrixWorld from finite numbers
    * again, so the sun arrow vanishes for the rest of the session — while the
    * satellite and the two other arrows keep rendering, because the LIVE branch
@@ -667,63 +652,106 @@ describe('GuidanceVectors — the frame loop', () => {
 
 // ==========================================================================
 describe('GuidanceVectors — disposal (A16-M4 leak)', () => {
-  it('disposes all six ArrowHelpers on unmount', () => {
+  it('disposes all six arrow materials on unmount', () => {
     const { unmount } = render(
       <GuidanceVectors stateRef={{ current: makeState() }} showVectors />,
     );
-    expect(rec.disposed).toHaveLength(0);
+    const fired: unknown[] = [];
+    for (const a of helpers()) {
+      singleMaterial(a.shaft).addEventListener('dispose', () => fired.push(a));
+    }
+    expect(fired).toHaveLength(0);
     unmount();
-    expect(rec.disposed).toHaveLength(6);
+    // Shaft and cone share ONE material per arrow, so six fires cover all
+    // twelve meshes; each arrow's material is distinct.
+    expect(fired).toHaveLength(6);
+    expect(new Set(fired).size).toBe(6);
   });
 
-  it('real dispose runs: each helper releases its own line + cone GPU resources', () => {
-    // A recording-only dispose would leave these at 0; the real
-    // THREE.ArrowHelper.dispose() releases the line and cone materials.
+  it('real dispose runs: each arrow shaft + cone share one released material', () => {
     const { unmount } = render(
       <GuidanceVectors stateRef={{ current: makeState() }} showVectors />,
     );
     const [sun] = helpers();
-    const sunLine = line(sun);
-    const sunCone = cone(sun);
-    let lineDisposed = false;
+    let shaftDisposed = false;
     let coneDisposed = false;
-    singleMaterial(sunLine).addEventListener('dispose', () => { lineDisposed = true; });
-    singleMaterial(sunCone).addEventListener('dispose', () => { coneDisposed = true; });
+    singleMaterial(sun.shaft).addEventListener('dispose', () => { shaftDisposed = true; });
+    singleMaterial(sun.cone).addEventListener('dispose', () => { coneDisposed = true; });
+    // Shared, not duplicated: one material object behind both meshes.
+    expect(singleMaterial(sun.shaft)).toBe(singleMaterial(sun.cone));
     unmount();
-    expect(lineDisposed).toBe(true);
+    expect(shaftDisposed).toBe(true);
     expect(coneDisposed).toBe(true);
   });
 
-  it('a remount disposes the OLD six and allocates fresh ones (no accumulation)', () => {
+  it('the shared unit geometries are NOT disposed with an arrow (they are module-level)', () => {
     const { unmount } = render(
       <GuidanceVectors stateRef={{ current: makeState() }} showVectors />,
     );
-    const first = rec.built.slice();
+    const [sun] = helpers();
+    let shaftGeoDisposed = false;
+    let coneGeoDisposed = false;
+    sun.shaft.geometry.addEventListener('dispose', () => { shaftGeoDisposed = true; });
+    sun.cone.geometry.addEventListener('dispose', () => { coneGeoDisposed = true; });
     unmount();
-    expect(rec.disposed).toHaveLength(6);
+    // Only the per-arrow material is released; the shared unit cylinder/cone
+    // must survive for the next mount (three's ArrowHelper shares likewise).
+    expect(shaftGeoDisposed).toBe(false);
+    expect(coneGeoDisposed).toBe(false);
+  });
+
+  it('a remount disposes the OLD six materials and allocates fresh arrows (no accumulation)', () => {
+    const { unmount } = render(
+      <GuidanceVectors stateRef={{ current: makeState() }} showVectors />,
+    );
+    const first = helpers();
+    const firstMats = first.map((a) => singleMaterial(a.shaft));
+    let disposedCount = 0;
+    for (const m of firstMats) m.addEventListener('dispose', () => { disposedCount++; });
+    unmount();
+    expect(disposedCount).toBe(6);
 
     render(<GuidanceVectors stateRef={{ current: makeState() }} showVectors />);
-    expect(rec.built).toHaveLength(12);
-    for (const a of first) expect(rec.built.slice(6)).not.toContain(a);
+    const second = helpers();
+    expect(second).toHaveLength(6);
+    for (const a of first) expect(second).not.toContain(a);
+    for (const a of second) expect(firstMats).not.toContain(singleMaterial(a.shaft));
   });
 
   it('re-rendering with new props does NOT dispose (the effect is keyed on the memos)', () => {
     const ref = { current: makeState() };
     const { rerender } = render(<GuidanceVectors stateRef={ref} showVectors={false} />);
+    const before = helpers();
+    const mats = before.map((a) => singleMaterial(a.shaft));
+    let disposedCount = 0;
+    for (const m of mats) m.addEventListener('dispose', () => { disposedCount++; });
     ref.current = makeState({ velocityKmS: 3 });
     rerender(<GuidanceVectors stateRef={ref} showVectors />);
     rerender(<GuidanceVectors stateRef={ref} showVectors={false} />);
-    expect(rec.disposed).toHaveLength(0);
-    expect(rec.built).toHaveLength(6);
+    expect(disposedCount).toBe(0);
+    const after = helpers();
+    expect(after).toHaveLength(6);
+    for (let i = 0; i < 6; i++) expect(after[i]).toBe(before[i]);
   });
 
   it('a dispose() that throws does not prevent the remaining five from being attempted', () => {
-    rec.skipDispose = () => true; // every dispose throws — the try/catch must absorb it
     const { unmount } = render(
       <GuidanceVectors stateRef={{ current: makeState() }} showVectors />,
     );
+    const all = helpers();
+    // Sabotage the first arrow's dispose; the component's try/catch must
+    // absorb it and still attempt the other five.
+    const attempted: unknown[] = [];
+    for (const a of all) {
+      const orig = a.dispose.bind(a);
+      a.dispose = () => {
+        attempted.push(a);
+        if (a === all[0]) throw new Error('sabotaged dispose');
+        orig();
+      };
+    }
     expect(() => unmount()).not.toThrow();
-    // All six were ATTEMPTED, in order, despite each one throwing.
-    expect(rec.disposed).toHaveLength(6);
+    // All six were ATTEMPTED, in order, despite the first one throwing.
+    expect(attempted).toEqual(all);
   });
 });

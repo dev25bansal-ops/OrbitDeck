@@ -14,6 +14,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { cleanup, render, screen } from '@testing-library/react';
 import { GroundTrackWall } from './GroundTrackWall';
 import { subSatPoint } from './subSatPoint';
 import { lonLatToXY } from './groundWallMath';
@@ -227,6 +228,47 @@ describe('GroundTrackWall minimum typography scale', () => {
     const fullMarkup = renderToStaticMarkup(<GroundTrackWall trackSamples={[]} />);
     expect(fullMarkup).toMatch(/\d+ stations/);
     expect(fullMarkup).not.toContain('text-[9px]');
+  });
+});
+
+// `labelSize` (compact ? 3.4 : 4.6) is applied to each station <text> in the
+// JSX map over stationMarkers, OUTSIDE the stationMarkers memo — the memo
+// body never reads it, so it is not a memo dep (oxlint exhaustive-deps flagged
+// it as unnecessary). Pin the consequence of that shape: flipping `compact`
+// on a live wall must resize the station labels on the same render, even
+// though every input the memo DOES depend on (stationSet, scLat, scLon,
+// altitude) is unchanged and the memo therefore serves its cached array.
+describe('GroundTrackWall station label size (compact flip)', () => {
+  /** font-size attribute of the first station <text>, or a throw naming the miss. */
+  function firstStationFontSize(): string {
+    const [el] = screen.getAllByTestId(/^station-/);
+    const text = el.querySelector('text');
+    if (!text) throw new Error(`station group ${el.getAttribute('data-testid')} has no <text>`);
+    const size = text.getAttribute('font-size');
+    if (!size) throw new Error('station <text> carries no font-size');
+    return size;
+  }
+
+  it('resizes station labels when compact flips, with memo inputs held constant', () => {
+    const { rerender } = render(
+      <GroundTrackWall trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
+    );
+    try {
+      const fullSize = firstStationFontSize();
+      expect(fullSize).toBe('4.6');
+
+      rerender(
+        <GroundTrackWall compact trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
+      );
+      expect(firstStationFontSize()).toBe('3.4');
+
+      rerender(
+        <GroundTrackWall trackSamples={[]} scLat={8} scLon={34.25} altitudeKm={412} />,
+      );
+      expect(firstStationFontSize()).toBe(fullSize);
+    } finally {
+      cleanup();
+    }
   });
 });
 

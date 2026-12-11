@@ -166,7 +166,7 @@ export const PassLutTable: React.FC<PassLutTableProps> = ({
       data-testid="pass-lut-table"
       role="table"
       aria-label="Ground station pass look-up table"
-      className={`mcc-panel min-w-0 max-w-full max-h-64 overflow-x-auto overflow-y-auto ${className}`}
+      className={`mcc-panel min-w-0 max-w-full max-h-64 overflow-x-auto overflow-y-auto scroll-pt-8 ${className}`}
     >
       <div
         role="row"

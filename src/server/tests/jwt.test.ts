@@ -91,7 +91,13 @@ describe('POST /api/auth/token — JWT issuance', () => {
       .post('/api/auth/token')
       .send({ operatorId: 'FC-INSTR-0001', role: 'instructor', registrationSecret: 'wrong' });
     expect(res.status).toBe(403);
-    expect(res.body.error).toMatch(/registrationSecret/);
+    // SEC audit generic-error contract: failPrivileged answers every
+    // privileged-mint refusal with the identical 403 body (server.ts
+    // failPrivileged) — the precise reason stays server-side in the log.
+    // Pinning the exact string (not a loose regex) pins the
+    // anti-enumeration property: this branch must be indistinguishable
+    // from the registration-secret-not-configured branch below.
+    expect(res.body.error).toBe('Invalid credentials');
   });
 
   it('blocks privileged role issuance when TOKEN_REGISTRATION_SECRET is unset (fail closed)', async () => {
@@ -111,7 +117,10 @@ describe('POST /api/auth/token — JWT issuance', () => {
         registrationSecret: 'anything',
       });
       expect(res.status).toBe(403);
-      expect(res.body.error).toMatch(/Privileged role issuance disabled/);
+      // Same generic contract as the wrong-secret branch above: the
+      // wire must not reveal whether the secret is unconfigured or
+      // merely wrong. Exact equality pins that indistinguishability.
+      expect(res.body.error).toBe('Invalid credentials');
     } finally {
       process.env.TOKEN_REGISTRATION_SECRET = 'test-registration-secret';
     }

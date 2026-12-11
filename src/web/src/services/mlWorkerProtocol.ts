@@ -60,13 +60,113 @@ export function buildProbeRows(): Float32Array {
 /**
  * Only the four bundled detectors may be loaded by the worker.
  * The filename class is deliberately strict (no whitespace, no traversal, no
- * query/fragment) so a caller cannot smuggle a different resource past the
- * allowlist.
+ * query/fragment, no leading dot) so a caller cannot smuggle a different
+ * resource past the allowlist.
+ *
+ * Subpath-portable (vite `base: './'`): the accepted prefixes are the
+ * root-relative `/models/onnx/` and any root-absolute deploy prefix —
+ * `/demo/models/onnx/...`, `/a/b/models/onnx/...`, HF Spaces
+ * `/spaces/<user>/<space>/models/onnx/...`. Every prefix segment is
+ * `[^/%\s\\?#\x00-\x1F\x7F\u0085]`-shaped and may not start with `.`, so encoded traversal
+ * (`%2e%2e`), dot segments and empty segments stay refused, while no
+ * depth limit is imposed on the mount. The segment class also excludes
+ * `\`, `?` and `#`: the worker resolves the handed pathname with
+ * `new URL(url, workerUrl)`, which treats `\` as `/` (`/\evil.com/...`
+ * resolves cross-origin), `?` as the query start and `#` as the fragment
+ * start — all three would smuggle a different resource (or origin) past
+ * the allowlist while still matching the `models/onnx/` tail. The
+ * `models/onnx/` filename tail is what confines the load to the bundled
+ * detectors. Anything else (absolute URLs, doubled slashes, `../`,
+ * scheme-relative `//...`) is still refused. A relative
+ * `./models/onnx/...` is refused on purpose: resolved inside the worker
+ * it would land under the worker chunk's `assets/` directory, not the
+ * document-rooted models path — the service resolves against
+ * `document.baseURI` and hands over the pathname instead.
+ *
+ * Percent-encoded mounts: `URL.pathname` is percent-encoded, so a mount
+ * whose segment contains a non-ASCII or space character arrives here as
+ * `/caf%C3%A9/models/onnx/...` / `/my%20app/models/onnx/...` — produced by
+ * the service, refused by the `%` exclusion above, and the detectors fell
+ * back to z-score silently. `isExpectedModelUrl` therefore ALSO accepts a
+ * `%`-shaped segment when decoding it (per segment, never the whole path:
+ * a decoded `%2F` must not become a separator) yields a segment that
+ * passes the plain class on every character that changes URL meaning —
+ * no `/`, `\`, `%`, `?`, `#` or dot-segment — and refuses malformed
+ * escapes (`%zz`, trailing `%`) instead of throwing. A decoded SPACE
+ * (`%20`) is admitted: it cannot change the resource's identity (`new
+ * URL` re-encodes it to `%20` on resolution) and `URL.pathname` is
+ * exactly how a space-bearing mount segment arrives. Malformed input is
+ * refused, never an exception: this gate is a validator.
  */
-export const MODEL_URL_PATTERN = /^\/models\/onnx\/[A-Za-z0-9._-]+\.onnx$/;
+export const MODEL_URL_PATTERN = /^(?:\/|\/(?:(?!\.)[^/%\s\\?#\x00-\x1F\x7F\u0085]+\/)+)models\/onnx\/(?!\.)[A-Za-z0-9._-]+\.onnx$/;
+
+/**
+ * One decoded mount segment. Every character that changes URL meaning is
+ * refused — `/`, `\`, `%`, `?`, `#`, C0 controls and DEL (`\x00-\x1F\x7F`),
+ * and every Unicode whitespace OTHER than the space the `%20` produced
+ * (the `\s` set minus U+0020: ` \u0085  -
+ *    　﻿`, plus `\t\n\v\f\r` already inside the
+ * C0 range) — and a leading dot — while the space itself is admitted
+ * (see above). Denying only `\t\n\v\f\r` let decoded `%00`/`%1F`/`%7F`/
+ * `%C2%A0`/`%C2%85`/`%E2%80%A8` pass while the literal NBSP/`\s` spellings
+ * were refused by plain `\s`, breaking decode equivalence. The literal
+ * C0/DEL/NEL spellings were NOT refused by plain `\s` (they are not
+ * whitespace) and passed the raw segment classes until they were added
+ * there too — both plain classes (MODEL_URL_PATTERN and the non-`%`
+ * branch of isExpectedModelUrl) now exclude `\x00-\x1F\x7F\u0085`
+ * alongside `\s`, matching DECODED_SEGMENT_PATTERN. Literal whitespace
+ * in the RAW string stays refused by the pattern's `\s` exclusion; only
+ * the percent-encoded spelling decodes to it, once, here.
+ */
+const DECODED_SEGMENT_PATTERN = /^(?!\.)[^/%\\?#\x00-\x1F\x7F\u00A0\u0085\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/;
+
+/**
+ * A segment carrying `%` is accepted only if every escape decodes cleanly
+ * and the decoded segment re-passes the plain class — so `%C3%A9` (é) and
+ * `%20` (space: the raw class forbids literal whitespace but admits it
+ * encoded) pass, while `%2F`/`%5C` (encoded separators), `%25` (encoded
+ * `%` — double-encoding), `%2E%2E` (dot segment) and malformed escapes
+ * (`%zz`, trailing `%`, lone invalid UTF-8) refuse. A decoded segment
+ * that still contains `%` (double-encoded) fails the class, so
+ * decode-once is the only decoding this gate ever applies.
+ */
+function isEncodedSegmentAcceptable(segment: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    return false; // malformed percent-escape — refuse, never throw (validator contract)
+  }
+  return decoded !== segment && DECODED_SEGMENT_PATTERN.test(decoded);
+}
 
 export function isExpectedModelUrl(url: unknown): url is string {
-  return typeof url === 'string' && MODEL_URL_PATTERN.test(url);
+  if (typeof url !== 'string') return false;
+  if (MODEL_URL_PATTERN.test(url)) return true;
+  // Percent-encoded mount segments (see MODEL_URL_PATTERN). The fast path
+  // above covers every mount that needs no decoding; this path accepts a
+  // `%`-bearing PREFIX segment only when decoding it (per segment, never
+  // the whole path — a decoded `%2F` must not become a separator) yields
+  // a segment passing the plain class, and the RAW tail is exactly
+  // `models/onnx/<file>` with a pattern-clean filename. The rebuilt path
+  // is deliberately NOT re-run through MODEL_URL_PATTERN: a decoded `%20`
+  // space would fail its `\s` exclusion even though the encoded spelling
+  // is unambiguous and `new URL` re-encodes it on resolution.
+  const segments = url.split('/');
+  if (
+    segments.length < 4 ||
+    segments[0] !== '' ||
+    segments.slice(1).some((s) => s.length === 0)
+  ) return false;
+  const [modelsSeg, onnxSeg, fileSeg] = segments.slice(-3);
+  if (modelsSeg !== 'models' || onnxSeg !== 'onnx') return false;
+  if (!/^(?!\.)[A-Za-z0-9._-]+\.onnx$/.test(fileSeg)) return false;
+  const prefix = segments.slice(1, -3);
+  return prefix.every((seg) =>
+    seg.includes('%')
+      ? isEncodedSegmentAcceptable(seg)
+      : /^(?!\.)[^/%\s\\?#\x00-\x1F\x7F\u0085]+$/.test(seg),
+  );
 }
 
 /**

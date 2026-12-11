@@ -12,6 +12,7 @@
     "test:json": "node ../../tools/ensure_health_dir.cjs && vitest run --reporter=default --reporter=json --outputFile.json=../../outputs/health/web-vitest.json",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:vacuity": "node ../../tools/vacuityProbe.mjs",
     "e2e": "playwright test",
     "e2e:ci": "playwright test --reporter=line",
     "adoption:build": "node scripts/build-adoption.mjs",

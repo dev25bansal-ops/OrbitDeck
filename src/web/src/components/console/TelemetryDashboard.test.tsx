@@ -63,6 +63,21 @@ import { ADCS_FAULT_TRIP_CURRENT_AMPS, FOD_THRESHOLDS, isFodBatteryWarning } fro
 // same T+ domain every other console surface uses. The expectation is built from the
 // shared formatter, not a hand-typed literal, so the test cannot drift from the contract.
 import { CLOCK_3H, formatMissionClock } from '../mcc/missionClockFormat';
+// FEED-HEALTHY-LIVE (item 7): the banner's warnLow band is resolved live
+// through channelResolver. The suite drives it via the REAL resolver's
+// setActiveProfile (no mock — the component already imports the real seam),
+// restoring the bundled catalog in afterEach.
+import { setActiveProfile } from '../../data/channelResolver';
+import type { SpacecraftProfile } from '../../data/spacecraftProfile';
+
+// Twin-store seam for the run-generation arm (item 1, route a): the
+// dashboard reads `twinStore.getRunGeneration?.()` defensively, so the
+// mock supplies a settable counter. Default 0 keeps every pre-existing
+// pin on the old generation; the same-vehicle pin bumps it.
+const runGenerationMock = vi.hoisted(() => ({ value: 0 }));
+vi.mock('../../state/twinStore', () => ({
+  twinStore: { getRunGeneration: () => runGenerationMock.value },
+}));
 
 const wheel = (id: number, currentDrawAmps: number, temperatureC: number): ReactionWheelState => ({
   id,
@@ -360,6 +375,26 @@ async function flushLazyChart(): Promise<void> {
   });
 }
 
+/**
+ * Item 1 pin helper: cumulative strip samples across rerenders.
+ * `history` only ever holds the 30-point window, so a same-second rerender
+ * after a run reset REPLACES the sample — `chartTimes{}`/`data-points`
+ * alone cannot tell "kept old point" from "replaced". This watch records
+ * every (time, rw2, soc) tuple the probe ever paints, so the pin can
+ * prove the pre-restart VALUE never reached the chart under the new run.
+ */
+function watchChartValues(container: HTMLElement): Set<string> {
+  const values = new Set<string>();
+  const probe = container.querySelector('[data-testid="rw-chart-probe"]');
+  if (!probe) return values;
+  for (const el of probe.querySelectorAll('[data-testid^="rw-pt-"]')) {
+    values.add(
+      `${el.getAttribute('data-time')}|${el.getAttribute('data-rw2')}|${el.getAttribute('data-bat-soc')}`,
+    );
+  }
+  return values;
+}
+
 function logRows(container: HTMLElement): HTMLElement[] {
   const box = container.querySelector('.bg-mcc-void.h-16');
   if (!box) throw new Error('command log box not found');
@@ -386,11 +421,16 @@ function openEpsTab(container: HTMLElement): void {
 
 beforeEach(() => {
   executeCommand.mockClear();
+  runGenerationMock.value = 0;
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  // FEED-HEALTHY-LIVE pins activate a profile; the resolver is a module
+  // singleton, so the bundled catalog must be restored or the NEXT suite
+  // in this file silently resolves channels through the stub profile.
+  setActiveProfile(null);
 });
 
 describe('K4-30 — RW-2 resolved by identity, so tile and chart cannot disagree', () => {
@@ -1532,6 +1572,84 @@ describe('ALARM-EMPTY — green requires a healthy reading, not merely an empty 
 });
 
 /**
+ * FEED-HEALTHY-LIVE (item 7) — the banner's warnLow band is resolved LIVE
+ * through channelResolver (`getChannel('flt-health')?.limits?.warnLow ?? 70`,
+ * TelemetryDashboard.tsx:377-ish), not frozen as a module const. These pins
+ * drive the REAL resolver via setActiveProfile (restored to the bundled
+ * catalog by the suite's afterEach). RED-before: a hardcoded 70 would keep
+ * globalHealth 80 GREEN under a profile that moved warnLow to 90, and would
+ * keep 60 NO DATA under a profile that moved it to 50.
+ */
+function profileWithWarnLow(warnLow: number | undefined): SpacecraftProfile {
+  const def = {
+    id: 'flt-health',
+    title: 'GLOBAL HEALTH',
+    unit: '%',
+    range: { min: 0, max: 100 },
+    nominalValue: 95,
+    ...(warnLow === undefined ? {} : { limits: { warnLow, redlineLow: 40 } }),
+  };
+  return {
+    id: 'warnlow-pin',
+    name: 'warnLow pin',
+    schemaVersion: 1,
+    channels: [def],
+    faults: { enabled: [], defaults: {} },
+    spacecraft: null,
+    packets: null,
+    getChannel: (id: string) => (id === 'flt-health' ? def : undefined),
+    isTelemetered: () => false,
+    getExtractor: () => undefined,
+  };
+}
+
+describe('FEED-HEALTHY-LIVE — the banner threshold follows the active profile', () => {
+  it('treats globalHealth 80 as NO DATA when the profile moves warnLow to 90', () => {
+    setActiveProfile(profileWithWarnLow(90));
+    const { container } = render(
+      <TelemetryDashboard
+        state={{ ...BASE, globalHealth: 80 }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // 80 ≥ bundled 70 (GREEN pre-fix) but < profile 90.
+    expect(container.textContent).not.toContain('ALL SUBSYSTEMS NOMINAL');
+    expect(container.textContent).toContain('ALARM FEED — NO DATA');
+  });
+
+  it('treats globalHealth 60 as GREEN when the profile moves warnLow to 50', () => {
+    setActiveProfile(profileWithWarnLow(50));
+    const { container } = render(
+      <TelemetryDashboard
+        state={{ ...BASE, globalHealth: 60 }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // 60 < bundled 70 (NO DATA pre-fix) but ≥ profile 50.
+    expect(container.textContent).toContain('ALL SUBSYSTEMS NOMINAL');
+  });
+
+  it('falls back to 70 when the profile channel carries no limits', () => {
+    setActiveProfile(profileWithWarnLow(undefined));
+    const { container } = render(
+      <TelemetryDashboard
+        state={{ ...BASE, globalHealth: 60 }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    // No limits → `?? 70`: 60 is still below the band.
+    expect(container.textContent).not.toContain('ALL SUBSYSTEMS NOMINAL');
+    expect(container.textContent).toContain('ALARM FEED — NO DATA');
+  });
+});
+
+/**
  * SEED-LOG (audit) — two HARDCODED uplink-terminal entries were seeded at first paint
  * (TelemetryDashboard.tsx:111-114):
  *   "CCSDS TM/TC SYNC OK — 100 Hz PHYSICS / 10 Hz TELEMETRY" at T-00:02:15
@@ -1608,5 +1726,223 @@ describe('MISSION-TIME-AXIS — the strip chart x-axis is mission time, not wall
     }
     // And it carries the actual mission-elapsed value, via the shared formatter.
     expect(times[times.length - 1]).toBe(formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H));
+  });
+});
+
+
+/**
+ * RUN-RESTART — the private 30-point strip must reset when the run identity
+ * changes, exactly as twinStore clears its own history on spacecraft/scenario
+ * restart (twinStore commits { history: [] }; trendRecorder.ts:482-484).
+ * Pre-fix the dashboard accumulator had no reset: the old vehicle's T+18000
+ * samples persisted and the new run appended at T+0 BEHIND them, plotting
+ * two vehicles as one continuous trace. RED-before: rerendering across the
+ * reset with a rewound mission clock kept the old T+18000 point in
+ * `chartTimes`; GREEN-after: only the new-run samples remain.
+ * Spacecraft-model identity is the second arm of the same detection.
+ * (The wall-clock alarm-sampling cadence is a separate design item and is
+ * not touched here.)
+ */
+describe('RUN-RESTART — strip history resets when the run identity changes', () => {
+  it('drops old-run T+18000 samples across a mission-time rewind', async () => {
+    const oldRun: SatelliteState = { ...BASE, missionTimeSeconds: 18000.9 };
+    const { container, rerender } = render(
+      <TelemetryDashboard
+        state={oldRun}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    const oldTimes = chartTimes(container);
+    expect(oldTimes.length).toBeGreaterThan(0);
+    expect(oldTimes[oldTimes.length - 1]).toBe(formatMissionClock(18000.9, CLOCK_3H));
+
+    // twinStore reset boundary: mission time rewound to a fresh run's T+0.
+    const newRun: SatelliteState = { ...BASE, missionTimeSeconds: 0.9 };
+    rerender(
+      <TelemetryDashboard
+        state={newRun}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    const after = chartTimes(container);
+    // RED-before: [T+18000…, T+000:00:00] — two vehicles as one trace.
+    expect(after).not.toContain(formatMissionClock(18000.9, CLOCK_3H));
+    expect(after).toEqual([formatMissionClock(0.9, CLOCK_3H)]);
+  });
+
+  it('drops old-run samples when the spacecraft model changes at the same mission second', async () => {
+    // Item 2 discrimination: the new vehicle carries DIFFERENT telemetry at
+    // the SAME mission second. The pre-fix pin reused identical BASE
+    // telemetry and asserted only the data-time label [42] — the sampler
+    // gate (`curSec !== lastSampleSecondRef`) yields that same [42] with
+    // NO reset at all, so the pin passed on the defective code. Now the
+    // chart VALUES must replace: old SOC/RW2 must be gone, new ones shown.
+    const otherModel = { ...BASE.spacecraftModel, id: 'other-vehicle' };
+    const oldAmps = BASE.reactionWheels.map((w) => wheel(w.id, 0.111, 24));
+    const newAmps = BASE.reactionWheels.map((w) => wheel(w.id, 0.222, 24));
+    const oldRun: SatelliteState = {
+      ...BASE,
+      reactionWheels: oldAmps,
+      battery: { ...BASE.battery, stateOfChargePct: 55 },
+    };
+    const { container, rerender } = render(
+      <TelemetryDashboard
+        state={oldRun /* missionTimeSeconds: 42.4, pixxel-1 */}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    expect(chartTimes(container)).toEqual([formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H)]);
+    expect(latestAuxRaw(container, 'bat-soc')).toBe('55');
+    const seen = watchChartValues(container);
+
+    rerender(
+      <TelemetryDashboard
+        state={{
+          ...oldRun,
+          spacecraftModel: otherModel,
+          reactionWheels: newAmps,
+          battery: { ...BASE.battery, stateOfChargePct: 77 },
+        }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    for (const v of watchChartValues(container)) seen.add(v);
+
+    // Same mission second, new vehicle: the strip must restart (and the
+    // sampler re-fires for the new run's first second rather than being
+    // gated out by lastSampleSecondRef) — and the VALUES must be the new
+    // vehicle's. RED-before (no reset): the sampler gate keeps the old
+    // point, so bat_soc stays 55 and rw2 stays 0.111.
+    expect(chartTimes(container)).toEqual([formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H)]);
+    expect(latestAuxRaw(container, 'bat-soc')).toBe('77');
+    expect(latestChannelRaw(container, 'rw2')).toBe('0.222');
+    // The old vehicle's tuple never reappears under the new run's label.
+    const t42 = formatMissionClock(BASE.missionTimeSeconds, CLOCK_3H);
+    expect(seen.has(`${t42}|0.111|55`)).toBe(true); // it WAS the old run's point
+    expect([...seen].filter((v) => v.startsWith(`${t42}|`))).toEqual([`${t42}|0.111|55`, `${t42}|0.222|77`]);
+  });
+
+  it('does NOT reset on a normal forward tick (control)', async () => {
+    const { container, rerender } = render(
+      <TelemetryDashboard
+        state={{ ...BASE, missionTimeSeconds: 10.4 }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    rerender(
+      <TelemetryDashboard
+        state={{ ...BASE, missionTimeSeconds: 11.4 }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+
+    // Forward seconds accumulate; a reset here would silently truncate
+    // every normal run's strip to a single point.
+    expect(chartTimes(container)).toEqual([
+      formatMissionClock(10.4, CLOCK_3H),
+      formatMissionClock(11.4, CLOCK_3H),
+    ]);
+  });
+
+  it('drops T+18000 samples on a same-vehicle scenario restart at the same second (generation arm)', async () => {
+    // Item 1 pin: handleSelectScenario commits { history: [] } WITHOUT
+    // rewinding missionTimeSeconds or changing the model (same vehicle,
+    // same-or-any second), so neither the rewind arm nor the identity arm
+    // can see the restart. Only the run-generation bump (route a) fires.
+    // RED-before: the pre-restart T+18000 point survives and the
+    // post-restart sample continues the trace behind it.
+    const oldRun: SatelliteState = { ...BASE, missionTimeSeconds: 18000.9 };
+    const { container, rerender } = render(
+      <TelemetryDashboard
+        state={oldRun}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    const seen = watchChartValues(container);
+    expect([...seen].some((v) => v.startsWith(`${formatMissionClock(18000.9, CLOCK_3H)}|`))).toBe(true);
+
+    // Same vehicle, same mission second, NEW telemetry — the restart frame.
+    // twinStore's bump is driven through the mocked accessor (beforeEach
+    // reset it to 0), exactly as the real store bumps it inside
+    // handleSelectScenario's history-clearing commit.
+    const restarted: SatelliteState = {
+      ...BASE,
+      missionTimeSeconds: 18000.9,
+      reactionWheels: BASE.reactionWheels.map((w) => wheel(w.id, 0.333, 24)),
+      battery: { ...BASE.battery, stateOfChargePct: 66 },
+    };
+    runGenerationMock.value = 1;
+    rerender(
+      <TelemetryDashboard
+        state={restarted}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    await flushLazyChart();
+    for (const v of watchChartValues(container)) seen.add(v);
+
+    // Strip cleared + sampler re-armed: exactly the post-restart point.
+    expect(chartTimes(container)).toEqual([formatMissionClock(18000.9, CLOCK_3H)]);
+    expect(latestChannelRaw(container, 'rw2')).toBe('0.333');
+    expect(latestAuxRaw(container, 'bat-soc')).toBe('66');
+    const t18000 = formatMissionClock(18000.9, CLOCK_3H);
+    // The pre-restart VALUE (0.412 A / 91%) never appears under the new run.
+    expect(seen.has(`${t18000}|0.412|91`)).toBe(true); // it WAS the old run's point
+    expect([...seen].filter((v) => v.startsWith(`${t18000}|`))).toEqual([
+      `${t18000}|0.412|91`,
+      `${t18000}|0.333|66`,
+    ]);
+  });
+
+  it('clears the command log when the vehicle changes (item 6)', async () => {
+    const { container, rerender } = render(
+      <TelemetryDashboard
+        state={BASE}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+    submitTerminal(container, 'ZZZ_NOT_A_FLIGHT_COMMAND');
+    expect(logRows(container)).toHaveLength(1);
+    expect(logRows(container)[0]!.textContent).toContain('REJECT');
+
+    const otherModel = { ...BASE.spacecraftModel, id: 'other-vehicle' };
+    rerender(
+      <TelemetryDashboard
+        state={{ ...BASE, spacecraftModel: otherModel }}
+        alarms={NO_ALARMS}
+        onAcknowledgeAlarm={() => undefined}
+        onExecuteCommand={executeCommand}
+      />,
+    );
+
+    // RED-before: commandLogs was never reset, so the old vehicle's REJECT
+    // line survived the switch and read as part of the new run's log.
+    expect(logRows(container)).toHaveLength(0);
   });
 });

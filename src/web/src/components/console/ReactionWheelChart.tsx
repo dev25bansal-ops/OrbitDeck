@@ -110,29 +110,31 @@ export const ReactionWheelChart: React.FC<ReactionWheelChartProps> = ({ history 
       {/* Screen-reader data table: the chart above is an interactive SVG with
           pointer-only Brush travellers; the table carries every series value
           so no data is chart-only. */}
-      <table className="sr-only" aria-label="Reaction wheel motor current data (amps)">
-        <caption>
-          Reaction wheel motor current in amps, by telemetry sample. Rows are most recent last.
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">Time</th>
-            <th scope="col">RW-1 (Nominal)</th>
-            <th scope="col">RW-2 (Fault)</th>
-            <th scope="col">RW-3 (Nominal)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.map((p, i) => (
-            <tr key={i}>
-              <th scope="row">{p.time}</th>
-              <td>{Number.isFinite(p.rw1_amps) ? p.rw1_amps.toFixed(2) : 'NO DATA'}</td>
-              <td>{Number.isFinite(p.rw2_amps) ? p.rw2_amps.toFixed(2) : 'NO DATA'}</td>
-              <td>{Number.isFinite(p.rw3_amps) ? p.rw3_amps.toFixed(2) : 'NO DATA'}</td>
+      <div className="sr-only">
+        <table aria-label="Reaction wheel motor current data (amps)">
+          <caption>
+            Reaction wheel motor current in amps, by telemetry sample. Rows are most recent last.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">RW-1 (Nominal)</th>
+              <th scope="col">RW-2 (Fault)</th>
+              <th scope="col">RW-3 (Nominal)</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {history.map((p, i) => (
+              <tr key={i}>
+                <th scope="row">{p.time}</th>
+                <td>{Number.isFinite(p.rw1_amps) ? p.rw1_amps.toFixed(2) : 'NO DATA'}</td>
+                <td>{Number.isFinite(p.rw2_amps) ? p.rw2_amps.toFixed(2) : 'NO DATA'}</td>
+                <td>{Number.isFinite(p.rw3_amps) ? p.rw3_amps.toFixed(2) : 'NO DATA'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

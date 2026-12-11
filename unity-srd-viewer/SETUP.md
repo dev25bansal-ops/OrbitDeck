@@ -68,8 +68,13 @@ console stays the single source of truth.
    - Architecture: **Intel 64-bit** (default for Standalone Windows)
 4. **Import the satellite model:**
    - **Unity 6 has NO built-in glTF importer** (verified against this editor) — a
-     `.glb` dropped into `Assets/` produces no asset. Install **GLTFast**
-     (`com.unity.gltfast`) via Package Manager first, then run the editor menu
+     `.glb` dropped into `Assets/` produces no asset. This project installs
+     **Atteneder glTFast** (`com.atteneder.gltfast`, version **6.20.0**) as a git
+     dependency in `Packages/manifest.json:10`:
+     `https://github.com/atteneder/glTFast.git#openupm`. That ref is mutable, so
+     the pin is the lock hash in `Packages/packages-lock.json`
+     (`7e778180c5fe0e284eee505e7275b2d91d9a1566`) — do not switch glTFast packages
+     casually. With it installed, run the editor menu
      **`OrbitDeck → SRD Viewer → Import Satellite GLB + Verify W104`**. It force-
      reimports `Assets/Import/satellite.glb` at scale 1.0, walks the hierarchy, and
      asserts all 12 required W104 node names (a missing one is a hard ERROR).

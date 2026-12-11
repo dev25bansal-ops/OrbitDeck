@@ -55,6 +55,14 @@ export interface JwtPayload {
    * `src/server/src/commercial/entitlements.ts` for the resolver.
    */
   accountId?: string;
+  /**
+   * Set ONLY on the synthetic guest user the socket handshake mints when no
+   * token is presented and ALLOW_GUEST=true (server.ts io.use). It is a
+   * SERVER-SIDE marker, never a token claim: refuseIfSessionTokenStale passes
+   * a guest through on this flag alone — NOT on the absence of jti/exp,
+   * which a verified token minted without those claims would also satisfy.
+   */
+  isGuest?: boolean;
   jti?: string;
   iat?: number;
   exp?: number;
@@ -96,9 +104,12 @@ try {
   const hasPublicFile = fs.existsSync(publicKeyPath);
   // FRESH-CLONE-1: the half-pair check must not fire under the test runner.
   //
-  // `jwt_public.pem` is COMMITTED and `jwt_private.pem` is gitignored
-  // (keys/.gitignore), so every fresh clone, CI checkout and git worktree has
-  // public-without-private. This check runs at module load, before any listener
+  // NEITHER half is committed: both `jwt_private.pem` and `jwt_public.pem`
+  // are gitignored (root .gitignore `*.pem` + `keys/`; `src/server/keys/`
+  // tracks only .gitignore / README.md / rotate-keys.sh), so deployments and
+  // CI mint per-run pairs locally. A fresh clone therefore normally has
+  // neither file; a public-without-private pair arises only if a half is
+  // provisioned or restored locally. This check runs at module load, before any listener
   // or signal handler, and `process.exit(1)` during import killed EVERY suite
   // that imports server.ts (`Error: process.exit unexpectedly called with "1"`,
   // 23 tests skipped in jwt.test.ts alone). The suites set NODE_ENV=test and

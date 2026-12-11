@@ -12,6 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import ts from 'typescript';
 
 // Suites run from the package root (src/web); anchor on process.cwd() — the same
 // idiom faultParameterContract.test.ts uses (import.meta.url is not a file URL
@@ -212,7 +213,7 @@ describe('K4-33 — the 3D fallback reports the cause it actually knows', () => 
   });
 });
 
-describe('K4-32 — the AR button is gated on a RESOLVED probe, like the VR button', () => {
+describe('K4-32 — the AR button is gated on a RESOLVED probe (VR adds a Full-tier clause)', () => {
   const arStart = src.indexOf('webxrManager.enterAR(');
   const arEnd = src.indexOf("aria-label={xrActive ? 'Exit WebXR' : 'Enter WebXR'}");
   expect(arStart, 'AR onClick anchor').toBeGreaterThan(-1);
@@ -228,26 +229,172 @@ describe('K4-32 — the AR button is gated on a RESOLVED probe, like the VR butt
     expect(ar).toContain("'Checking WebXR support\u2026'");
   });
 
-  it("matches the VR button's stricter gate", () => {
+  it("matches the VR button's probe gate (VR adds an intentional tier clause)", () => {
     /**
      * AUDIT: this asserted `expect(src).toContain("disabled={xrVrSupported !== true}")`
      * against the WHOLE file. Any occurrence anywhere satisfied it — a comment,
      * a dead probe, a second button. The VR `<button>` lives at offset 59359,
      * well past this suite's AR window, so scope the assertion to it.
+     *
+     * The VR gate is now the canonical probe gate PLUS `|| quality?.tier !== 2`
+     * ("VR requires the Full render-quality tier" — title branch, capability
+     * text and a handler early-return back it up). So pin the full gate
+     * exactly below, and pin the canonical equality against the probe half
+     * only: strip the tier clause before comparing, so AR≡VR-probe-half
+     * stays genuinely pinned while the intentional superset is explicit.
      */
     const vrStart = src.indexOf('onClick={handleEnterVr}');
     expect(vrStart, 'VR onClick anchor').toBeGreaterThan(arEnd);
     const vrEnd = src.indexOf("aria-label={xrVrActive ?", vrStart);
     expect(vrEnd, 'VR aria-label anchor').toBeGreaterThan(vrStart);
     const vr = src.slice(vrStart, vrEnd);
-    expect(vr).toContain('disabled={xrVrSupported !== true}');
+    expect(vr).toContain('disabled={xrVrSupported !== true || quality?.tier !== 2}');
     expect(vr).not.toContain('disabled={xrVrSupported === false}');
-    // ...and the two gates genuinely agree, rather than one file-wide
-    // `toContain` standing in for both.
+    // ...and the probe halves genuinely agree, rather than one file-wide
+    // `toContain` standing in for both. The VR tier clause is stripped
+    // before the canonical comparison so the superset stays explicit.
     const arGate = ar.match(/disabled=\{xrSupported[^}]*\}/);
     const vrGate = vr.match(/disabled=\{xrVrSupported[^}]*\}/);
     expect(arGate, 'AR disabled gate').not.toBeNull();
     expect(vrGate, 'VR disabled gate').not.toBeNull();
-    expect(arGate![0].replace('xrSupported', 'PROBE')).toBe(vrGate![0].replace('xrVrSupported', 'PROBE'));
+    const vrGateProbeHalf = vrGate![0].replace(' || quality?.tier !== 2', '');
+    expect(arGate![0].replace('xrSupported', 'PROBE')).toBe(vrGateProbeHalf.replace('xrVrSupported', 'PROBE'));
+  });
+
+  it('the VR handler itself early-returns off-Full (defense in depth, not just the disabled gate)', () => {
+    /**
+     * AUDIT: the disabled gate above can be bypassed by keyboard/programmatic
+     * activation — a disabled render is not a contract — which is why
+     * handleEnterVr repeats the tier check as a top-level guard. Nothing
+     * pinned that line: deleting it survived every test above while letting
+     * the handler enter VR off-Full.
+     *
+     * This is an AST pin, not a text pin (reviewer-executed faults in the
+     * former regex+strip version: a multi-line dead-branch guard at 4-space
+     * indent passed, an escaped-backtick template strip failed open, and
+     * non-lexical strips false-red on live code containing '/*' or '`'
+     * strings). The TypeScript parser is lexical by construction: comments
+     * and string/template contents never become statements, so only a LIVE
+     * statement node can match.
+     *
+     * What this pins, exactly: handleEnterVr has exactly ONE top-level
+     * IfStatement whose condition — after unwrapping any
+     * ParenthesizedExpression layers around the whole condition and around
+     * its left operand — is `quality?.tier !== 2` (binary !==,
+     * optional-chain left, literal-2 right), whose consequent is a return
+     * (bare `return;` or a Block holding exactly one return), and exactly
+     * ONE `xrStore.enterVR` CallExpression anywhere in the handler body
+     * (awaited or not, nested included), which must be the awaited call the
+     * live file uses. The guard's top-level statement index must precede
+     * the top-level statement containing that sole call, so every enterVR
+     * path sits after the guard at top-level-statement granularity.
+     *
+     * NOT proven: reachability inside a nested block (the sole enter could
+     * still sit in a conditional branch or behind a jump — ordering here is
+     * top-level-statement granularity only), calls through an alias or a
+     * different `xrStore` binding, and enters issued from any other handler.
+     */
+
+    const sf = ts.createSourceFile(
+      'Satellite3DViewerR3F.tsx',
+      src,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    // Locate `const handleEnterVr = useCallback(async () => { ... })`.
+    let handlerArrow: ts.ArrowFunction | undefined;
+    let handleEnterVrDecls = 0;
+    const findHandler = (node: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'handleEnterVr' &&
+        node.initializer &&
+        ts.isCallExpression(node.initializer) &&
+        node.initializer.arguments.length > 0 &&
+        ts.isArrowFunction(node.initializer.arguments[0])
+      ) {
+        handleEnterVrDecls++;
+        handlerArrow = node.initializer.arguments[0];
+      }
+      ts.forEachChild(node, findHandler);
+    };
+    findHandler(sf);
+    expect(handleEnterVrDecls, 'handleEnterVr declaration').toBe(1);
+    expect(handlerArrow, 'handleEnterVr arrow').toBeDefined();
+    expect(ts.isBlock(handlerArrow!.body), 'handleEnterVr block body').toBe(true);
+    const stmts = (handlerArrow!.body as ts.Block).statements;
+
+    // ParenthesizedExpression is transparent: `if ((quality?.tier) !== 2)`
+    // and `if ((quality?.tier !== 2))` are the same guard spelled safe.
+    const unwrapParen = (node: ts.Node): ts.Node =>
+      ts.isParenthesizedExpression(node) ? unwrapParen(node.expression) : node;
+    const isTierGuardCondition = (node: ts.Node): boolean => {
+      const cond = unwrapParen(node);
+      if (!ts.isBinaryExpression(cond)) return false;
+      if (cond.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false;
+      const left = unwrapParen(cond.left);
+      if (!ts.isPropertyAccessExpression(left) || !left.questionDotToken) return false;
+      if (!ts.isIdentifier(left.expression) || left.expression.text !== 'quality') return false;
+      if (left.name.text !== 'tier') return false;
+      return ts.isNumericLiteral(cond.right) && cond.right.text === '2';
+    };
+    const isReturnConsequent = (node: ts.Statement): boolean => {
+      if (ts.isReturnStatement(node)) return true;
+      if (!ts.isBlock(node)) return false;
+      return (
+        node.statements.length === 1 && ts.isReturnStatement(node.statements[0])
+      );
+    };
+    const tierGuards = stmts.filter(
+      (s): s is ts.IfStatement => ts.isIfStatement(s) && isTierGuardCondition(s.expression),
+    );
+    expect(tierGuards, 'top-level tier guards in handleEnterVr').toHaveLength(1);
+    expect(isReturnConsequent(tierGuards[0].thenStatement), 'tier guard returns').toBe(true);
+    const guardIndex = stmts.indexOf(tierGuards[0]);
+
+    // Collect EVERY xrStore.enterVR CallExpression in the handler —
+    // awaited or not, nested anywhere — and require exactly one. The sole
+    // call must also be the awaited one in the live file (await
+    // assertion folded into the count: a second non-awaited call REDs via
+    // the count, and an un-awaited sole call REDs as below).
+    const enterCalls: ts.CallExpression[] = [];
+    const awaitedEnterCalls: ts.CallExpression[] = [];
+    // `xrStore.enterVR`: a PropertyAccessExpression on the identifier
+    // `xrStore` whose property name is `enterVR`. The isIdentifier check
+    // short-circuits before `.text`, so deeper chains never dereference
+    // undefined.
+    const isEnterVRCall = (node: ts.Node): node is ts.CallExpression =>
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      node.expression.expression.text === 'xrStore' &&
+      node.expression.name.text === 'enterVR';
+    const findEnter = (node: ts.Node): void => {
+      if (isEnterVRCall(node)) {
+        enterCalls.push(node);
+      }
+      if (ts.isAwaitExpression(node) && isEnterVRCall(node.expression)) {
+        awaitedEnterCalls.push(node.expression);
+      }
+      ts.forEachChild(node, findEnter);
+    };
+    findEnter(handlerArrow!.body);
+    // Exactly one enterVR call, and it the awaited one. This count is what
+    // closes the early-enter bypass: a second call before the guard is
+    // invisible to an awaited-only scan but REDs here by count.
+    expect(enterCalls, 'xrStore.enterVR() calls in handleEnterVr').toHaveLength(1);
+    expect(awaitedEnterCalls, 'await xrStore.enterVR() calls in handleEnterVr').toHaveLength(1);
+    expect(awaitedEnterCalls[0], 'the sole enterVR call is the awaited one').toBe(enterCalls[0]);
+    const enterCall = enterCalls[0];
+    // Ordering is pinned at top-level-statement granularity: the guard
+    // statement must precede the top-level statement containing the sole
+    // call.
+    const enterIndex = stmts.findIndex(
+      (s) => enterCall.getStart(sf) >= s.getStart(sf) && enterCall.getStart(sf) < s.end,
+    );
+    expect(enterIndex, 'enterVR top-level statement').toBeGreaterThan(-1);
+    expect(guardIndex).toBeLessThan(enterIndex);
   });
 });

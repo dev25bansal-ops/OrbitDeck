@@ -11,6 +11,13 @@
  *      critical — must NOT roll up to NOMINAL. It grades PARTIAL, a distinct
  *      state, while all-dark stays NO DATA and all-reporting-in-limits stays
  *      NOMINAL.
+ *   3. PROFILE ROSTER (G1 §3-T2): under an active profile the strip renders
+ *      only `curated ∩ activeCatalog` subsystems — an empty intersection is
+ *      omitted silently (absence = the spacecraft has no such subsystem, NOT
+ *      no-data), and grading runs over the declared subset only. The
+ *      mocked-resolver half of that claim lives at the bottom of this suite;
+ *      the real-profile half (example-cubesat compiled + activated) lives in
+ *      the recording suite, which runs the real resolver — see its header.
  *
  * The twin slice and the channel catalog are stubbed so the grader can be fed
  * exact channel values (the shipped extractors would need a full SatelliteState
@@ -19,7 +26,7 @@
  * House style: plain DOM assertions only, NO jest-dom matchers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { SubsystemStrip } from './SubsystemStrip';
 import { SUBSYSTEMS } from '../../data/subsystems';
 
@@ -32,6 +39,29 @@ const h = vi.hoisted(() => ({
   /** Channel ids that are "telemetered" (i.e. have an extractor). Every other
    *  id in the subsystem list is dark. */
   telemetered: [] as string[],
+  /**
+   * PROFILE ROSTER FIXTURES (G1 §3-T2). `hasProfile` gates the strip's roster
+   * intersection: false is the default build (curated roster, byte-identical);
+   * true makes `getChannelCatalog` return `catalogIds`. Membership is
+   * DECOUPLED from `telemetered` on purpose: a declared-but-dark channel is
+   * IN the catalog (it keeps the subsystem on the roster and grades nodata,
+   * hence PARTIAL under W7), while an undeclared channel is out of the
+   * catalog entirely (its subsystem vanishes). Conflating the two would pin
+   * the wrong rule — presence is roster, telemetry is grading.
+   */
+  hasProfile: false,
+  catalogIds: [] as string[],
+  /**
+   * Non-null profile revision counter. The stubbed subscribe fires listeners
+   * on `bumpProfileRevision()` so the strip's useSyncExternalStore re-reads
+   * its snapshot — the same contract the real resolver exposes.
+   */
+  profileRevision: 0,
+  profileListeners: new Set<() => void>(),
+  bumpProfileRevision(): void {
+    h.profileRevision += 1;
+    for (const listener of [...h.profileListeners]) listener();
+  },
   /** What `getPanelExtractor` resolves to. Default (per test, in beforeEach)
    *  mirrors the stubbed catalog; the R-TR-2 suite overrides it with the REAL
    *  recording seam so the wall's grading path is exercised end to end. */
@@ -53,6 +83,21 @@ vi.mock('../../data/channelResolver', () => ({
   getChannel: () => undefined,
   // R-TR-2: the strip must resolve values through the SAME seam the strips use.
   getPanelExtractor: (id: string) => h.panelExtractor(id),
+  // PROFILE ROSTER (G1 §3-T2): the strip now asks the resolver whether a
+  // profile is active and, if so, which ids its catalog declares. The stub
+  // answers from the fixture (`hasProfile`/`catalogIds`); the defs are
+  // minimal because the strip reads only `.id` off the catalog.
+  getActiveProfile: () => (h.hasProfile ? ({ id: 'mock-profile' } as never) : null),
+  getChannelCatalog: () => h.catalogIds.map((id) => ({ id })),
+  // The strip subscribes via useSyncExternalStore: subscribe must register,
+  // the snapshot must be a referentially stable number between bumps.
+  subscribeProfileChanged: (onStoreChange: () => void) => {
+    h.profileListeners.add(onStoreChange);
+    return () => {
+      h.profileListeners.delete(onStoreChange);
+    };
+  },
+  getProfileRevision: () => h.profileRevision,
 }));
 
 vi.mock('../../data/channelCatalog', () => ({
@@ -64,6 +109,11 @@ vi.mock('../../data/channelCatalog', () => ({
 beforeEach(() => {
   h.values = {};
   h.telemetered = [];
+  // PROFILE ROSTER FIXTURES: default to the bundled-catalog build (no active
+  // profile) so every pre-G1 case below keeps pinning the byte-identical
+  // default. The G1 describe flips `hasProfile` per test.
+  h.hasProfile = false;
+  h.catalogIds = [];
   // Default seam = the stubbed catalog (the pre-recording behaviour every
   // existing case pins). The R-TR-2 cases replace this with the recording.
   h.panelExtractor = (id) =>
@@ -81,6 +131,13 @@ function makeAllNominal(): void {
       h.telemetered.push(id);
       h.values[id] = 0; // no limits published under the stub -> gradeChannel: nominal
     }
+  }
+  // Fail loud when a caller combines this with a partial catalog: the
+  // intersection below is what the strip grades, so `makeAllNominal` only
+  // proves "everything nominal" within the roster it seeds. (The G1 cases
+  // seed `telemetered` explicitly instead.)
+  if (h.hasProfile) {
+    h.catalogIds = [...new Set(SUBSYSTEMS.flatMap((s) => s.channels))];
   }
 }
 
@@ -157,5 +214,114 @@ describe('SubsystemStrip — honest roll-up (W7)', () => {
     render(<SubsystemStrip />);
     const overall = screen.getByTestId('subsystem-overall');
     expect(overall.textContent).toBe('PARTIAL');
+  });
+});
+
+describe('SubsystemStrip — profile roster (G1 §3-T2)', () => {
+  /**
+   * Activate a mocked profile whose catalog declares exactly `declared`
+   * (in catalog order). Membership is decoupled from telemetry: ids in
+   * `declared` but not in `h.telemetered` are present-but-dark and must
+   * grade nodata (→ PARTIAL per W7); ids absent from `declared` are not on
+   * this spacecraft at all — a subsystem with none declared vanishes, and a
+   * surviving subsystem grades only the declared subset.
+   */
+  function activateProfile(declared: readonly string[]): void {
+    h.hasProfile = true;
+    h.catalogIds = [...declared];
+  }
+
+  /** Seed telemetered nominal readings for `ids` (present AND reporting). */
+  function makeLive(ids: readonly string[]): void {
+    for (const id of ids) {
+      h.telemetered.push(id);
+      h.values[id] = 0; // no limits under the stub -> gradeChannel: nominal
+    }
+  }
+
+  /** data-subsystem ids of the rendered rows, in display order. */
+  function renderedSubsystemIds(): string[] {
+    return [...document.querySelectorAll('[data-subsystem]')].map(
+      (el) => el.getAttribute('data-subsystem') ?? '',
+    );
+  }
+
+  it('renders only the declared subsystems under a profile; the rest are omitted, not NO DATA', () => {
+    // A 6-channel bus like example-cubesat: EPS declares only its cell-2
+    // temperature, COMMS declares TX + SNR. ADCS/Thermal/Propulsion declare
+    // nothing — under the old static roster they rendered NO DATA rows for
+    // subsystems this spacecraft does not have.
+    activateProfile(['eps-batt-t2', 'comms-tx', 'ttc-snr']);
+    makeLive(['eps-batt-t2', 'comms-tx', 'ttc-snr']);
+    render(<SubsystemStrip />);
+
+    expect(renderedSubsystemIds()).toEqual(['eps', 'comms']);
+    expect(document.querySelector('[data-subsystem="adcs"]')).toBeNull();
+    expect(document.querySelector('[data-subsystem="thermal"]')).toBeNull();
+    expect(document.querySelector('[data-subsystem="propulsion"]')).toBeNull();
+    // The surviving rows grade over their DECLARED subset only: eps-batt-t2
+    // is the sole declared EPS channel and it reports nominal, so EPS is
+    // NOMINAL — not the PARTIAL the static roster produced by counting the
+    // undeclared eps-bus-v as a dark channel.
+    expect(gradeWordOf('eps')).toBe('NOMINAL');
+    expect(gradeWordOf('comms')).toBe('NOMINAL');
+    expect(screen.getByTestId('subsystem-overall').textContent).toBe('NOMINAL');
+  });
+
+  it('witness falls back to the first telemetered declared channel when the shipped witness is not in the catalog', () => {
+    // EPS's shipped witness is eps-bus-v (subsystems.ts:46), which this
+    // catalog does not declare. The row must witness on eps-batt-t2 — the
+    // first telemetered owned ∩ catalog channel — and show ITS title/value,
+    // not a "—" over a channel id this spacecraft never carried.
+    activateProfile(['eps-batt-t2', 'comms-tx', 'ttc-snr']);
+    makeLive(['eps-batt-t2', 'comms-tx', 'ttc-snr']);
+    render(<SubsystemStrip />);
+
+    const epsRow = document.querySelector('[data-subsystem="eps"]') as HTMLElement;
+    const label = epsRow.querySelector('.truncate') as HTMLElement;
+    // getChannel is stubbed undefined, so the title falls back to the
+    // witness id the strip picked (SubsystemStrip.tsx: title ?? witness).
+    expect(label.nextElementSibling?.textContent).toBe('eps-batt-t2');
+  });
+
+  it('a present-but-dark declared channel keeps the subsystem on the roster and grades PARTIAL', () => {
+    // eps-batt-t2 is DECLARED (in the catalog) but deliberately dark — the
+    // subsystems.ts:110 honesty rule: present-but-dark is NO DATA grading,
+    // not absence. EPS declares two channels (t2 dark, batt-t live): the
+    // roster keeps the row, and W7 rolls the mixed pair up to PARTIAL.
+    activateProfile(['eps-batt-t2', 'eps-batt-t', 'comms-tx']);
+    makeLive(['eps-batt-t']);
+    render(<SubsystemStrip />);
+
+    expect(renderedSubsystemIds()).toEqual(['eps', 'comms']);
+    const epsRow = document.querySelector('[data-subsystem="eps"]') as HTMLElement;
+    expect(epsRow.getAttribute('data-grade')).toBe('partial');
+    expect(gradeWordOf('eps')).toBe('PARTIAL');
+    // Witness fallback prefers the LIVE peer over the dark first-declared:
+    // eps-batt-t2 (first in roster order) is declared-but-dark, so the
+    // witness is eps-batt-t.
+    const label = epsRow.querySelector('.truncate') as HTMLElement;
+    expect(label.nextElementSibling?.textContent).toBe('eps-batt-t');
+    // COMMS declares only comms-tx, which is dark (not seeded telemetered):
+    // a declared-dark single-channel subsystem is all-dark → NO DATA, and
+    // the row stays (presence is roster).
+    expect(gradeWordOf('comms')).toBe('NO DATA');
+  });
+
+  it('re-rosters live when the profile swaps in after mount (paused wall)', () => {
+    // Boot renders with the bundled catalog; the profile fetch settles later
+    // (ProfileGate). The strip subscribes to the profile revision, so the
+    // swap re-rosters WITHOUT relying on the 1 Hz tick — the paused case the
+    // subscription exists for. RED pre-fix: the [state, rec, clock] memo
+    // kept the curated rows and ADCS/Thermal kept their false NO DATA rows.
+    render(<SubsystemStrip />);
+    expect(renderedSubsystemIds()).toEqual(SUBSYSTEMS.map((s) => s.id));
+
+    activateProfile(['eps-batt-t2', 'comms-tx', 'ttc-snr']);
+    act(() => {
+      h.bumpProfileRevision();
+    });
+
+    expect(renderedSubsystemIds()).toEqual(['eps', 'comms']);
   });
 });

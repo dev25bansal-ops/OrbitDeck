@@ -25,6 +25,15 @@ import {
   type TwinFaultInjector,
 } from './campaignOrchestrator';
 import type { AARRecord, FDIRScenario, FDIRStep } from '../types/satellite';
+import { parse as parseYaml } from 'yaml';
+import { setActiveProfile } from '../data/channelResolver';
+import { compileSpacecraftProfile } from '../data/spacecraftProfile';
+import { sha256HexOfSource } from '../services/scenarioSourceHash';
+import { computeFdirScore } from './scoring';
+// W59: the module is read as TEXT via Vite's `?raw` (the src/** idiom —
+// `readFileSync(new URL(..., import.meta.url))` does NOT work under Vitest, where
+// `import.meta.url` is an http(s) URL) so the header citation can be pinned.
+import orchestratorSrc from './campaignOrchestrator.ts?raw';
 
 const FIRST_SCENARIO_MS = 3000;
 
@@ -212,6 +221,92 @@ describe('K2-10: AARRecord.scenarioId on the validated no-id path', () => {
     vi.advanceTimersByTime(FIRST_SCENARIO_MS);
     const aar = orch.completeCurrentScenario() as AARRecord;
     expect(aar.scenarioId).toBe('SCN-A');
+  });
+});
+
+/**
+ * Evidence pack step 2: the campaign producer stamps the same identity the
+ * console producer does — profile id/schema when a profile is active, and the
+ * RESOLVED scenario's pack id + source hash. Store-only (never hashed) and
+ * omitted — key absent — when the source is absent, so a bundled-library
+ * campaign record stays byte-identical to a pre-step-2 one. No
+ * `spacecraftModelId`: this orchestrator never reads twin state.
+ */
+describe('evidence pack step 2: identity stamping', () => {
+  const PACK_SOURCE = 'scenario_id: SCN-PACK-01\ntitle: Pack scenario\n';
+
+  const PROFILE_YAML = `
+schemaVersion: 1
+id: campaign-stamp-test-profile
+name: Campaign Stamp Test
+channels:
+  - id: campaign-stamp-channel
+    title: STAMP TEST
+    unit: ""
+    range: { min: 0, max: 1 }
+`;
+
+  afterEach(() => {
+    // The resolver singleton is process-wide — never leak the profile.
+    setActiveProfile(null);
+  });
+
+  function runOne(library: FDIRScenario[], scenarioId?: string): AARRecord {
+    const orch = new CampaignOrchestrator(makeTwin(), library);
+    orch.loadCampaign(makeCampaign([{ at: 'T+00:00', ...(scenarioId ? { scenario_id: scenarioId } : {}), title: 'Stamp run' }]));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    return orch.completeCurrentScenario() as AARRecord;
+  }
+
+  it('stamps profileId/profileSchemaVersion when a profile is active', () => {
+    const compiled = compileSpacecraftProfile(parseYaml(PROFILE_YAML));
+    expect(compiled.problems).toEqual([]);
+    expect(compiled.profile).not.toBeNull();
+    setActiveProfile(compiled.profile);
+
+    const aar = runOne([makeScenario('SCN-A')], 'SCN-A');
+    expect(aar.profileId).toBe('campaign-stamp-test-profile');
+    expect(aar.profileSchemaVersion).toBe(1);
+  });
+
+  it('ABSENT under the bundled default: no profile keys, no pack keys, no spacecraftModelId', () => {
+    setActiveProfile(null);
+    const aar = runOne([makeScenario('SCN-A')], 'SCN-A');
+    // The byte contract is the serialised form: a stamped `undefined` may sit
+    // on the live object as a key (exactOptionalPropertyTypes is off), but it
+    // never reaches storage — absent key, never null. That is the form the
+    // canonical hash and the persisted body observe.
+    const json = JSON.stringify(aar);
+    for (const key of ['profileId', 'profileSchemaVersion', 'scenarioPackId', 'scenarioSourceHash', 'spacecraftModelId'] as const) {
+      expect(aar[key], `${key} must be undefined under the bundled default`).toBeUndefined();
+      expect(json, `${key} must be ABSENT from the serialised record`).not.toContain(`"${key}":`);
+    }
+    expect(json).not.toContain(':null');
+  });
+
+  it('stamps scenarioPackId + scenarioSourceHash from the RESOLVED library scenario', () => {
+    const packScenario = { ...makeScenario('SCN-PACK-01'), packId: 'instructor-pack-9', customYamlSource: PACK_SOURCE };
+    const aar = runOne([packScenario], 'SCN-PACK-01');
+    expect(aar.scenarioPackId).toBe('instructor-pack-9');
+    expect(aar.scenarioSourceHash).toBe(sha256HexOfSource(PACK_SOURCE));
+  });
+
+  it('an unresolved no-id entry stamps nothing (no resolution, no identity)', () => {
+    setActiveProfile(null);
+    const packScenario = { ...makeScenario('SCN-A'), packId: 'instructor-pack-9', customYamlSource: PACK_SOURCE };
+    // FEAT-8 fallback runs library[0] (the pack scenario) — but the AAR's
+    // scenarioId is the UNRESOLVED sentinel, and the identity stamp follows
+    // the RESOLUTION (`resolveLibraryScenario` returns undefined for a
+    // missing id), so the fallback run must not claim the pack's identity.
+    const aar = runOne([packScenario]);
+    expect(aar.scenarioId).toBe('UNRESOLVED:T+00:00');
+    // Serialised-form absence (see the bundled-default pin above).
+    const json = JSON.stringify(aar);
+    expect(aar.scenarioPackId).toBeUndefined();
+    expect(aar.scenarioSourceHash).toBeUndefined();
+    expect(json).not.toContain('"scenarioPackId":');
+    expect(json).not.toContain('"scenarioSourceHash":');
   });
 });
 
@@ -652,5 +747,239 @@ describe('W59-CAMP-1: the campaign validator rejects passes and phases that cann
         '/scenarios/0/fdir_phase',
       );
     });
+  });
+});
+
+describe('header citation: AARRecord is cited by symbol, not by a stale line number', () => {
+  it('does not carry the old satellite.ts:248-252 line citation in its source', () => {
+    // Mirrors CampaignRunner.test.tsx's rendered-text pin, scoped to this module's
+    // header comment: the citation must name the symbol (types/satellite.ts,
+    // AARRecord) so it still resolves after the type file moves.
+    expect(orchestratorSrc).not.toContain('satellite.ts:248-252');
+    expect(orchestratorSrc).toContain('types/satellite.ts, AARRecord');
+  });
+});
+
+describe('evidence pack: the campaign AAR carries a certificate number', () => {
+  // The console path (twinStore.handleScenarioComplete) mints
+  // `OD-CERT-<last 6 digits of now>-TN26` into the record at completion, and the
+  // certificate modal prefers that value over minting its own. The campaign
+  // builder minted nothing, so a campaign record could be neither stored with
+  // its number nor signed over it. The mint here must be the same format.
+  it('mints certNumber in the console format (OD-CERT-<6 digits>-TN26)', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign([{ at: 'T+00:00', scenario_id: 'SCN-A', title: 'Has id' }]));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario() as AARRecord;
+    expect(aar).not.toBeNull();
+    // Pinned clock: the suite runs fake timers, so Date.now() is the epoch the
+    // fake clock froze at — the mint must be exactly its trailing six digits.
+    expect(aar.certNumber).toBe(`OD-CERT-${String(Date.now()).slice(-6)}-TN26`);
+    expect(aar.certNumber).toMatch(/^OD-CERT-\d{6}-TN26$/);
+  });
+
+  it('mints it on the synthetic demo-fallback path too, so the record can still be stored', () => {
+    // `isSynthetic` stays true (the certificate modal keeps refusing to SIGN a
+    // synthetic run) — but the number still rides on the record the runner
+    // persists, exactly as a console record without real checklist data would.
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign([{ at: 'T+00:00', scenario_id: 'SCN-A', title: 'Demo fallback' }]));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario() as AARRecord;
+    expect(aar.isSynthetic).toBe(true);
+    expect(aar.certNumber).toMatch(/^OD-CERT-\d{6}-TN26$/);
+  });
+});
+
+/**
+ * Evidence pack step 4: the campaign producer stamps the run's measured
+ * per-step seconds (`stepCompletions`, `ok` stripped, finite entries only)
+ * and the real rejected-command count — STORE-ONLY (outside the canonical
+ * certificate hash), and ABSENT (key omitted, never nulled) on the synthetic
+ * demo fallback. `hesitationCount` rides ONLY an explicit caller count: it
+ * must NEVER be fed from `rejectedCommands`, because the campaign score
+ * subtracts 5 pts per hesitation (scoring.ts) — that wiring would silently
+ * double-charge every rejected uplink.
+ */
+describe('evidence pack step 4: measured timings + rejected count, hesitation never wired from rejected', () => {
+  function runOne(opts: Parameters<CampaignOrchestrator['completeCurrentScenario']>[0]) {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A', 3)]);
+    orch.loadCampaign(makeCampaign([{ at: 'T+00:00', scenario_id: 'SCN-A', title: 'timed run' }]));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    const aar = orch.completeCurrentScenario(opts) as AARRecord;
+    orch.destroy();
+    return aar;
+  }
+
+  it('rides stepCompletions (ok stripped) and the real rejectedCommands on a measured run', () => {
+    const aar = runOne({
+      elapsedSeconds: 90,
+      rejectedCommands: 2,
+      stepCompletions: [
+        { id: 's1', ok: true, seconds: 12 },
+        { id: 's2', ok: false, seconds: 30 },
+        { id: 's3', ok: true, seconds: 80 },
+      ],
+    });
+    expect(aar.stepCompletions).toEqual([
+      { id: 's1', seconds: 12 },
+      { id: 's2', seconds: 30 },
+      { id: 's3', seconds: 80 },
+    ]);
+    expect(aar.rejectedCommands).toBe(2);
+  });
+
+  it('drops non-finite step seconds from stepCompletions (stepsCompleted still counts them)', () => {
+    const aar = runOne({
+      elapsedSeconds: 90,
+      stepCompletions: [
+        { id: 's1', ok: true, seconds: Number.NaN },
+        { id: 's2', ok: true, seconds: 19 },
+        { id: 's3', ok: true, seconds: Number.POSITIVE_INFINITY },
+      ],
+    });
+    expect(aar.stepCompletions).toEqual([{ id: 's2', seconds: 19 }]);
+    expect(aar.stepsCompleted).toBe(3);
+  });
+
+  it('leaves both fields unserialised on the synthetic demo fallback (key absent from the stored bytes)', () => {
+    const aar = runOne({});
+    expect(aar.isSynthetic).toBe(true);
+    // The record literal carries the keys with `undefined` values (the same
+    // idiom the step-2 identity stamps use), which JSON.stringify drops —
+    // so the stored bytes and the canonical hash input carry neither key.
+    const json = JSON.stringify(aar);
+    expect(json).not.toContain('"stepCompletions":');
+    expect(json).not.toContain('"rejectedCommands":');
+    expect(aar.stepCompletions).toBeUndefined();
+    expect(aar.rejectedCommands).toBeUndefined();
+    expect(aar.hesitationCount).toBe(0);
+  });
+
+  it('never derives hesitationCount from rejectedCommands — no double-charge', () => {
+    const aar = runOne({ elapsedSeconds: 100, rejectedCommands: 4 });
+    // A rejected→hesitation wiring would write 4 here and the score below
+    // would come out 20 pts lower (5 pts × 4) than the canonical model.
+    expect(aar.hesitationCount).toBe(0);
+    expect(aar.rejectedCommands).toBe(4);
+    expect(aar.score).toBe(
+      computeFdirScore('campaign', { elapsedSeconds: aar.durationSeconds, expertSeconds: 95, hesitationCount: 0 }),
+    );
+  });
+
+  it('rides an explicit caller hesitationCount (and only that one) into the score', () => {
+    // Duration is the fake-clock wall time (~0 s), far under the 95 s expert
+    // baseline, so the time term saturates the clamp at 100 and the −5×2
+    // hesitation term is absorbed — what pins here is that the count rides
+    // the record verbatim and the score equals the canonical model fed the
+    // SAME inputs the builder fed it (no rejected→hesitation substitution).
+    const aar = runOne({ elapsedSeconds: 100, hesitationCount: 2 });
+    expect(aar.hesitationCount).toBe(2);
+    expect(aar.score).toBe(
+      computeFdirScore('campaign', { elapsedSeconds: aar.durationSeconds, expertSeconds: 95, hesitationCount: 2 }),
+    );
+  });
+});
+
+/**
+ * G2 D1-enforcement (campaign log truthfulness): `twinStore.injectFault` now
+ * refuses a profile-excluded fault (warning toast + void early return). The
+ * campaign's `firePendingInject` used to call it unconditionally and then log
+ * "[Campaign] Injected <FAULT> …" as success — claiming an injection that
+ * never happened, after which the campaign proceeded/scored a fault that was
+ * never active. The orchestrator now consults `faultSelectionProblem` BEFORE
+ * injecting: on a problem it logs the refusal (naming fault + reason) and
+ * does NOT log "Injected" and does NOT call injectFault. The scenario still
+ * runs/completes (log truthfulness only) — completion never keyed off the
+ * injection having fired.
+ */
+describe('G2: firePendingInject refuses a profile-excluded fault truthfully', () => {
+  const REFUSAL_PROFILE_YAML = `
+schemaVersion: 1
+id: campaign-inject-gate-test
+name: Campaign Inject Gate Test
+channels:
+  - id: campaign-inject-gate-channel
+    title: GATE TEST
+    unit: ""
+    range: { min: 0, max: 1 }
+faults:
+  enabled: [PROPULSION_OVERPRESSURE]
+`;
+
+  afterEach(() => {
+    // The resolver singleton is process-wide — never leak the profile.
+    setActiveProfile(null);
+    vi.restoreAllMocks();
+  });
+
+  function activateRefusalProfile(): void {
+    const compiled = compileSpacecraftProfile(parseYaml(REFUSAL_PROFILE_YAML));
+    expect(compiled.problems, JSON.stringify(compiled.problems)).toEqual([]);
+    expect(compiled.profile).not.toBeNull();
+    setActiveProfile(compiled.profile);
+  }
+
+  function campaignWithFault(fault: string) {
+    const campaign = makeCampaign([{ at: 'T+00:00', scenario_id: 'SCN-A', title: 'Gate run' }]);
+    campaign.scenarios[0].inject.fault = fault;
+    campaign.scenarios[0].inject.onset_s = 0;
+    return campaign;
+  }
+
+  it('excluded fault: refusal logged, "Injected" NOT logged, injectFault NOT called', () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    activateRefusalProfile(); // admits only PROPULSION_OVERPRESSURE
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(campaignWithFault('BATTERY_CELL2_THERMAL_RUNAWAY'));
+    orch.start();
+
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS + 1);
+
+    expect(twin.injectFault).not.toHaveBeenCalled();
+    const warned = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(warned).toContain('[Campaign] Refused to inject BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(warned).toContain('not enabled by the active spacecraft profile');
+    const logged = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).not.toContain('Injected BATTERY_CELL2_THERMAL_RUNAWAY');
+    // The scenario still began (log truthfulness only — completion untouched).
+    expect(orch.getProgress()?.currentScenario?.scenario_id).toBe('SCN-A');
+    // …and it still COMPLETES: the refusal must not have nulled
+    // `scenarioStartAt`, or completeCurrentScenario would bail to null
+    // (campaignOrchestrator.ts:1192) and no AAR would be recorded. Pin both
+    // the returned AAR and the recorded completion, not just `currentScenario`.
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(orch.getProgress()?.completed).toHaveLength(1);
+    expect(orch.getProgress()?.completed[0].scenario.scenario_id).toBe('SCN-A');
+    expect(aar!.scenarioId).toBe('SCN-A');
+    orch.destroy();
+    vi.useRealTimers();
+  });
+
+  it('admitted control: injects and logs "Injected" exactly as before', () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    activateRefusalProfile(); // admits PROPULSION_OVERPRESSURE
+    const twin = makeTwin();
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(campaignWithFault('PROPULSION_OVERPRESSURE'));
+    orch.start();
+
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS + 1);
+
+    expect(twin.injectFault).toHaveBeenCalledWith('PROPULSION_OVERPRESSURE', 1);
+    const logged = log.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).toContain('[Campaign] Injected PROPULSION_OVERPRESSURE @ T+00:00');
+    orch.destroy();
+    vi.useRealTimers();
   });
 });

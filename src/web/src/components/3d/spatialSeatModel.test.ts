@@ -2,9 +2,8 @@
  * P3 spatial seat model contract (display-only).
  *
  * Pins the deterministic standpoint table + the allocation-free world
- * projection. The anti-vacuity rule applies: every negative predicate is
- * paired with a positive sentinel so a refactor that renames an export fails
- * loudly rather than passing vacuously.
+ * projection. (Removed ?raw source sentinels: every fact they pinned is
+ * asserted behaviourally below via the real import — see per-it comments.)
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -14,12 +13,9 @@ import {
   isWithinVolume,
   type SeatRole,
 } from './spatialSeatModel';
-import modelSrc from './spatialSeatModel.ts?raw';
-
 describe('spatialSeatModel', () => {
-  it('exposes exactly the four room seats (sentinel: source table)', () => {
-    // Anti-vacuity sentinel: the source must still declare the table.
-    expect(modelSrc).toContain('SPATIAL_SEATS');
+  it('exposes exactly the four room seats', () => {
+    // (Was a `?raw` source sentinel on 'SPATIAL_SEATS'; removed as a duplicate — this same-it keys assertion via the real import fails first on any rename.)
     expect(Object.keys(SPATIAL_SEATS).sort()).toEqual(['host', 'instructor', 'observer', 'trainee']);
   });
 
@@ -31,8 +27,8 @@ describe('spatialSeatModel', () => {
     }
   });
 
-  it('falls back to observer for unknown and missing roles (sentinel: fail-closed)', () => {
-    expect(modelSrc).toContain('SPATIAL_SEATS.observer');
+  it('falls back to observer for unknown and missing roles', () => {
+    // (Was a `?raw` source sentinel on 'SPATIAL_SEATS.observer'; removed as a duplicate — the three behavioural assertions below cover it.)
     expect(seatStandpointFor(undefined)).toBe(SPATIAL_SEATS.observer);
     expect(seatStandpointFor('guest')).toBe(SPATIAL_SEATS.observer);
     expect(seatStandpointFor('')).toBe(SPATIAL_SEATS.observer);

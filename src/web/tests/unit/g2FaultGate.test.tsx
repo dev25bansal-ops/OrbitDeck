@@ -20,6 +20,10 @@
  *     scenario resolution is identical to the no-profile answer.
  *   - the instructor inject path (MultiplayerRoomModal) offers only admitted
  *     faults and its handler refuses a stale excluded selection.
+ *   - the profile's per-fault `faults.defaults` intensity is a FALLBACK, not an
+ *     override: a scenario that declares no intensity injects at the profile
+ *     default for the resolved fault, and a scenario that declares one always
+ *     wins over the profile.
  *
  * WHAT IT DOES NOT PROVE
  *   - The server does not enforce `faults.enabled`; the profile is a web-side
@@ -77,9 +81,21 @@ const { compileSpacecraftProfile } = await import('../../src/data/spacecraftProf
 const { faultSelectionProblem, resolveScenarioFault, SUPPORTED_FAULT_TYPES } = await import(
   '../../src/scenarios/faultRouting'
 );
+const { InstructorControlPanel } = await import('../../src/components/instructor/InstructorControlPanel');
 
 /** Activate a profile that admits exactly `enabled`; assert it compiled clean. */
 function activate(enabled: readonly string[]): void {
+  activateWithDefaults(enabled, {});
+}
+
+/** Activate a profile admitting `enabled` with per-fault default intensities. */
+function activateWithDefaults(
+  enabled: readonly string[],
+  defaults: Readonly<Record<string, number>>,
+): void {
+  const defaultsYaml = Object.entries(defaults)
+    .map(([fault, intensity]) => `    ${fault}: ${intensity}`)
+    .join('\n');
   const yamlText = `
 schemaVersion: 1
 id: g2-gate-test
@@ -90,7 +106,7 @@ channels:
     unit: ""
     range: { min: 0, max: 1 }
 faults:
-  enabled: [${enabled.join(', ')}]
+  enabled: [${enabled.join(', ')}]${defaultsYaml ? `\n  defaults:\n${defaultsYaml}` : ''}
 `;
   const result = compileSpacecraftProfile(parse(yamlText));
   expect(result.problems, JSON.stringify(result.problems)).toEqual([]);
@@ -163,6 +179,70 @@ describe('G2 gate — resolveScenarioFault refuses a fault the active profile ex
       injectParams: { terminal_temperature_c: 60, not_a_battery_key: 1 },
     });
     expect(r.injectParams).toEqual({ terminal_temperature_c: 60 });
+  });
+});
+
+describe('G2 gate — profile fault defaults are a fallback, scenario intensity always wins', () => {
+  it('injects at the profile default when the scenario declares no intensity', () => {
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.6 });
+    const r = resolveScenarioFault({ id: 'SCN-X', faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY' });
+    expect(r.problem).toBeUndefined();
+    expect(r.intensity).toBe(1.6);
+  });
+
+  it('lets an explicit scenario intensity override the profile default', () => {
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.6 });
+    const r = resolveScenarioFault({
+      id: 'SCN-X',
+      faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      injectParams: { intensity: 0.4 },
+    });
+    expect(r.intensity).toBe(0.4);
+  });
+
+  it('sanitizes a present-but-invalid scenario intensity to the neutral 1.0 — declared still beats the profile default', () => {
+    // Presence is the precedence key, not validity: a scenario that spoke
+    // (even unintelligibly) keeps the documented legacy sanitize outcome
+    // rather than silently inheriting the profile's severity.
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.6 });
+    const r = resolveScenarioFault({
+      id: 'SCN-X',
+      faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY',
+      injectParams: { intensity: -1 },
+    });
+    expect(r.intensity).toBe(1.0);
+  });
+
+  it('falls back to the neutral 1.0 when the profile declares no default for the fault', () => {
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { RW2_BEARING_DEGRADATION: 1.8 });
+    const r = resolveScenarioFault({ id: 'SCN-X', faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY' });
+    expect(r.intensity).toBe(1.0);
+  });
+
+  it('applies the profile default through the library/fallback branch too — for the RESOLVED fault', () => {
+    // SCN-EPS-02 maps to BATTERY_CELL2_THERMAL_RUNAWAY with no authored faultType;
+    // the default keyed on the resolved fault applies, exactly as the
+    // authored branch does.
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.3 });
+    const r = resolveScenarioFault({ id: 'SCN-EPS-02' });
+    expect(r.usedAuthoredFault).toBe(false);
+    expect(r.fault).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+    expect(r.intensity).toBe(1.3);
+  });
+
+  it('honors an explicit intensity carried on the library branch over the profile default', () => {
+    // Legacy shape: injectParams present, faultType absent. The branch used to
+    // hardcode 1.0 and drop the carried intensity; explicit still wins.
+    activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.3 });
+    const r = resolveScenarioFault({ id: 'SCN-EPS-02', injectParams: { intensity: 0.7 } });
+    expect(r.intensity).toBe(0.7);
+  });
+
+  it('still answers the profile default on a REFUSED resolution, so the named diagnostic carries the would-be severity', () => {
+    activateWithDefaults(['RW2_BEARING_DEGRADATION'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.9 });
+    const r = resolveScenarioFault({ id: 'SCN-X', faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY' });
+    expect(r.problem?.code).toBe('fault/not-selected');
+    expect(r.intensity).toBe(1.9);
   });
 });
 
@@ -321,5 +401,109 @@ describe('G2 gate — the instructor inject path', () => {
     for (const call of socket.sendInjectAnomaly.mock.calls) {
       expect(call[1]).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
     }
+  });
+});
+
+/**
+ * Subscriptions: a profile settling AFTER a panel mounted must reach it.
+ *
+ * At boot the app renders with the bundled catalog and swaps the profile in
+ * when the fetch settles (`main.tsx` ProfileGate). Both fault pickers read
+ * `getActiveFaultSelection()` at render, so without `useSyncExternalStore`
+ * a mounted panel kept the pre-profile fault list (and, for the deck, the
+ * neutral slider default) forever. These two pins flip the profile under a
+ * MOUNTED panel — no remount, no unrelated re-render — and read the result.
+ */
+describe('G2 gate — a profile settling under a mounted panel refreshes it', () => {
+  it('MultiplayerRoomModal: the picker follows a profile activated after mount', async () => {
+    setActiveProfile(null);
+    await (async () => {
+      const connectionListeners = new Set<ConnectionHandler>();
+      socket.onRoomConnectionChange.mockImplementation((cb: ConnectionHandler) => {
+        connectionListeners.add(cb);
+        return () => connectionListeners.delete(cb);
+      });
+      socket.getRoomConnection.mockResolvedValue(undefined);
+      socket.joinRoom.mockResolvedValue(undefined);
+
+      render(<MultiplayerRoomModal onClose={() => undefined} />);
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: /^INSTRUCTOR$/i }));
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: /CONNECT AS/ }));
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: /^JOIN ROOM$/i }));
+      });
+      for (const l of [...connectionListeners]) l(true);
+      await act(async () => {});
+
+      // Bundled resolution first: the full seven-fault picker.
+      const picker = screen.getByLabelText(/remote fault type to inject/i) as HTMLSelectElement;
+      expect(Array.from(picker.options).map((o) => o.value)).toEqual([...SUPPORTED_FAULT_TYPES]);
+
+      // The profile settles under the mounted modal — no remount, no props change.
+      act(() => {
+        activateWithDefaults(['COMMS_LINK_LOSS'], {});
+      });
+
+      expect(Array.from(picker.options).map((o) => o.value)).toEqual(['COMMS_LINK_LOSS']);
+      expect(picker.value).toBe('COMMS_LINK_LOSS');
+    })();
+  });
+
+  it('InstructorControlPanel: the slider default follows the profile, a manual edit is never clobbered', async () => {
+    const { default: React } = await import('react');
+    const onInjectManualFault = vi.fn();
+    const scenario = {
+      id: 'SCN-X',
+      code: 'TEST-001',
+      title: 'Gate Test',
+      subsystem: 'eps',
+      difficulty: 'Critical',
+      summary: 'surface',
+      historicalAnalog: '',
+      triggerTimeSeconds: 0,
+      steps: [],
+      successCriteria: [],
+      recommendedTelemetryLookups: [],
+    } as never;
+
+    const view = (
+      <InstructorControlPanel
+        scenarios={[scenario]}
+        activeScenario={scenario}
+        onSelectScenario={vi.fn()}
+        onInjectManualFault={onInjectManualFault}
+        onClearAllFaults={vi.fn()}
+      />
+    );
+    void React;
+    render(view);
+
+    const slider = screen.getByLabelText(/severity/i) as HTMLInputElement;
+    const output = slider.closest('div')?.parentElement?.querySelector('output') as HTMLOutputElement | null;
+    // Bundled resolution: neutral default.
+    expect(Number(slider.value)).toBe(1.0);
+
+    // The profile settles under the mounted deck: the slider (untouched)
+    // follows the per-fault default for the first offered fault.
+    act(() => {
+      activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.6 });
+    });
+    expect(Number(slider.value)).toBe(1.6);
+    expect(output?.textContent).toBe('1.6x');
+
+    // A manual edit is the instructor's own choice: a later profile event
+    // moves the DEFAULT behind the slider, never the slider itself.
+    await act(async () => {
+      fireEvent.change(slider, { target: { value: '0.5' } });
+    });
+    expect(Number(slider.value)).toBe(0.5);
+    act(() => {
+      activateWithDefaults(['BATTERY_CELL2_THERMAL_RUNAWAY'], { BATTERY_CELL2_THERMAL_RUNAWAY: 1.9 });
+    });
+    expect(Number(slider.value)).toBe(0.5);
   });
 });

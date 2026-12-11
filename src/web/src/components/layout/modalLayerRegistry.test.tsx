@@ -20,6 +20,11 @@
  *     unrelated key never closes anything.
  *  5. ModalSlot — exactly one dialog per slot, the error boundary fences a
  *     crashing modal, and Dismiss closes only that modal.
+ *  6. Inverse registry integrity — the direction the blocks above do NOT pin:
+ *     every def carries a callable render and the storeId ↔ id correspondence,
+ *     every literal production open target resolves to a def, and every def is
+ *     reachable (and visible) through the real store open path. Structural
+ *     only — no pin on any literal title string.
  *
  * House rules (see d43ModalChromeContract.test.tsx / WindowFrame.test.tsx): the
  * heavy module graph (lazy modal chunks, twin store, socket service, physics) is
@@ -37,6 +42,7 @@ import {
   modalDefVisible,
   NAV_GROUP_A,
   NAV_GROUP_B,
+  NAV_HEADER,
   type ModalCtx,
 } from './modalRegistry';
 import { openModalId, useModalStore, type ModalId } from '../../state/modalStore';
@@ -45,9 +51,45 @@ import { openModalId, useModalStore, type ModalId } from '../../state/modalStore
 // The registry's `render` bodies reference a lazy chunk per modal. Stubbing the
 // store + the one eager import keeps importing modalRegistry from booting the
 // instructor panel's own graph.
-vi.mock('../../state/twinStore', () => ({
-  twinStore: { transport: { onSnapshot: () => () => {} } },
-}));
+vi.mock('../../state/twinStore', () => {
+  // One frozen, EMPTY snapshot + empty reads: the real (unstubbed) chunks read
+  // their "no data yet" state off these members on mount — MissionDebriefModal
+  // seeds useState from getHistory()/getMissionEventJournal()/getActiveScenario()
+  // (`scenario.title` is the only dereference), and the twinStoreHooks slices
+  // (AlarmHistoryModal's useTwinAlarms) extract `alarms` from getSnapshot().
+  // Empty-but-real values keep those mounts on their honest empty states; a
+  // MISSING member throws inside the chunk, RouteErrorBoundary swaps in its
+  // "Could not open" panel, and the reachability pin's error-panel assertions
+  // (below) fail — which is the point: the stub must feed every member a real
+  // chunk reads at mount, or the door shows the operator an error panel.
+  const emptySnapshot = {
+    version: 0,
+    state: {},
+    alarms: [],
+    history: [],
+    isLive: true,
+    playbackIndex: 0,
+    runGeneration: 0,
+  };
+  return {
+    twinStore: {
+      transport: { onSnapshot: () => () => {} },
+      // Referentially stable (one frozen object): hooks/tests compare identity.
+      getSnapshot: () => emptySnapshot,
+      subscribe: () => () => {},
+      getHistory: () => [],
+      getMissionEventJournal: () => [],
+      getActiveScenario: () => ({ title: '' }),
+      // The real 'room' chunk (MultiplayerRoomModal, unstubbed) calls these on
+      // mount/unmount; no-ops keep its dialog mount observable without booting
+      // a session.
+      stopHosting: () => {},
+      stopFollowing: () => {},
+      startHosting: () => {},
+      startFollowing: () => {},
+    },
+  };
+});
 
 vi.mock('../instructor/InstructorControlPanel', () => ({
   InstructorControlPanel: () => <div data-testid="instructor-panel" />,
@@ -80,6 +122,18 @@ vi.mock('../aar/AfterActionReviewModal', () => ({
 // modalStore is the REAL store: the Escape chain and the open map are the unit
 // under test, so mocking them away would make the suite assert nothing.
 
+// ── production raw sources (inverse census) ──────────────────────────────────
+// The inverse census pin below re-derives the literal production open-target
+// set from source text instead of trusting the hand-pinned list alone.
+// `?raw` glob (the dialogShellRatchet idiom — no node:fs, typechecks under
+// tsconfig.tests.json): every non-test .ts/.tsx under src/. This file is at
+// src/components/layout/, so '../../**/*.tsx' reaches src/App.tsx-level files
+// and '../../**/*.ts' the state layer. Test files are excluded by key.
+const RAW_PRODUCTION_ENTRIES: readonly (readonly [string, string])[] = Object.entries(
+  import.meta.glob<string>(['../../**/*.ts', '../../**/*.tsx'], { query: '?raw', import: 'default', eager: true }),
+).filter(([key]) => !/\.test\.(ts|tsx)$/.test(key));
+const RAW_PRODUCTION_SOURCES: readonly string[] = RAW_PRODUCTION_ENTRIES.map(([, src]) => src);
+
 afterEach(cleanup);
 
 beforeEach(() => {
@@ -89,8 +143,80 @@ beforeEach(() => {
 });
 
 /** Minimal ModalCtx — only the fields the paths under test touch. */
+// The `state` slice is the empty-but-real pre-telemetry SatelliteState the
+// real chunks read on mount — AI co-pilot reads `state.reactionWheels`,
+// ML reads `reactionWheels`/`battery.cells`/`thermalNodes`/`solarArrays[0]`,
+// space-weather reads `state.spaceWeather.*`, CCSDS reads
+// `attitude.ratesDegS`/`battery.*`/`propulsion.*`. Arrays present-but-empty
+// and sub-objects present-but-zero keep every such read on its honest
+// "nothing yet" path (absent-subsystem cards, NO DATA notes) instead of
+// throwing into RouteErrorBoundary's "Could not open" panel — the failure
+// the reachability pin below now asserts against. One frozen object:
+// identity-stable across renders, exactly like the twinStore stub above.
+const EMPTY_STATE = Object.freeze({
+  timestamp: 0,
+  missionTimeSeconds: 0,
+  altitudeKm: 0,
+  velocityKmS: 0,
+  latitudeDeg: 0,
+  longitudeDeg: 0,
+  inclinationDeg: 0,
+  inEclipse: false,
+  orbitalPeriodMin: 0,
+  apogeeKm: 0,
+  perigeeKm: 0,
+  globalHealth: 0,
+  activeAlarmsCount: 0,
+  spacecraftModel: {},
+  spaceWeather: {
+    solarXrayFlux: 'A',
+    solarXrayMagnitude: 0,
+    kpIndex: 0,
+    solarWindSpeedKmS: 0,
+    protonFluxPfu: 0,
+    isInSaaRegion: false,
+    seuRiskLevel: 'NOMINAL',
+    atmosphericDensityKgM3: 0,
+  },
+  groundStations: [],
+  activeGroundStation: {},
+  attitude: {
+    rollDeg: 0, pitchDeg: 0, yawDeg: 0, ratesDegS: [0, 0, 0],
+    mode: 'SafeHold', targetQuat: [0, 0, 0, 1], estimatedQuat: [0, 0, 0, 1],
+  },
+  reactionWheels: [],
+  magnetorquers: [],
+  starTrackers: [],
+  propulsion: { tankPressureBar: 0, thrustN: 0, isThrusterFiring: false },
+  battery: {
+    cells: [], totalVoltageV: 0, busVoltageV: 0, totalCurrentAmps: 0,
+    stateOfChargePct: 0, netPowerWatts: 0, capacityAh: 0, status: 'NOMINAL',
+  },
+  solarArrays: [],
+  thermalNodes: [],
+  rf: {
+    txPowerDbm: 0, rxSignalDbm: 0, snrDb: 0, downlinkDataRateKbps: 0,
+    uplinkDataRateKbps: 0, carrierLock: false, frequencyMhz: 0,
+    polarization: 'LHCP', dopplerShiftHz: 0,
+  },
+});
 const makeCtx = (over: Partial<ModalCtx> = {}): ModalCtx =>
   ({
+    state: EMPTY_STATE,
+    // The campaign def hands ctx.twinRef to CampaignRunner, whose init effect
+    // constructs a CampaignOrchestrator over `twinRef.current` — a ref to
+    // nothing throws there and the door shows "Could not open". The stub is
+    // the runner's own proven fake (CampaignRunner.test.tsx): no faults, no
+    // alarms, no journal — the orchestrator constructs and idles.
+    twinRef: {
+      current: {
+        injectFault: vi.fn(),
+        clearAllFaults: vi.fn(),
+        getAlarms: () => [],
+        getMissionEventJournal: () => [],
+      },
+    },
+    ringBufferRef: { current: null },
     aarRecord: null,
     clearAarRecord: vi.fn(),
     ...over,
@@ -143,7 +269,10 @@ describe('closeModalDef — clear the flag, and the aar record', () => {
 
 describe('getModalDef — lookup', () => {
   it('returns the def and throws loudly on an unknown id', () => {
-    expect(getModalDef('theater').title).toBe('Mission Theater — Room Session Replay');
+    // Resolves-and-throws behavior only: no literal title pin (non-emptiness
+    // for every def is pinned in 'registry integrity' below) — a copy rename
+    // must not red this lookup test.
+    expect(getModalDef('theater'), 'theater def must resolve').toBeDefined();
     expect(() => getModalDef('nope' as never)).toThrow(/unknown modal id/);
   });
 });
@@ -186,6 +315,336 @@ describe('registry integrity', () => {
     // If this ever flips to a dialog, the panel would gain a focus trap it cannot
     // support (it has no close affordance of its own).
     expect(getModalDef('instructor').variant).toBe('panel');
+  });
+
+  it('every def carries a callable render and a well-formed storeId', () => {
+    // Inverse-direction shape pin (dup/empty-title/unique-escapeOrder above are
+    // the forward direction — registry rows checked one at a time). A def with
+    // a missing render or a half-wired storeId passes all of those yet renders
+    // blank (ModalSlot calls def.render unconditionally) or can never be
+    // opened/closed through the store: modalDefVisible reads openMap[def.id]
+    // and closeModalDef clears def.storeId, so the two MUST agree — except the
+    // one deliberately data-driven def. No title strings are pinned here.
+    for (const def of MODAL_DEFS) {
+      expect(typeof def.render, `${def.id} has no callable render`).toBe('function');
+      expect(def.id.trim(), `${def.id} has an empty/whitespace id`).not.toBe('');
+      if (def.storeId === null) {
+        // The sole null-storeId def rides on aarRecord presence, never a flag.
+        expect(def.id, `storeId is null on a flag-driven def: ${def.id}`).toBe('aar');
+      } else {
+        expect(def.storeId, `storeId/id mismatch on ${def.id}: opening sets one key, closing clears another`).toBe(def.id);
+      }
+    }
+    // At most one data-driven def: a second null storeId would be a modal no
+    // openModalId call can ever show.
+    expect(MODAL_DEFS.filter((d) => d.storeId === null).map((d) => d.id), 'more than one data-driven (null storeId) def').toEqual(['aar']);
+  });
+
+  it('every NAV_HEADER id declares nav metadata with a non-empty label and icon', () => {
+    // 'registry integrity' above walks NAV_GROUP_A/B (NAV_GROUP_A IS NAV_HEADER
+    // today, so this also catches a future split that drops a header id out of
+    // its only coverage) and pins ariaLabel. HeaderToolMenu renders
+    // `TOOL_LABELS[id] ?? nav.label` and <Icon> from nav, so a header def whose
+    // nav is missing/blank renders an executable row with no accessible label
+    // or crashes on the icon. The label is checked NON-EMPTY only — never its
+    // literal text, so a copy rename stays green.
+    for (const id of NAV_HEADER) {
+      const nav = getModalDef(id).nav;
+      expect(nav, `${id} is in NAV_HEADER but has no nav metadata`).toBeDefined();
+      expect(nav!.ariaLabel.trim(), `${id} has an empty ariaLabel`).not.toBe('');
+      expect(nav!.label.trim(), `${id} has an empty nav label`).not.toBe('');
+      expect(nav!.icon, `${id} has no nav icon`).toBeTruthy();
+    }
+  });
+
+  it('every literal production open target resolves to a registry def', () => {
+    // INVERSE of the nav pins above. Those prove nav → def; this proves the
+    // production open calls → def. A literal openModalId('…') naming an id with
+    // no def compiles ONLY because ModalId is a string union — rename a def id
+    // and its door silently opens nothing. The census is pinned AS A SET: a
+    // new literal open target must be added here deliberately, so this is both
+    // "every target exists" and "no silently-added target".
+    //
+    // Census (2026-12-11, grep over src/** non-test .ts/.tsx, comments stripped):
+    //   authoring     modalRegistry.tsx        (instructor panel door)
+    //   cert          modalRegistry.tsx        (AAR "view certificate")
+    //   debrief       App.tsx via requestDebriefFork (the fork-seeding store action)
+    //   fleet         MissionHeader.tsx
+    //   fmeca         App.tsx; adoption/AdoptionWorkspace.tsx
+    //   pilot         App.tsx
+    //   pricing       App.tsx
+    //   spaceweather  mcc/ConsoleLayout.tsx
+    // The only non-literal openModalId in production is ModalChrome's
+    // openModalId(id), fed from NAV_HEADER ids — pinned resolvable above.
+    // All patterns REQUIRE a quoted literal right after `(`, so non-literal
+    // opens (variable/expression args) can never enter the found set.
+    //
+    // Spellings covered (2026-12-11 widening): single-, double- and
+    // backtick-quoted literals after openModalId(/openModal(, plus
+    // toggleModal( — a future door written in any of those spellings must
+    // still trip this census instead of evading it silently.
+    const PINNED_LITERAL_OPEN_TARGETS: readonly ModalId[] = [
+      'authoring', 'cert', 'debrief', 'fleet', 'fmeca', 'pilot', 'pricing', 'spaceweather',
+    ];
+    expect([...PINNED_LITERAL_OPEN_TARGETS].sort(), 'the pinned census itself drifted (duplicate)').toEqual(
+      [...new Set(PINNED_LITERAL_OPEN_TARGETS)].sort(),
+    );
+    for (const id of PINNED_LITERAL_OPEN_TARGETS) {
+      expect(() => getModalDef(id), `literal open target '${id}' has no registry def — its door opens nothing`).not.toThrow();
+    }
+    // De-drift guard: the file-scoped raw glob must actually see the files the
+    // census claims. If the glob shape silently stops matching (a folder move),
+    // the assertions below would pass vacuously over an empty set.
+    expect(RAW_PRODUCTION_SOURCES.length, 'production raw-source glob matched nothing').toBeGreaterThan(0);
+    const found = new Set<string>();
+    // Narrow guard: a direct useModalStore.setState({ open: … }) write in
+    // production would be a door bypassing openModalId/openModal/toggleModal
+    // entirely. The store's own definition file (state/modalStore.ts) is
+    // excluded by path — it legitimately writes `open` keys internally; this
+    // scan exists to keep every OTHER production file off that path.
+    // Widened (2026-12-11 review): the old `{…}`-anchored form was evaded by
+    // a nested first object (`{ nested: {...}, open: … }`) and by the
+    // function-updater spelling (`setState((s) => ({ open: … }))`) — both
+    // executed probes the old regex missed. The recount over the 219-file
+    // production tree still finds ZERO hits outside state/modalStore (and
+    // tests, excluded by the glob).
+    // Widened again (2026-12-11 second review): a semicolon-bounded regex
+    // was still evaded by (a) a block-body updater — the internal
+    // `const o = …;` breaks the `[^;]` window before the `return { open: … }`
+    // — and (b) quoted/computed `open` keys (`{ "open": … }`,
+    // `{ ["open"]: … }`). The scan below therefore walks each
+    // `useModalStore.setState(` — optionally chained, i.e.
+    // `useModalStore.setState?.(` — to its BALANCED closing paren
+    // (tolerating internal semicolons inside braces/parens) and tests the
+    // call text for an `open:` key in bare form, quoted with ', ", or `
+    // (`{ "open": … }`, `{ `open`: … }`), or computed with any of those
+    // quote chars (`{ ["open"]: … }`, `{ [`open`]: … }`). The recount over
+    // the same 219-file production tree still finds ZERO hits outside
+    // state/modalStore (and tests, excluded by the glob).
+    // Named blind spots (pinned by no-open self-probes below; this list is
+    // NOT exhaustive — the walk is a single-quote-state paren counter, not
+    // a parser): (1) a non-literal computed key (`{ [k]: … }`) writes
+    // `open` without an `open`-key spelling to find; (2) a spread payload
+    // (`{ ...patch }`) likewise; (3) template-nesting — the walk is not
+    // template-nesting-aware, so a `)` inside a nested template literal
+    // (e.g. `` `a ${fn(`b)c`)} d` ``) can end the slice before the `open:`
+    // key; (4) regex literals — the walk is not regex-literal-aware, so a
+    // `)` inside a regex literal before the `open:` key can likewise end
+    // the slice early. Route opens through the doors instead of inventing
+    // a payload spelling that hides the write.
+    const setStateWritesOpen = (src: string): boolean => {
+      const openKey = /(?:\bopen\s*:|["'`]open["'`]\s*:|\[\s*["'`]open["'`]\s*\]\s*:)/;
+      for (const m of src.matchAll(/useModalStore\.setState\s*(?:\?\.)?\s*\(/g)) {
+        let depth = 0;
+        let quote = '';
+        let end = src.length;
+        for (let i = m.index + m[0].length - 1; i < src.length; i++) {
+          const c = src[i];
+          if (quote) {
+            if (c === '\\') i++;
+            else if (c === quote) quote = '';
+            continue;
+          }
+          if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+          if (c === '(') depth++;
+          else if (c === ')') { depth--; if (depth === 0) { end = i + 1; break; } }
+        }
+        if (openKey.test(src.slice(m.index, end))) return true;
+      }
+      return false;
+    };
+    const directSetStateHits: string[] = [];
+    for (const [key, src] of RAW_PRODUCTION_ENTRIES) {
+      const stripped = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+      for (const m of stripped.matchAll(/openModalId\(\s*['"`]([^'"`]+)['"`]/g)) found.add(m[1]);
+      for (const m of stripped.matchAll(/openModal\(\s*['"`]([^'"`]+)['"`]/g)) found.add(m[1]);
+      for (const m of stripped.matchAll(/toggleModal\(\s*['"`]([^'"`]+)['"`]/g)) found.add(m[1]);
+      if (/requestDebriefFork\(/.test(stripped)) found.add('debrief');
+      if (!key.includes('state/modalStore') && setStateWritesOpen(stripped)) {
+        directSetStateHits.push(key);
+      }
+    }
+    expect(
+      directSetStateHits,
+      'production useModalStore.setState({ open: … }) bypasses the openModalId/openModal/toggleModal doors — route the open through one of them (or, if this is the store definition itself, check the exclusion path)',
+    ).toEqual([]);
+    // Guard self-probe (2026-12-11 review): each spelling below evaded the
+    // pre-widening regex — a nested first object and a function updater both
+    // write `open:` without matching `setState\s*\(\s*\{[^}]*\bopen\s*:`. If a
+    // future tightening re-narrows the pattern, one of these goes red instead
+    // of the bypass silently returning. (A no-`open` write must NOT match.)
+    const setStateGuard = setStateWritesOpen;
+    expect(setStateGuard("useModalStore.setState({ nested: { deep: true }, open: { pilot: true } });"), 'guard misses the nested-first-object spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState((s) => ({ open: { pilot: true } }));"), 'guard misses the function-updater spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState({ open: { pilot: true } });"), 'guard misses the plain spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState((s) => { const o = {...s.open, pilot: true}; return { open: o }; });"), 'guard misses the block-body updater spelling').toBe(true);
+    expect(setStateGuard('useModalStore.setState({ "open": { pilot: true } });'), 'guard misses the double-quoted open key spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState({ 'open': { pilot: true } });"), 'guard misses the single-quoted open key spelling').toBe(true);
+    expect(setStateGuard('useModalStore.setState({ ["open"]: { pilot: true } });'), 'guard misses the computed open key spelling').toBe(true);
+    expect(setStateGuard('useModalStore.setState({ [`open`]: { pilot: true } });'), 'guard misses the backtick-computed open key spelling').toBe(true);
+    expect(setStateGuard('useModalStore.setState({ `open`: { pilot: true } });'), 'guard misses the backtick-quoted open key spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState?.({ open: { pilot: true } });"), 'guard misses the optional-chained setState spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState ?.({ open: { pilot: true } });"), 'guard misses the spaced-before-optional-chain setState spelling').toBe(true);
+    expect(setStateGuard("useModalStore.setState({ debriefForkTimeSec: undefined });"), 'guard false-positives a write with no open key').toBe(false);
+    expect(setStateGuard("useModalStore.setState({ debriefForkTimeSec: undefined }); const x = { open: true };"), 'guard false-positives an open key in a later statement').toBe(false);
+    expect(setStateGuard("useModalStore.setState({ [k]: { pilot: true } });"), 'documented blind spot: a non-literal computed key hides the open write').toBe(false);
+    expect(setStateGuard("useModalStore.setState({ ...patch });"), 'documented blind spot: a spread payload hides the open write').toBe(false);
+    expect(setStateGuard('useModalStore.setState((s) => { const t = `a ${fn(`b)c`)} d`; return { open: { pilot: true } } })'), 'documented blind spot: a ) inside a nested template literal ends the slice before the open key').toBe(false);
+    expect(setStateGuard('useModalStore.setState((s) => { const r = /)/; return { open: { pilot: true } } })'), 'documented blind spot: a ) inside a regex literal ends the slice before the open key').toBe(false);
+    expect([...found].sort(), 'literal production open-target census drifted from the pin — add/remove the target above deliberately').toEqual(
+      [...PINNED_LITERAL_OPEN_TARGETS].sort(),
+    );
+  });
+
+  it('every def is reachable and visible through the real store open path', async () => {
+    // REACHABILITY — the inverse of "this def resolves". For each flag-driven
+    // def: press the real openModalId, prove modalDefVisible flips true, render
+    // the real ModalLayer, and prove the slot actually mounts. What each branch
+    // catches, precisely:
+    //   • marker branch (stubbed chunks): the def's body appears inside
+    //     EXACTLY ONE dialog and that dialog does NOT contain the aar marker
+    //     — catches an unmounted render, a wrongly-nested slot, and a def
+    //     mounting inside the sibling's dialog.
+    //   • panel branch: the body is present but inside NO dialog — catches a
+    //     panel that (accidentally) gained dialog chrome / a focus trap.
+    //   • unstubbed branch (real lazy chunks): the dialog count is EXACTLY
+    //     baseline+1, where baseline is measured in-test with the SAME
+    //     record-carrying ctx and nothing open (the aar sibling alone) —
+    //     AND no [data-route-error] error panel exists, AND one dialog's
+    //     accessible name is def.title. All three are needed: RouteErrorBoundary
+    //     preserves the <Modal> wrapper when a chunk throws (or the slot's
+    //     divider renders the panel inside the same dialog), so the count
+    //     alone held while MissionDebriefModal/AlarmHistoryModal showed the
+    //     operator "Could not open" — the error-panel assertion is what reds
+    //     that door; the name assertion pins the +1 to THIS def's dialog.
+    //     It cannot distinguish "def's dialog" from "some other extra dialog"
+    //     by identity beyond the name — only the marker branch pins identity.
+    // 'aar' is the one data-driven exception: storeId null, visible only with
+    // a record. No literal titles asserted.
+    //
+    // The record context matters: cert's gate is open && record, so the ctx
+    // carries a record for every iteration. That record ALSO makes the
+    // data-driven 'aar' dialog visible alongside whichever def is under test,
+    // so a plain total-count assertion (≥1) would pass on the aar sibling
+    // alone even if the def under test rendered nothing — hence the
+    // baseline-relative form, robust to any future sibling-wiring change.
+    const record = { id: 1 } as never;
+    const offenders: string[] = [];
+
+    // Unique body marker per def where this suite stubs the chunk; the
+    // remaining defs render real (unstubbed) lazy chunks whose empty state is
+    // deterministic in this ctx (no authored scenario/satellite data reaches
+    // them), so their marker is their rendered dialog's presence — asserted
+    // via MOUNTED_MARKERS, falling back to dialog-containment of the stub.
+    const BODY_MARKERS: Partial<Record<string, string>> = {
+      cert: 'cert-body',
+      aar: 'aar-body',
+      theater: 'theater',
+      rulebook: 'rulebook',
+      instructor: 'instructor-panel',
+    };
+
+    const dialogsContaining = (container: HTMLElement, testId: string): HTMLElement[] =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="dialog"]')).filter((d) =>
+        d.contains(container.querySelector(`[data-testid="${testId}"]`)),
+      );
+
+    // Baseline for the unstubbed branch: dialogs visible with NOTHING open
+    // under the same record-carrying ctx (today: the aar sibling alone).
+    // Measured in-test so the +1 delta survives sibling-wiring changes.
+    // 5000ms budget (2026-12-11 review): the baseline mounts the real lazy
+    // aar chunk — a cold import can exceed RTL's 1s default, the same
+    // artefact the FMECA pin below budgets 5000ms for (:946).
+    const baselineCtx = makeCtx({ aarRecord: record, clearAarRecord: vi.fn() });
+    const baselineRender = render(<ModalLayer ctx={baselineCtx} />);
+    await waitFor(() => {
+      expect(baselineRender.container.querySelector('[data-testid="aar-body"]'), 'baseline ctx did not mount the aar sibling').not.toBeNull();
+    }, { timeout: 5000 });
+    const baselineDialogCount = baselineRender.container.querySelectorAll('[role="dialog"]').length;
+    baselineRender.unmount();
+
+    for (const def of MODAL_DEFS) {
+      useModalStore.setState({ open: {}, debriefForkTimeSec: undefined });
+      const ctx = makeCtx({ aarRecord: record, clearAarRecord: vi.fn() });
+      if (def.storeId === null) {
+        expect(def.id).toBe('aar');
+        expect(modalDefVisible(def, useModalStore.getState().open, makeCtx({ aarRecord: null })), 'aar visible with no record').toBe(false);
+        expect(modalDefVisible(def, useModalStore.getState().open, ctx), 'aar invisible despite a record').toBe(true);
+        const { container, unmount } = render(<ModalLayer ctx={ctx} />);
+        await waitFor(() => {
+          expect(container.querySelector('[data-testid="aar-body"]'), 'aar def did not mount its body with a record').not.toBeNull();
+        });
+        expect(dialogsContaining(container, 'aar-body'), 'the aar body is not in exactly one dialog').toHaveLength(1);
+        unmount();
+        continue;
+      }
+      openModalId(def.storeId);
+      expect(useModalStore.getState().open[def.storeId], `${def.id} did not open through openModalId`).toBe(true);
+      expect(modalDefVisible(def, useModalStore.getState().open, ctx), `${def.id} not visible after openModalId`).toBe(true);
+      const { container, unmount } = render(<ModalLayer ctx={ctx} />);
+      if (def.variant === 'panel') {
+        // The one docked panel: mounts bare by design — its body is NOT
+        // wrapped in a dialog. (The record-carrying ctx still opens the aar
+        // sibling dialog, so the container holds one dialog — the aar's —
+        // and the panel marker must live in NONE of them.)
+        await waitFor(() => {
+          expect(container.querySelector('[data-testid="instructor-panel"]'), `${def.id} panel body did not mount`).not.toBeNull();
+        });
+        expect(dialogsContaining(container, 'instructor-panel'), `${def.id} is a panel but its body sits inside a dialog`).toHaveLength(0);
+      } else {
+        const marker = BODY_MARKERS[def.id];
+        if (marker) {
+          await waitFor(() => {
+            expect(container.querySelector(`[data-testid="${marker}"]`), `${def.id} body did not mount after openModalId`).not.toBeNull();
+          });
+          const own = dialogsContaining(container, marker);
+          expect(own, `${def.id} marker is not in exactly one dialog (0 = unmounted, 2+ = nested)`).toHaveLength(1);
+          const aarMarker = container.querySelector('[data-testid="aar-body"]');
+          expect(aarMarker && own[0]!.contains(aarMarker), `${def.id} slot is nested inside the aar dialog`).toBeFalsy();
+        } else {
+          // Real lazy chunk, unstubbed: assert EXACTLY baseline+1 dialogs
+          // (baseline = dialogs visible with nothing open under the same
+          // record ctx, measured just below). Exactly-one-more is what makes
+          // a null render red: the aar sibling alone accounts for the
+          // baseline, so a def producing nothing lands ON the baseline and
+          // fails — the previous ≥1/≤2 form passed on the sibling alone.
+          // The count alone is NOT sufficient (2026-12-11 review): when the
+          // real chunk throws, RouteErrorBoundary preserves the <Modal>
+          // wrapper and renders its ModalErrorPanel inside the dialog — the
+          // count still reads baseline+1 while the operator sees "Could not
+          // open". So the same waitFor also requires NO [data-route-error]
+          // element (the panel's machine marker, on its role="alert"
+          // surface — RouteErrorBoundary.tsx:110) and a dialog whose
+          // accessible name is def.title (the <Modal> sr-only aria-labelledby
+          // span — Modal.tsx:255-262). A chunk that throws now reds here.
+          // 5000ms: cold lazy imports exceed RTL's 1s default (see the FMECA
+          // pin's budget note below).
+          await waitFor(() => {
+            const n = container.querySelectorAll('[role="dialog"]').length;
+            expect(n, `${def.id} must add exactly one dialog over the nothing-open baseline (null render / double-mount?) — ${container.innerHTML.slice(0, 200)}`).toBe(baselineDialogCount + 1);
+            expect(
+              container.querySelector('[data-route-error]'),
+              `${def.id} mounted its RouteErrorBoundary error panel ("Could not open") instead of its real chunk — the dialog count alone cannot see this`,
+            ).toBeNull();
+            const dialogNames = Array.from(container.querySelectorAll('[role="dialog"]')).map((d) => {
+              const labelId = d.getAttribute('aria-labelledby');
+              const labelEl = labelId ? d.querySelector(`[id="${labelId}"]`) : null;
+              return (labelEl?.textContent ?? d.getAttribute('aria-label') ?? '').trim();
+            });
+            expect(
+              dialogNames,
+              `${def.id} added a dialog, but none is named for this def (expected ${JSON.stringify(def.title)})`,
+            ).toContain(def.title);
+          }, { timeout: 5000 });
+        }
+      }
+      unmount();
+      closeModalDef(def, ctx);
+      if (useModalStore.getState().open[def.storeId] !== undefined) {
+        offenders.push(def.id);
+      }
+    }
+    expect(offenders, 'defs whose close path did not clear the store flag').toEqual([]);
   });
 });
 
@@ -452,7 +911,7 @@ describe('ModalLayer — sibling-slot dialog stack ordering (production shape)',
 describe('Tools menu — dialog focus handoff', () => {
   it('moves focus through the tools and returns it to the trigger on Escape', () => {
     render(<HeaderToolMenu />);
-    const trigger = screen.getByRole('button', { name: /open tools menu/i });
+    const trigger = screen.getByRole('button', { name: /^Tools$/i });
     fireEvent.click(trigger);
     const items = screen.getAllByRole('menuitem');
     expect(items.length).toBeGreaterThan(1);
@@ -468,20 +927,94 @@ describe('Tools menu — dialog focus handoff', () => {
 
   it('restores focus to Tools after dismissing a dialog launched from a menu row', async () => {
     render(<><HeaderToolMenu /><ModalLayer ctx={makeCtx()} /></>);
-    const trigger = screen.getByRole('button', { name: /open tools menu/i });
+    const trigger = screen.getByRole('button', { name: /^Tools$/i });
     trigger.focus();
     fireEvent.click(trigger);
 
     const tool = screen.getByRole('menuitem', { name: /open flight operations rulebook/i });
     tool.focus();
     fireEvent.click(tool);
-    const dialog = await screen.findByRole('dialog', { name: /flight operations directive/i });
+    // Loose on purpose: this pins the focus handoff (dialog opens → focus
+    // moves in → Escape returns focus to the trigger), not the dialog's
+    // exact accessible-name copy — a title rename must not red it.
+    const dialog = await screen.findByRole('dialog', { name: /rulebook/i });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(dialog);
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+/**
+ * Menu geometry vs the replay footer (390px e2e, Mode 1 — PRODUCT BUG).
+ *
+ * The header stacks at z-20 (`relative z-20`, MissionHeader.tsx) and the
+ * replay footer at z-30, so the menu's own z-50 is scoped inside the
+ * header's stacking context and the footer paints OVER the menu's lower
+ * rows whenever the menu extends into the footer's strip. The fix caps
+ * the menu at the footer's top edge — this pins that math in jsdom by
+ * seeding the two rects the measure reads (trigger bottom, footer top)
+ * and a definite innerHeight (no visualViewport in jsdom, which the
+ * measure already falls back from). Zero jest-dom matchers: the cap is
+ * read off the inline style the menu renders.
+ */
+describe('Tools menu — height capped above the replay footer', () => {
+  const originalRect = Element.prototype.getBoundingClientRect;
+  const originalInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+
+  const seedGeometry = (triggerBottom: number, footerTop: number | null) => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const bottom = this.getAttribute('aria-label') === 'Tools' ? triggerBottom : 0;
+      const top = this.getAttribute('aria-label') === 'Telemetry replay' ? footerTop ?? 0 : 0;
+      return {
+        x: 0, y: top, width: 0, height: Math.max(0, bottom - top),
+        top, right: 0, bottom, left: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    if (footerTop !== null) {
+      const footer = document.createElement('footer');
+      footer.setAttribute('aria-label', 'Telemetry replay');
+      document.body.appendChild(footer);
+    }
+  };
+
+  const openMenu = () => {
+    render(<HeaderToolMenu />);
+    fireEvent.click(screen.getByRole('button', { name: /tools/i }));
+    return screen.getByRole('menu');
+  };
+
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = originalRect;
+    if (originalInnerHeight) Object.defineProperty(window, 'innerHeight', originalInnerHeight);
+    document.querySelectorAll('footer[aria-label="Telemetry replay"]').forEach((f) => f.remove());
+  });
+
+  it('caps the menu at the footer top when the footer intrudes', () => {
+    seedGeometry(120, 700);
+    // 700 (footer top) − 120 (trigger bottom) − 24 margin = 556.
+    expect(openMenu().style.maxHeight).toBe('556px');
+  });
+
+  it('uses the full viewport when the footer is absent', () => {
+    seedGeometry(120, null);
+    // 844 (innerHeight) − 120 − 24 = 700.
+    expect(openMenu().style.maxHeight).toBe('700px');
+  });
+
+  it('ignores a footer that sits below the viewport bottom', () => {
+    seedGeometry(120, 900);
+    expect(openMenu().style.maxHeight).toBe('700px');
+  });
+
+  it('collapses to zero rather than painting under the footer', () => {
+    seedGeometry(120, 130);
+    // 130 − 120 − 24 < 0 → clamped to 0.
+    expect(openMenu().style.maxHeight).toBe('0px');
   });
 });
 
@@ -505,7 +1038,7 @@ describe('ModalLayer — one Escape dispatcher (I12)', () => {
     });
 
     // Open the Tools menu (moves focus into it).
-    fireEvent.click(screen.getByRole('button', { name: /Open tools menu/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tools/i }));
     expect(screen.getByRole('menu')).toBeTruthy();
 
     // Dispatch where a REAL keydown lands: on the focused element, bubbling

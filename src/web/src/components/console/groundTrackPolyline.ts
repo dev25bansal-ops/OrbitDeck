@@ -56,13 +56,21 @@ export function buildGroundTrackPolylinePoints(
       const prop = new OrbitPropagator(m.tleLine1, m.tleLine2);
       const pts: string[] = [];
       // Sample ±45 min in 2-min steps (46 points)
-      // oxlint-disable-next-line react(purity) — Date.now is the fallback for the case where the
-      // twin hasn't been registered yet (no snapshot has delivered the authoritative
-      // missionStartMs); when the twin is registered, missionStartMs + missionTimeSeconds*1000
-      // anchors the epoch — the same derivation as the live marker in physicsEngine.update.
+      // Date.now is the fallback for the case where the twin hasn't been registered yet
+      // (no snapshot has delivered the authoritative missionStartMs); when the twin is
+      // registered, missionStartMs + missionTimeSeconds*1000 anchors the epoch — the same
+      // derivation as the live marker in physicsEngine.update.
+      //
+      // Capture nowMs ONCE: both uses in the fallback are the same logical instant —
+      // the wall-clock anchor and the 10s-bucket remainder that zeroes the sub-bucket
+      // part. Reading the clock twice lets a bucket boundary fall between the reads,
+      // so the remainder is computed from the new bucket while the anchor still belongs
+      // to the old one, shifting baseTimeMs by up to 10 s (epoch mixing).
+      // oxlint-disable-next-line react(purity)
+      const nowMs = Date.now();
       const baseTimeMs = twin
         ? twin.getMissionStartMs() + state.missionTimeSeconds * 1000
-        : Date.now() + (state.missionTimeSeconds * 1000 - (Date.now() % 10000));
+        : nowMs + (state.missionTimeSeconds * 1000 - (nowMs % 10000));
       for (let offsetMin = -45; offsetMin <= 45; offsetMin += 2) {
         const sampleDate = new Date(baseTimeMs + offsetMin * 60 * 1000);
         const pos = prop.propagate(sampleDate);

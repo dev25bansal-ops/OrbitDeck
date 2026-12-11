@@ -866,7 +866,10 @@ describe('K6-06/D-20 host_command parameter wire caps', () => {
       for (let i = 0; i < 200; i++) parameters[`p${i}`] = i;
 
       const errPromise = nextEvent<{ code?: string }>(issuer, 'error', 2000);
-      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      // FRICTION_RAMP: a recognized alias (canonicalizes to
+      // RW2_BEARING_DEGRADATION) so the PARAMETER cap — not fault vocabulary —
+      // is the binding rejection under test.
+      issuer.emit('host_command', { kind: 'inject', faultType: 'FRICTION_RAMP', intensity: 1, parameters });
       const err = await errPromise;
       expect(err.code).toBe('VALIDATION_ERROR');
 
@@ -905,7 +908,9 @@ describe('K6-06/D-20 host_command parameter wire caps', () => {
       for (let i = 0; i < 64; i++) parameters[`k${i}`] = 'x'.repeat(256);
 
       const errPromise = nextEvent<{ code?: string }>(issuer, 'error', 2000);
-      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      // FRICTION_RAMP is a recognized alias, so the BYTE cap — not fault
+      // vocabulary — is the binding rejection under test.
+      issuer.emit('host_command', { kind: 'inject', faultType: 'FRICTION_RAMP', intensity: 1, parameters });
       const err = await errPromise;
       expect(err.code).toBe('VALIDATION_ERROR');
     } finally {
@@ -936,9 +941,12 @@ describe('K6-06/D-20 host_command parameter wire caps', () => {
       const parameters: Record<string, number> = {};
       for (let i = 0; i < 64; i++) parameters[`p${i}`] = i;
 
-      const relayed = nextEvent<{ kind: string; parameters?: Record<string, unknown> }>(host, 'host_command', 2000);
-      issuer.emit('host_command', { kind: 'inject', faultType: 'RW_FRICTION', intensity: 1, parameters });
+      const relayed = nextEvent<{ kind: string; faultType?: string; parameters?: Record<string, unknown> }>(host, 'host_command', 2000);
+      // FRICTION_RAMP is a recognized alias: the relay must carry the
+      // CANONICAL token (RW2_BEARING_DEGRADATION), not the raw alias.
+      issuer.emit('host_command', { kind: 'inject', faultType: 'FRICTION_RAMP', intensity: 1, parameters });
       const frame = await relayed;
+      expect(frame.faultType).toBe('RW2_BEARING_DEGRADATION');
       expect(Object.keys(frame.parameters ?? {}).length).toBe(64);
 
       await new Promise((r) => setTimeout(r, 150));
@@ -947,15 +955,112 @@ describe('K6-06/D-20 host_command parameter wire caps', () => {
       });
       expect(journalRes.status).toBe(200);
       const journal = (await journalRes.json()) as {
-        events: Array<{ kind: string; parameters?: Record<string, unknown> }>;
+        events: Array<{ kind: string; faultType?: string; parameters?: Record<string, unknown> }>;
       };
       const entry = [...journal.events].reverse().find((e) => e.kind === 'inject');
       expect(entry, 'the host_command intent must be journaled').toBeDefined();
+      // The journaled fault is the canonical name, not the raw alias sent.
+      expect(entry!.faultType).toBe('RW2_BEARING_DEGRADATION');
       // journalSafeParameters passes a wire-legal payload through untouched —
       // with the wire caps in place its truncation branch is unreachable from
       // this relay (intentional defense-in-depth, not the active bound).
       expect(Object.keys(entry!.parameters ?? {}).length).toBe(64);
       expect(entry!.parameters!['p0']).toBe(0);
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
+});
+
+/**
+ * G1-server canonicalization (host_command relay): the same normalizeFaultType
+ * boundary as inject_anomaly. Alias tokens relay AND journal under the
+ * canonical twin name; unknown tokens are refused with VALIDATION_ERROR at
+ * the relay — never delivered to the host seat, never journaled as injected.
+ */
+describe('fault-token canonicalization (host_command)', () => {
+  async function setupHostedRoom(roomId: string): Promise<{ issuer: ClientSocket; host: ClientSocket; instructorToken: string }> {
+    const instructorToken = mintToken({ operatorId: `CANON-HOST-INSTR-${roomId}`, role: 'instructor', callsign: 'i' });
+    const hostToken = mintToken({ operatorId: `CANON-HOST-SEAT-${roomId}`, role: 'trainee', callsign: 'h' });
+    await createRoom(roomId, instructorToken);
+    const issuer = await connect(instructorToken);
+    const host = await connect(hostToken);
+    const seat = async (sock: ClientSocket) => {
+      const joined = nextEvent(sock, 'session_state_update', 3000);
+      sock.emit('join_room', { roomId });
+      await joined;
+    };
+    await seat(issuer);
+    await seat(host);
+    host.emit('host_state', { state: { missionTimeSeconds: 0 }, alarms: [], missionTimeSeconds: 0 });
+    await new Promise((r) => setTimeout(r, 100));
+    return { issuer, host, instructorToken };
+  }
+
+  it('alias faultType relays and journals under the canonical name', async () => {
+    const { issuer, host, instructorToken } = await setupHostedRoom('canon-host-alias');
+    try {
+      const relayed = nextEvent<{ kind: string; faultType?: string }>(host, 'host_command', 2000);
+      // BAT_CELL2_THERMAL_RUNAWAY is the FMECA-style alias for the battery fault.
+      issuer.emit('host_command', { kind: 'inject', faultType: 'BAT_CELL2_THERMAL_RUNAWAY', intensity: 1.2 });
+      const frame = await relayed;
+      expect(frame.kind).toBe('inject');
+      expect(frame.faultType).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+
+      await new Promise((r) => setTimeout(r, 150));
+      const journalRes = await fetch(`${serverUrl}/api/rooms/canon-host-alias/journal`, {
+        headers: { authorization: `Bearer ${instructorToken}` },
+      });
+      expect(journalRes.status).toBe(200);
+      const journal = (await journalRes.json()) as {
+        events: Array<{ kind: string; faultType?: string; label?: string }>;
+      };
+      const entry = [...journal.events].reverse().find((e) => e.kind === 'inject');
+      expect(entry, 'the host inject intent must be journaled').toBeDefined();
+      expect(entry!.faultType).toBe('BATTERY_CELL2_THERMAL_RUNAWAY');
+      expect(entry!.label).toContain('BATTERY_CELL2_THERMAL_RUNAWAY');
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
+
+  it('unknown faultType is rejected at the relay: not delivered, not journaled', async () => {
+    const { issuer, host, instructorToken } = await setupHostedRoom('canon-host-unknown');
+    try {
+      const errPromise = nextEvent<{ code?: string }>(issuer, 'error', 2000);
+      issuer.emit('host_command', { kind: 'inject', faultType: 'DEFINITELY_NOT_A_FAULT', intensity: 1 });
+      const err = await errPromise;
+      expect(err.code).toBe('VALIDATION_ERROR');
+
+      // Rejected at the authority: the host seat never sees the frame.
+      await expect(nextEvent(host, 'host_command', 500)).rejects.toThrow('timeout');
+
+      await new Promise((r) => setTimeout(r, 150));
+      const journalRes = await fetch(`${serverUrl}/api/rooms/canon-host-unknown/journal`, {
+        headers: { authorization: `Bearer ${instructorToken}` },
+      });
+      expect(journalRes.status).toBe(200);
+      const journal = (await journalRes.json()) as {
+        events: Array<{ kind: string; faultType?: string }>;
+      };
+      expect(journal.events.some((e) => e.kind === 'inject' && e.faultType === 'DEFINITELY_NOT_A_FAULT')).toBe(false);
+      expect(journal.events.some((e) => e.faultType === 'DEFINITELY_NOT_A_FAULT')).toBe(false);
+    } finally {
+      issuer.disconnect();
+      host.disconnect();
+    }
+  });
+
+  it('known canonical faultType relays unchanged', async () => {
+    const { issuer, host } = await setupHostedRoom('canon-host-known');
+    try {
+      const relayed = nextEvent<{ kind: string; faultType?: string }>(host, 'host_command', 2000);
+      issuer.emit('host_command', { kind: 'inject', faultType: 'PROPULSION_OVERPRESSURE', intensity: 1 });
+      const frame = await relayed;
+      expect(frame.kind).toBe('inject');
+      expect(frame.faultType).toBe('PROPULSION_OVERPRESSURE');
     } finally {
       issuer.disconnect();
       host.disconnect();

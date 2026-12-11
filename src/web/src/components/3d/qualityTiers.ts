@@ -21,6 +21,11 @@
  *   1. `?quality=full|reduced|safe` query parameter  (demo-day escape hatch)
  *   2. `localStorage.orbitdeck.quality`              (sticky user setting)
  *
+ * The viewer toolbar's render-quality selector is what WRITES (2) and
+ * re-resolves the tier live via {@link tierToQuality}; without it the key
+ * could only be set by hand and tier 1 in particular was unreachable from
+ * the UI (the probe only ever resolves 0 or 2).
+ *
  * Note on the satellite model itself: the GLB vs procedural choice is
  * availability-driven (SatelliteModelGLTF checks the asset with a HEAD
  * request and falls back). Tiers deliberately do not force a swap — the GLB
@@ -100,7 +105,7 @@ function readOverride(): { tier: QualityTier; source: ResolvedQuality['source'] 
       if (q === 'full') return { tier: 2, source: 'query-param' };
       if (q === 'reduced') return { tier: 1, source: 'query-param' };
       if (q === 'safe') return { tier: 0, source: 'query-param' };
-      const stored = window.localStorage.getItem('orbitdeck.quality');
+      const stored = window.localStorage.getItem(QUALITY_STORAGE_KEY);
       if (stored === 'full') return { tier: 2, source: 'localStorage' };
       if (stored === 'reduced') return { tier: 1, source: 'localStorage' };
       if (stored === 'safe') return { tier: 0, source: 'localStorage' };
@@ -121,6 +126,34 @@ export function resolveQualityTier(caps: Pick<GpuCapabilities, 'isSoftware'>): R
     return tierToQuality(override.tier, { isSoftware: caps.isSoftware, source: override.source });
   }
   return tierToQuality(caps.isSoftware ? 0 : 2, { isSoftware: caps.isSoftware, source: 'probe' });
+}
+
+/** localStorage key for the sticky user tier (`full` | `reduced` | `safe`). */
+export const QUALITY_STORAGE_KEY = 'orbitdeck.quality';
+
+/** The three user-selectable tiers, low → high, for the viewer selector. */
+export const QUALITY_TIER_OPTIONS: { label: ResolvedQuality['label']; tier: QualityTier }[] = [
+  { label: 'safe', tier: 0 },
+  { label: 'reduced', tier: 1 },
+  { label: 'full', tier: 2 },
+];
+
+/**
+ * Persist the user's tier choice. Follows the app's settings pattern
+ * (`orbitdeck.wmMode` in MccWorkspace): a bare string token, best-effort —
+ * a storage failure (private mode, jsdom) leaves the in-session choice live
+ * and never throws. The `?quality=` query parameter still wins at probe
+ * time (see {@link resolveQualityTier}); once the user picks here, the
+ * pick supersedes both the probe and any pre-existing stored value.
+ */
+export function persistQualityTier(label: ResolvedQuality['label']): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(QUALITY_STORAGE_KEY, label);
+    }
+  } catch {
+    /* private mode — in-session only */
+  }
 }
 
 /**

@@ -223,7 +223,11 @@ export const GroundTrackWall: React.FC<GroundTrackWallProps> = ({
         color: lit ? 'var(--color-mcc-nominal)' : 'var(--color-mcc-dim)',
       };
     });
-  }, [stationSet, scLat, scLon, altitude, labelSize]);
+    // `labelSize` is deliberately NOT a dep: the memo body never reads it —
+    // the label font size is applied in the JSX map below (fontSize={labelSize})
+    // from the render-scope value, so a compact flip updates the labels on the
+    // same render that flips them, memo or no memo.
+  }, [stationSet, scLat, scLon, altitude]);
 
   // C09 — Kp storm-watch overlay state (pure math, memoised on the reading).
   const kpInfo = useMemo(

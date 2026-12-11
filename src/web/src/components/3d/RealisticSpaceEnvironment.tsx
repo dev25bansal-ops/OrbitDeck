@@ -104,6 +104,73 @@ const DEBRIS_SIZE_MAX_UNITS = 0.09;
 const DEBRIS_COLOR = 0x9db4c8; // pale grey — reads against space and day-side
 const DEBRIS_SEED = 0xdeb015;
 
+// Ground-track trail (successor to the single sub-satellite dot): past
+// sub-satellite points sampled every 10 s of MISSION time land within
+// ~1.6° of arc on a ~95 min LEO orbit (smooth curve, no visible steps),
+// and a 600-point ring buffer covers one full orbit before the oldest
+// point wraps out — at most one orbit of track is ever on screen.
+const GROUND_TRACK_SAMPLE_INTERVAL_S = 10; // mission seconds between trail samples
+const GROUND_TRACK_MAX_POINTS = 600; // one full LEO orbit at the sample interval
+// The trail rides the skin frame at the same 1.002R as the dot so the line
+// hugs the surface; the 0.2% lift clears z-fighting where it crosses the
+// cloud shell (1.008R) without floating visibly off the ground.
+const GROUND_TRACK_SKIN_RADIUS_FACTOR = 1.002;
+
+/**
+ * Grow-only ring buffer of past sub-satellite unit vectors for the
+ * ground-track trail. Points are stored in the mesh's LOCAL (skin) frame —
+ * the same frame the dot's position is placed in — so the earth mesh's
+ * quaternion carries the line onto live geography exactly like the texture
+ * under it. `push` never drops beyond the cap: when full, the oldest point
+ * is overwritten and the wrap is reported so the caller can rebuild the
+ * geometry in chronological order. `clear` resets count/lastSampleT but
+ * keeps the backing array (no per-frame allocation; reset happens at most
+ * once per anchor re-arm).
+ */
+interface GroundTrackRing {
+  /** Backing store: GROUND_TRACK_MAX_POINTS × (x, y, z) unit vectors. */
+  positions: Float32Array;
+  /** Number of live points (0..cap). */
+  count: number;
+  /** Next write slot, in points. */
+  head: number;
+  /** missionTimeSeconds of the last accepted sample (NaN = none yet). */
+  lastSampleT: number;
+}
+
+function createGroundTrackRing(): GroundTrackRing {
+  return {
+    positions: new Float32Array(GROUND_TRACK_MAX_POINTS * 3),
+    count: 0,
+    head: 0,
+    lastSampleT: Number.NaN,
+  };
+}
+
+/**
+ * Append a unit vector; returns true when the buffer wrapped (was full) so
+ * the caller must rewrite the geometry in chronological order rather than
+ * sticking the newest point at the array tail.
+ */
+function pushGroundTrackPoint(ring: GroundTrackRing, x: number, y: number, z: number): boolean {
+  const i3 = ring.head * 3;
+  ring.positions[i3] = x;
+  ring.positions[i3 + 1] = y;
+  ring.positions[i3 + 2] = z;
+  ring.head = (ring.head + 1) % GROUND_TRACK_MAX_POINTS;
+  if (ring.count < GROUND_TRACK_MAX_POINTS) {
+    ring.count++;
+    return false;
+  }
+  return true;
+}
+
+function clearGroundTrackRing(ring: GroundTrackRing): void {
+  ring.count = 0;
+  ring.head = 0;
+  ring.lastSampleT = Number.NaN;
+}
+
 /** Deterministic speck PRNG (mulberry32): static field renders bit-
  *  stable across re-renders/StrictMode remounts (no Math.random). */
 function mulberry32(seed: number): () => number {
@@ -162,6 +229,15 @@ let warnedIblIdleFallback = false;
  * by eye. Warn once per URL per session so a mis-deployed texture is
  * diagnosable without console spam on tier switches.
  */
+/**
+ * BASE_URL-relative photo-Earth textures. Vite resolves `BASE_URL` to '/'
+ * in dev/vitest and './' in production builds (`base: './'`), so this join
+ * must normalize exactly once — yielding the root-absolute form at '/'
+ * and the './'-relative form under a subpath — never a doubled slash or
+ * a missing slash. Mirrors the direct `${import.meta.env.BASE_URL}...`
+ * consumers (landingMedia.ts, SpacecraftFilm.tsx, profileLoader.ts).
+ */
+const TEXTURES_BASE = `${import.meta.env.BASE_URL}textures/earth/`;
 const warnedPhotoTextureUrls = new Set<string>();
 function warnPhotoTextureMissing(url: string, kind: PhotoLayerKey): void {
   if (warnedPhotoTextureUrls.has(url)) return;
@@ -384,6 +460,13 @@ export default function RealisticSpaceEnvironment({
   // Anchor latitude, captured with the longitude at re-arm time: the
   // sub-satellite dot's skin-frame texel is this (lat, lon) pair.
   const latAnchorRef = useRef(0);
+  // Whether latAnchorRef currently holds THIS anchor's captured latitude.
+  // A re-arm frame with finite lon but NaN lat arms the longitude and
+  // consumes the key, but must NOT leave the dot placable from the stale
+  // init/previous-anchor latitude (the equator/mixed-texel park — see the
+  // first-finite-latitude capture in the frame loop). Reset on every
+  // re-arm; set when a finite latitude is captured for the live anchor.
+  const latAnchorCapturedRef = useRef(false);
   const anchorKeyRef = useRef('');
   // Sub-solar anchor: mission start is local noon at the anchor longitude
   // (the engine's phase-0 convention); the sun then walks west at 15°/hour
@@ -543,7 +626,7 @@ export default function RealisticSpaceEnvironment({
     };
 
     load(
-      '/textures/earth/earth_atmos_2048.jpg', 'earth',
+      `${TEXTURES_BASE}earth_atmos_2048.jpg`, 'earth',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoEarthMap
     );
@@ -554,13 +637,13 @@ export default function RealisticSpaceEnvironment({
     // `alphaMap` below — JPEG has no alpha channel. Linear colour space:
     // an alpha value must not go through sRGB decode.
     if (cloudLayer) load(
-      '/textures/earth/earth_clouds_2048.jpg', 'clouds',
+      `${TEXTURES_BASE}earth_clouds_2048.jpg`, 'clouds',
       (t) => { t.anisotropy = 8; },
       setPhotoCloudsMap
     );
 
     load(
-      '/textures/earth/earth_roughness_2048.jpg', 'roughness',
+      `${TEXTURES_BASE}earth_roughness_2048.jpg`, 'roughness',
       (t) => { t.anisotropy = 8; },
       setPhotoRoughMap
     );
@@ -569,13 +652,13 @@ export default function RealisticSpaceEnvironment({
     // never bound when normalMapsEnabled is false (the material nulls the
     // slot below). Gate it and add the flag to the effect deps.
     if (normalMapsEnabled) load(
-      '/textures/earth/earth_normal_2048.jpg', 'normal',
+      `${TEXTURES_BASE}earth_normal_2048.jpg`, 'normal',
       (t) => { t.anisotropy = 8; },
       setPhotoNormalMap
     );
 
     if (nightLights) load(
-      '/textures/earth/earth_lights_2048.jpg', 'lights',
+      `${TEXTURES_BASE}earth_lights_2048.jpg`, 'lights',
       (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; },
       setPhotoLightsMap
     );
@@ -681,7 +764,21 @@ export default function RealisticSpaceEnvironment({
     if (spans.length === 0) return null; // degenerate: whole shell cleared
 
     const geometry = new THREE.TetrahedronGeometry(1, 0);
-    const material = new THREE.MeshBasicMaterial({ color: DEBRIS_COLOR });
+    // Lit PBR, not MeshBasicMaterial: debris must share the scene lights
+    // (sun directional + IBL env) with the satellite, whose bus/panel mats
+    // are MeshStandardMaterial (metalness ~0.9, roughness 0.1–0.4,
+    // envMapIntensity 1.3–1.7). The old basic mat emitted the same flat
+    // 0x9db4c8 at full brightness on every face — glowing specks on the
+    // night side, invisible against the day-side Earth. Debris is dull
+    // broken hardware, so a mid-metal / mid-roughness take on the satellite
+    // family (cf. LOD1_MAT 0.7/0.3, proxy wing 0.45/0.5): specks catch the
+    // sun and env glints like the bus, faces away from the light go dark.
+    const material = new THREE.MeshStandardMaterial({
+      color: DEBRIS_COLOR,
+      metalness: 0.5,
+      roughness: 0.45,
+      envMapIntensity: 1.3,
+    });
     const mesh = new THREE.InstancedMesh(geometry, material, DEBRIS_COUNT);
     const rand = mulberry32(DEBRIS_SEED);
     const dummy = new THREE.Object3D();
@@ -723,6 +820,46 @@ export default function RealisticSpaceEnvironment({
     try { debrisMesh.geometry.dispose(); } catch { /* already freed */ }
     try { (debrisMesh.material as THREE.Material).dispose(); } catch { /* already freed */ }
   }, [debrisMesh]);
+
+  // Ground-track trail: a THREE.Line in the earth mesh's skin frame.
+  // Built imperatively (like the debris mesh above) because its geometry is
+  // rewritten every sample — a JSX <line> with a bufferGeometry child would
+  // re-create the BufferAttribute on every render, and this component must
+  // not re-render on the frame loop. The buffer is pre-sized to the ring
+  // cap so sampling never allocates; `drawRange` gates how much of it the
+  // GPU reads. Disposal follows the debris pattern: the unmount effect
+  // frees geometry + material exactly once (StrictMode double-invoke is
+  // safe — dispose() on an already-freed buffer is a no-op in three).
+  const groundTrackRef = useRef<GroundTrackRing | null>(null);
+  if (groundTrackRef.current === null) {
+    groundTrackRef.current = createGroundTrackRing();
+  }
+  const groundTrackLine = useMemo(() => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(GROUND_TRACK_MAX_POINTS * 3), 3),
+    );
+    geometry.setDrawRange(0, 0);
+    const material = new THREE.LineBasicMaterial({
+      color: COLOR_VEL_VEC_GREEN,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geometry, material);
+    line.renderOrder = 2;
+    // Points move every sample; three's bounding-sphere culling over the
+    // globe would pop the trail in/out as the camera orbits.
+    line.frustumCulled = false;
+    return line;
+  }, []);
+
+  // Dispose on unmount (same audited pattern as the debris mesh above).
+  useEffect(() => () => {
+    try { groundTrackLine.geometry.dispose(); } catch { /* already freed */ }
+    try { (groundTrackLine.material as THREE.Material).dispose(); } catch { /* already freed */ }
+  }, [groundTrackLine]);
 
   // Build the IBL environment once per renderer and attach to the scene.
   // BUG-05 fix: env-map ownership (acquire → attach with ownership-guard →
@@ -809,19 +946,31 @@ export default function RealisticSpaceEnvironment({
     let anchorChangedThisFrame = false;
     if (anchorKeyRef.current !== newAnchorKey) {
       anchorChangedThisFrame = true;
+      // This anchor has no captured latitude yet: a finite-latitude frame
+      // under the consumed key (below) captures it and places the dot, so a
+      // finite-lon/NaN-lat re-arm frame can never park the dot on the stale
+      // init/previous-anchor latitude — see the dot placement block.
+      latAnchorCapturedRef.current = false;
       const prev = anchorKeyRef.current !== '';
-      anchorKeyRef.current = newAnchorKey;
       // W59: only re-anchor from FINITE telemetry. Seeking into an empty history
       // slot leaves latitude/longitude NaN for a frame or two; writing that into
       // lonAnchorRef permanently poisoned the globe's orientation for the rest of
-      // the session (the anchor is only ever overwritten on a key change).
+      // the session (the anchor is only ever overwritten on a key change). The
+      // anchor key is therefore consumed ONLY once a finite longitude actually
+      // arms the anchor (below, inside the finite guard): consuming it on a NaN
+      // frame wedged lonAnchorRef at its init 0 and every later finite frame
+      // skipped the re-arm, extrapolating globe/trail/marker/sun from the prime
+      // meridian for the session. A NaN frame now leaves the key unconsumed so
+      // the first FINITE frame re-arms.
       const lonFinite = Number.isFinite(s.longitudeDeg);
       if (lonFinite) {
+        anchorKeyRef.current = newAnchorKey;
         lonAnchorRef.current = s.longitudeDeg;
         // Anchor texel for the sub-satellite dot (skin frame). Captured only
         // with a finite longitude so a NaN seek frame cannot poison it —
         // same guard discipline as the longitude anchor itself.
         if (Number.isFinite(s.latitudeDeg)) latAnchorRef.current = s.latitudeDeg;
+        latAnchorCapturedRef.current = Number.isFinite(s.latitudeDeg);
       }
       if (prev) {
         // keep continuity: current sun lon = old anchor drifted to now
@@ -833,6 +982,17 @@ export default function RealisticSpaceEnvironment({
         // first frame: mission start is local noon at the satellite
         sunAnchorRef.current = { lonDeg: s.longitudeDeg, tSceneS: tScene };
       }
+      // Ground-track trail reset: a re-arm means a new spacecraft model or
+      // a new preview speed — the extrapolated skin-frame track from the old
+      // anchor is meaningless under the new one, exactly like the dot's
+      // texel. Clear the ring here (in the re-arm block, beside the anchor
+      // refs) so the first sample after the re-arm starts a fresh line;
+      // the geometry rewrite below is guarded on the line existing and
+      // runs before the first draw of the new anchor.
+      if (groundTrackRef.current !== null) {
+        clearGroundTrackRing(groundTrackRef.current);
+      }
+      groundTrackLine.geometry.setDrawRange(0, 0);
     }
     const lon = sceneLongitude(lonAnchorRef.current, s.missionTimeSeconds, periodMin, timeCompression);
     const lat = s.latitudeDeg;
@@ -862,6 +1022,21 @@ export default function RealisticSpaceEnvironment({
       scratch.qGlobe.set(globeQuat[0], globeQuat[1], globeQuat[2], globeQuat[3]);
       globeQuatValidRef.current = true;
     }
+    // The LAST GOOD globe orientation, latched for the sun rig below. On a
+    // frame whose telemetry cannot describe the globe (globeQuat === null)
+    // the earth/cloud/cone writes above keep the last good orientation via
+    // the latch — but the sun rig sits OUTSIDE that guarded block and used
+    // to read scratch.qGlobe raw: on a first mount that scratch is still
+    // the identity (never written), so the sun published texUnitVector
+    // (decl, init-0°) as "live" during NaN startup; mid-session it snapped
+    // to the raw texture-frame subsolar point for every NaN frame, putting
+    // the terminator in a different frame from the globe it lights. The
+    // sun now reads the latched orientation (identity only until the first
+    // valid frame sets the latch — and the rig is skipped until then).
+    const qGlobeX = globeQuatValidRef.current ? scratch.qGlobe.x : 0;
+    const qGlobeY = globeQuatValidRef.current ? scratch.qGlobe.y : 0;
+    const qGlobeZ = globeQuatValidRef.current ? scratch.qGlobe.z : 0;
+    const qGlobeW = globeQuatValidRef.current ? scratch.qGlobe.w : 1;
     if (globeQuatValidRef.current) {
       earthRef.current?.quaternion.copy(scratch.qGlobe);
       cloudDriftRef.current += delta * 0.01; // weather creeps east of the surface
@@ -877,7 +1052,30 @@ export default function RealisticSpaceEnvironment({
       // the footprint discs. Inert test hosts (plain DOM tags without the
       // Object3D transform API) are guarded on the API surface, as every
       // other imperative write in this file guards its ref target.
-      if (anchorChangedThisFrame) {
+      // Dot placement gate: the re-arm frame itself (when its latitude was
+      // captured in the re-arm block), OR the first frame whose finite
+      // latitude completes this anchor's texel. Both clauses require a
+      // captured latitude, so a finite-lon/NaN-lat re-arm frame can never
+      // place the dot from the stale init/previous-anchor latitude — it
+      // stays where it was (fail-safe: unplaced at the mesh origin on a
+      // fresh mount, on the old texel across a swap) until a finite
+      // latitude exists to place it from.
+      let placeDotThisFrame = anchorChangedThisFrame && latAnchorCapturedRef.current;
+      // First finite latitude under a consumed key whose re-arm frame had
+      // NaN latitude: capture it now (deferred re-arm of the dot texel) so
+      // the dot can be placed from THIS anchor's latitude. Without this,
+      // the `anchorChangedThisFrame` gate is already consumed and the dot
+      // stays parked at the init (0°) or the previous model's latitude for
+      // the whole session — while the trail, which samples the live
+      // latitude every point, recovers immediately. Only the FIRST finite
+      // latitude is captured (the flag latches), so the dot remains static
+      // in the skin frame between re-arms afterwards.
+      if (!latAnchorCapturedRef.current && Number.isFinite(lat)) {
+        latAnchorRef.current = lat;
+        latAnchorCapturedRef.current = true;
+        placeDotThisFrame = true;
+      }
+      if (placeDotThisFrame) {
         const dot = subSatDotRef.current;
         if (dot && typeof dot.position?.set === 'function' && typeof dot.quaternion?.setFromUnitVectors === 'function') {
           const [ux, uy, uz] = texUnitVector(latAnchorRef.current, lonAnchorRef.current);
@@ -886,6 +1084,68 @@ export default function RealisticSpaceEnvironment({
             dot.position.set(ux * skinR, uy * skinR, uz * skinR);
             scratch.dotNormal.set(ux, uy, uz);
             dot.quaternion.setFromUnitVectors(scratch.up, scratch.dotNormal);
+          }
+        }
+      }
+      // Ground-track trail sampling: append the LIVE sub-satellite point
+      // (lat, extrapolated lon) converted into the skin frame, at most
+      // once per GROUND_TRACK_SAMPLE_INTERVAL_S of MISSION time. Gated on
+      // the same finite-telemetry latch as the globe orientation — a NaN
+      // frame can never write a NaN vertex into the line (three would
+      // poison the whole buffer's bounding computation and the trail
+      // would vanish with nothing logged). The skin-frame point is spent
+      // twice: the dot's anchor texel is NOT this frame's point — the dot
+      // is static between re-arms while the trail follows the live point.
+      // After the anchor re-arm above the ring was cleared, so this first
+      // sample seeds the new line at the new anchor's sub-point.
+      {
+        const ring = groundTrackRef.current;
+        if (ring !== null && Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(s.missionTimeSeconds)) {
+          // Backwards mission time (seek/restore to an earlier MET under the
+          // SAME model+compression, so no anchor re-arm fired): the pre-seek
+          // future-branch vertices must not survive. Clearing here — beside
+          // the sampling gate — resets lastSampleT to NaN, so the restored
+          // point seeds a fresh line below and forward sampling resumes
+          // byte-identically (the `due` check reads the cleared NaN exactly
+          // like a first sample after a re-arm).
+          if (Number.isFinite(ring.lastSampleT) && s.missionTimeSeconds < ring.lastSampleT) {
+            clearGroundTrackRing(ring);
+            groundTrackLine.geometry.setDrawRange(0, 0);
+          }
+          const due =
+            !Number.isFinite(ring.lastSampleT) ||
+            s.missionTimeSeconds - ring.lastSampleT >= GROUND_TRACK_SAMPLE_INTERVAL_S;
+          if (due) {
+            const [tx, ty, tz] = texUnitVector(lat, lon);
+            if (Number.isFinite(tx + ty + tz)) {
+              const wrapped = pushGroundTrackPoint(ring, tx, ty, tz);
+              ring.lastSampleT = s.missionTimeSeconds;
+              const posAttr = groundTrackLine.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+              if (posAttr) {
+                const skinR = SCENE_EARTH_RADIUS * GROUND_TRACK_SKIN_RADIUS_FACTOR;
+                if (!wrapped) {
+                  // Not yet wrapped: ring slots ARE chronological order, so
+                  // append at the tail and extend the draw range by one.
+                  const tail = (ring.count - 1) * 3;
+                  posAttr.array[tail] = tx * skinR;
+                  posAttr.array[tail + 1] = ty * skinR;
+                  posAttr.array[tail + 2] = tz * skinR;
+                  groundTrackLine.geometry.setDrawRange(0, ring.count);
+                } else {
+                  // Wrapped: rewrite the whole buffer oldest→newest so the
+                  // polyline never draws a chord back across the globe.
+                  const arr = posAttr.array as Float32Array;
+                  for (let k = 0; k < ring.count; k++) {
+                    const srcIdx = ((ring.head + k) % GROUND_TRACK_MAX_POINTS) * 3;
+                    arr[k * 3] = ring.positions[srcIdx] * skinR;
+                    arr[k * 3 + 1] = ring.positions[srcIdx + 1] * skinR;
+                    arr[k * 3 + 2] = ring.positions[srcIdx + 2] * skinR;
+                  }
+                  groundTrackLine.geometry.setDrawRange(0, ring.count);
+                }
+                posAttr.needsUpdate = true;
+              }
+            }
           }
         }
       }
@@ -917,14 +1177,29 @@ export default function RealisticSpaceEnvironment({
     const decl = solarDeclDegRef.current;
     const sunLon = subsolarLongitudeDeg(sunAnchorRef.current.lonDeg, tScene - sunAnchorRef.current.tSceneS);
     const subsolar = texUnitVector(decl, sunLon);
+    // Rotated through the LATCHED last-good orientation (qGlobeX/Y/Z/W
+    // above), never the raw scratch: on a globeQuat-null frame the raw
+    // scratch still holds THIS frame's unwritten identity on a first
+    // mount, or the previous good quaternion mid-session — the latch
+    // (globeQuatValidRef) is what distinguishes "no orientation yet" from
+    // "last good orientation", and the rig below is skipped until the
+    // first valid frame, so consumers keep their own fallback instead of
+    // trusting a direction built from the identity or the {0°, 0} init.
     const sunDir = sunDirFromSubsolar(
       subsolar,
-      scratch.qGlobe.x, scratch.qGlobe.y, scratch.qGlobe.z, scratch.qGlobe.w,
+      qGlobeX, qGlobeY, qGlobeZ, qGlobeW,
     );
     // W59: skip the sun rig entirely when the direction is unusable — the old
     // code multiplied a (possibly NaN) vector by 220 and wrote it straight onto
     // THREE.DirectionalLight.position, which three renders as an invisible light.
     if (sunDir !== null) {
+      // …and until the globe has produced one valid orientation (the latch):
+      // before that there is no rotation to carry the sub-solar point into
+      // world space, so any published direction would be in the wrong frame —
+      // readers fall back to their own derivation while !live. (The latch
+      // reads qGlobeX/Y/Z/W above, whose identity fallback is therefore
+      // never actually consumed by a write.)
+      if (globeQuatValidRef.current) {
       scratch.vSub.set(sunDir[0], sunDir[1], sunDir[2]);
       // D-32: publish the live sun vector as the single source for the
       // guidance arrows — same vector that lights the globe, zero drift.
@@ -957,6 +1232,7 @@ export default function RealisticSpaceEnvironment({
       if (earthMatRef.current) earthMatRef.current.emissiveIntensity = umbra ? 1.5 : 0.7;
       // Rayleigh limb dims in the umbra (module uniform — see shader).
       ATMOSPHERE_UNIFORMS.uSunFactor.value = umbra ? 0.18 : 1.0;
+      }
     }
   });
 
@@ -1035,12 +1311,7 @@ export default function RealisticSpaceEnvironment({
               its +Y normal radially, like the footprint discs), and the
               globe rotation carries it onto the live sub-point, exactly
               like the texture under it. Rides at 1.002R with renderOrder 2
-              (above the cones' 1) and depthWrite off. The fading TRAIL is
-              a deferred feature: 3d/ has no trail/ground-track buffer
-              infrastructure to hook (grep-verified); the integration point
-              is this ref + texUnitVector placement extended to a ring
-              buffer of past sub-points sampled from the frame loop's
-              extrapolated lon/lat. */}
+              (above the cones' 1) and depthWrite off. */}
           <mesh ref={subSatDotRef} renderOrder={2}>
             <circleGeometry args={[SUBSATELLITE_DOT_RADIUS, 24]} />
             <meshBasicMaterial
@@ -1051,6 +1322,15 @@ export default function RealisticSpaceEnvironment({
               depthWrite={false}
             />
           </mesh>
+          {/* Ground-track TRAIL: the same skin-frame inheritance as the dot,
+              but placed imperatively every sample (see the groundTrackLine
+              memo + frame-loop sampling block). The polyline lags the dot —
+              the dot sits on the anchor texel between re-arms while the
+              trail follows the live extrapolated point, so together they
+              read as "where the track has been / where the satellite is
+              over the globe now". Same green + renderOrder 2 + depthWrite
+              off as the dot, riding at 1.002R. */}
+          <primitive object={groundTrackLine} />
         </mesh>
         {/* Photorealistic drifting cloud layer: semi-transparent true satellite cloud cover.
             ENH-02 tier 0/1: the whole 64×64 transparent overdraw sphere is skipped. */}

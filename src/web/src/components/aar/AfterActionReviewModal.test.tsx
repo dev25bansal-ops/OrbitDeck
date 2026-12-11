@@ -258,10 +258,10 @@ describe('W59 · every control on the debrief panel is named and reachable', () 
     act(() => { screen.getByRole('button', { name: 'Close after-action review' }).click(); });
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    act(() => { screen.getByRole('button', { name: 'Re-run Scenario' }).click(); });
+    act(() => { screen.getByRole('button', { name: 'Re-run scenario' }).click(); });
     expect(onRestart).toHaveBeenCalledTimes(1);
 
-    act(() => { screen.getByRole('button', { name: 'Return to Console' }).click(); });
+    act(() => { screen.getByRole('button', { name: 'Return to console' }).click(); });
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 

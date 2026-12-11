@@ -16,6 +16,7 @@ New corrections get appended below as remaining readers finish.
 | # | Reader claim | Verified result | Evidence |
 |---|---|---|---|
 | 5 | web-logic: "T2-B1 half-landed — untracked attitudeModes.test.ts requires rejection of unknown SET_ATTITUDE_MODE modes while physicsEngine.ts:1065-1072 silently ACKs" | **Confirmed** — engine ACKs unknown modes; the untracked red-first test exists but was never finished (its author was stopped mid-fix). | `src/web/src/sim/physicsEngine.ts:1065-1072`; `src/web/src/sim/attitudeModes.test.ts` (untracked) |
+| 5a | Row 5 above (batch 2) | **Superseded — T2-B1 landed (`17e0904d`) and the engine now REFUSES unknown modes.** The `SET_ATTITUDE_MODE` case (`physicsEngine.ts:1119-1154`) returns `success:false` for any non-string or unsupported mode (`:1133-1137`); omission still defaults to NadirPointing (`:1129-1132`). `attitudeModes.test.ts` is tracked (landed in `17e0904d`), and `physicsEngine.test.ts:56-64` pins the refusal. Row 5 is kept as the record of the earlier verification. | `src/web/src/sim/physicsEngine.ts:1119-1154` (refusal `:1133-1137`, default-on-omission `:1129-1132`); `src/web/src/sim/attitudeModes.test.ts` (tracked, `17e0904d`); `src/web/src/sim/physicsEngine.test.ts:56-64` |
 | 6 | web-logic: "WebXR confirm bypass — `/^confirm|…$/i` so 'confirm no' executes a command" | **Confirmed** — alternation is not grouped; `^` binds only to the first branch. "confirm no…" matches `^confirm` and is treated as affirmed. | `src/web/src/utils/webxrManager.ts:228-237` |
 
 ## Addendum (batch 3)
@@ -38,3 +39,9 @@ New corrections get appended below as remaining readers finish.
 |---|---|---|---|
 | 11 | web-ui-a: "WorkspaceGrid passes RAW onExecuteCommand to the FDIR checklist but the routed one to the dashboard" | **Confirmed** — `routedExecuteCommand` is defined at :202-204 and used only for the dashboard (:247); the FDIR panel gets the raw handler (:223). Whether follower seats are actually affected depends on routeDashboardUplink's scope; the asymmetry is real. | `src/web/src/components/layout/WorkspaceGrid.tsx:202-204,223,247` |
 | 12 | web-ui-a: "`stackedStripPanelLogic.ts` is dead — zero importers" | **Confirmed** — grep across src/web/src finds no importer outside the file itself. | `grep -rn stackedStripPanelLogic` returns only the definition |
+
+## Addendum (batch 6) — 2026-12-11
+
+| # | Reader claim | Verified result | Evidence |
+|---|---|---|---|
+| 13 | web-tests-config (correction #3 above): "`tsconfig.json` solution omits tsconfig.tests.json; no script runs it" | **Partly wrong, and superseded by CI wiring** — the solution half still holds (`tsconfig.json` references only app+node, and no npm script in `src/web/package.json` runs `tsc -p tsconfig.tests.json`), but CI DOES run it: the "Typecheck tests" step executes `npx tsc --noEmit -p tsconfig.tests.json` with the D-12 comment explaining why (the test tree was outside every tsconfig project until 2026-09-21). So the "web-test TypeScript checks passed" claim in design-coverage.md:31 is backed in CI; a local build/test still never type-checks tests. The 23/SYNTHESIS unwired-gate claims were rewritten accordingly; this row is kept as the record of the earlier verification. | `.github/workflows/ci.yml:143-149` (D-12 comment + step); `src/web/tsconfig.json` (solution refs app+node only); `src/web/package.json` scripts (no tests-tsc target) |

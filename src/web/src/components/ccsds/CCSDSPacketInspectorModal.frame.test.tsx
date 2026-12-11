@@ -38,7 +38,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SatelliteState } from '../../types/satellite';
 import { CCSDSPacketInspectorModal } from './CCSDSPacketInspectorModal';
-import { crc16Ccitt } from './ccsdsFrameRules';
+import { crc16Ccitt, PACKET_CONSTRAINT_LABEL, PAYLOAD_ILLUSTRATIVE_NOTE, UNSUPPORTED_SCOPE_NOTE } from './ccsdsFrameRules';
 
 const wheel = (overrides: Partial<SatelliteState['reactionWheels'][number]> = {}): SatelliteState['reactionWheels'][number] => ({
   id: 2,
@@ -393,7 +393,13 @@ describe('W59 (CCS-HDR) the primary header decodes per CCSDS 133.0-B-2 §4.1', (
     expect(text).toContain(`Frame Length: ${octets.length} Bytes`);
     expect(text).toContain('incl. 6-octet primary header');
     expect(text).not.toContain('Packet Length:');
-    expect(text).toContain('CRC-16');
+    // G0: the two trailing octets are labelled an illustrative trailer, never a
+    // frame check — an SPP packet has no FECF (that is the 132.0 transfer frame).
+    expect(text).toContain('Illustrative trailer CRC-16');
+    expect(text).toContain('not a frame check');
+    expect(text).not.toContain('frame CRC');
+    expect(text).toContain('Telemetry packets only (type 0)');
+    expect(text).toContain('unsegmented only (flags 11)');
     expect(text).toMatch(/\(PASSED\)/);
   });
 });
@@ -409,7 +415,7 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
   it('names the close control', () => {
     const onClose = vi.fn();
     render(<CCSDSPacketInspectorModal state={BASE} onClose={onClose} />);
-    screen.getByRole('button', { name: 'Close CCSDS packet inspector' }).click();
+    screen.getByRole('button', { name: 'Close CCSDS packet visualiser' }).click();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -442,7 +448,7 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
       // The filter is reachable and self-describing.
       expect(filter.options.length).toBeGreaterThan(1);
 
-      expect(document.body.textContent ?? '').toContain('Decoded Packets:');
+      expect(document.body.textContent ?? '').toContain('Generated Packets:');
       // One generated packet. The column headings live in <thead>, so they are NOT in this
       // count — asserting 2 here would be asserting a structure the DOM does not have.
       expect(document.querySelectorAll('tbody tr').length).toBe(1);
@@ -639,6 +645,69 @@ describe('W59 · the inspector is operable from the keyboard and names its contr
       expect(document.querySelectorAll('select')).toHaveLength(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+// G0/G1 (standards honesty) — the surface must present as an SPP packet
+// visualiser, label the payload illustrative and the CRC a trailer (not a
+// frame check), state the fixed telemetry/unsegmented constraints as
+// constraints, and list what is not represented. These pins read the shared
+// constants from ccsdsFrameRules.ts so copy and tests cannot drift apart;
+// the string below also spells the constraint out literally so a rewording of
+// the constant cannot silently weaken the claim.
+describe('G0/G1 the inspector presents honestly as an SPP packet visualiser', () => {
+  it('names itself a packet visualiser and states the unsupported scope', () => {
+    render(<CCSDSPacketInspectorModal state={BASE} onClose={() => undefined} />);
+    const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+    expect(text).toContain('CCSDS Space Packet Protocol (SPP) packet visualiser');
+    expect(text).toContain(UNSUPPORTED_SCOPE_NOTE);
+    expect(text).toContain('transfer frames');
+    expect(text).toContain('SDLS (355.0)');
+    expect(text).toContain('USLP (732.1)');
+    expect(text).toContain('segmented packets');
+    expect(text).toContain('TC packets');
+    // The old frame-inspector presentation is gone.
+    expect(text).not.toContain('Telemetry Stream Inspector');
+    // G2: the bundled table is telemetry-only, so the screen-wide scope claims
+    // still hold here; with a TC-bearing profile table they are derived away
+    // (pinned in the g2 suite). The bundled constraint label itself is
+    // unchanged, so this screen-contents pin is deliberately spelled out.
+    expect(text).toContain('Telemetry packets only (type 0)');
+    expect(text).not.toContain('TM/SPP only');
+    expect(text).not.toContain('binary framing');
+    expect(text).not.toContain('Decoded Packets:');
+  });
+
+  it('states the fixed constraints and the illustrative payload next to the bytes', () => {
+    const randomSpy = vi.spyOn(Math, 'random');
+    let calls = 0;
+    randomSpy.mockImplementation(() => {
+      calls += 1;
+      return calls === 1 ? 0 : 0.5;
+    });
+    vi.useFakeTimers();
+    try {
+      render(<CCSDSPacketInspectorModal state={BASE} onClose={() => undefined} />);
+      act(() => { vi.advanceTimersByTime(400); });
+
+      // Non-vacuity: a packet rendered, so the detail panel is populated.
+      expect(document.querySelectorAll('tbody tr').length).toBeGreaterThan(0);
+      const text = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+
+      expect(text).toContain(PACKET_CONSTRAINT_LABEL);
+      expect(text).toContain('Telemetry packets only (type 0) · unsegmented only (flags 11)');
+      expect(text).toContain('TC packets not represented');
+      expect(text).toContain('segmented packets not represented');
+      expect(text).toContain(PAYLOAD_ILLUSTRATIVE_NOTE);
+      expect(text).toContain('random filler');
+      expect(text).toContain('Packet bytes');
+      expect(text).toContain('twin state — not decoded from payload bytes');
+      expect(text).not.toContain('Frame bytes');
+    } finally {
+      vi.useRealTimers();
+      randomSpy.mockRestore();
     }
   });
 });

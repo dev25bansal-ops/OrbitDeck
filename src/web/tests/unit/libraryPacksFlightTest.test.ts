@@ -6,8 +6,12 @@
  * Scope notes:
  *  - Steps are taken from the COMPILED scenarios (SCENARIO_LIBRARY), never from a
  *    legacy fdir_checklist, so what is tested is exactly what the simulator runs.
- *  - Intensity is the authored injectParams.intensity (all four library YAMLs omit
- *    an explicit intensity → the sanitized default 1.0).
+ *  - Intensity is the authored injectParams.intensity where a pack declares
+ *    one (05: 1.3, 06: 1.2, 07/09: 1.0 pinned, 10: 0.25); packs that omit it
+ *    (01/02/03/04/08) now compile WITHOUT the key so a profile
+ *    faults.defaults can govern them — under the bundled default profile
+ *    (no defaults declared) resolution still falls back to 1.0, so the
+ *    outcomes here are unchanged.
  *  - Sim horizon is BOUND to keep the suite fast: the slowest ramp (SCN-PROP-04:
  *    0.12 bar/s from 18.2 bar to the 21 bar warn threshold ≈ 23.3 s after onset)
  *    alarms at ~T+29 s, and the harness observes 30 s after the last step — so each

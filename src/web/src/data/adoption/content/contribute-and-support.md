@@ -9,7 +9,7 @@ This section is how to contribute without tripping those gates, and where to ask
 ## What you need
 
 - The repository at the version you are running.
-- `COLLABORATION.md` for the current status and the stations/ lanes the project works in.
+- `CONTRIBUTING.md` for branching, verification and PR rules; `docs/installation.md` for setup.
 - `docs/open-source-licenses.md` for the dependency licences you inherit.
 
 ## What is easy to contribute

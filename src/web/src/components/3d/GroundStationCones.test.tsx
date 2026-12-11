@@ -4,19 +4,20 @@
  *
  * The layer is static by contract ("there is NO useFrame here at all"), so the
  * behaviour that matters is all at mount/rebuild boundaries:
- *  - one disc per station, on the shared geometry, oriented by its radial
- *    surface normal,
+ *  - one spherical-cap footprint per station, on a shared SphereGeometry cap
+ *    per distinct min-elevation value, with the cap pole over the station and
+ *    its rim on the lifted sphere at the min-elevation central angle,
  *  - role colour/opacity encoding (DSN indigo+0.22, others sky blue+0.16),
  *  - the documented static 550 km fallback for a missing / non-finite /
- *    non-positive altitude, and real altitude changes resizing the discs,
+ *    non-positive altitude, and real altitude changes resizing the caps,
  *  - quality tier 0 renders NOTHING but still runs every hook (the CRASH FIX:
  *    the guard must sit BELOW the hooks or React throws on a tier probe that
  *    resolves after first render),
- *  - tier 1 halves the disc segments,
- *  - the shared geometry is disposed on unmount AND on every rebuild,
+ *  - tier 1 halves the cap segments,
+ *  - the shared cap geometry(ies) are disposed on unmount AND on every rebuild,
  *  - zero useFrame registrations (the frame-free contract).
  *
- * three.js is NOT mocked, so the real CircleGeometry / Quaternion math runs.
+ * three.js is NOT mocked, so the real SphereGeometry / Quaternion math runs.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
@@ -26,9 +27,10 @@ import { GROUND_STATIONS } from '../../data/groundStations';
 import { SCENE_EARTH_RADIUS, COLOR_SKY_BLUE, COLOR_NAVY_INDIGO } from './tuning';
 import {
   DEFAULT_CONE_ALTITUDE_KM,
-  footprintConeRadiusUnits,
   horizonCentralAngleRad,
+  minElevationCentralAngleRad,
 } from './groundStationConeGeometry';
+import { lookAngles, EARTH_RADIUS_KM as LOOK_ANGLES_EARTH_RADIUS_KM } from '../../utils/orbitalGeometry';
 import type { ResolvedQuality } from './qualityTiers';
 
 const h = vi.hoisted(() => ({ r: null as null | R3FHarness }));
@@ -73,7 +75,7 @@ function q(tier: 0 | 1 | 2): ResolvedQuality {
  * batch of 15. Return only the LAST batch — that is the tree R3F would be
  * rendering right now.
  */
-function discMeshes(): Array<{ position: number[]; quaternion: number[]; geometry: THREE.CircleGeometry; renderOrder: number }> {
+function discMeshes(): Array<{ position: number[]; quaternion: number[]; geometry: THREE.SphereGeometry; renderOrder: number }> {
   const all = hosts.filter((x) => x.tag === 'mesh');
   if (all.length === 0) return [];
   const last = all[all.length - 1];
@@ -109,29 +111,34 @@ function countSince(mark: number, tag: string): number {
   return hosts.slice(mark).filter((x) => x.tag === tag).length;
 }
 
-/** The shared CircleGeometry every disc points at. */
-function sharedGeometry(): THREE.CircleGeometry | null {
+/** The shared SphereGeometry cap every footprint points at (all registry stations share one min-elevation mask today). */
+function sharedGeometry(): THREE.SphereGeometry | null {
   const m = discMeshes()[0];
   return m ? m.geometry : null;
 }
 
-/**
- * Vertex count of a CircleGeometry at `segments` (centre + rim).
- *
- * three's constructor pushes the centre vertex, then loops `s <= segments`
- * inclusive — so the rim is written `segments + 1` times (the seam vertex is
- * duplicated). The total is therefore `segments + 2`, and EXACTLY ONE of those
- * vertices, the centre, is not on the rim. Deriving the count from that is what
- * lets the rim assertion below skip precisely vertex 0 — which is 0 by
- * construction, and is what made `expected +0 to be close to 14.4488…` fail on
- * correct code.
- */
-function circleVertices(segments: number): number {
-  return segments + 2;
+/** World-space vertex by index under a disc mesh's placement. The cap mesh sits at the globe CENTRE (position [0,0,0]); the sphere slice is drawn around the origin and the quaternion alone carries its +Y pole onto the station's radial. */
+function capVertexWorld(
+  m: { position: number[]; quaternion: number[]; geometry: THREE.SphereGeometry },
+  i: number,
+): THREE.Vector3 {
+  const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+  const local = new THREE.Vector3().fromBufferAttribute(pos, i);
+  const q = new THREE.Quaternion().fromArray(m.quaternion);
+  const origin = new THREE.Vector3().fromArray(m.position); // [0,0,0] — globe centre
+  return local.applyQuaternion(q).add(origin);
 }
 
-/** Index of the centre vertex in a CircleGeometry's position buffer. */
-const CIRCLE_CENTRE_INDEX = 0;
+/** Central angle (rad) between a station and a world point on the scene globe. */
+function centralAngleToStation(station: (typeof GROUND_STATIONS)[number], world: THREE.Vector3): number {
+  const unit = world.clone().normalize();
+  const st = new THREE.Vector3().setFromSphericalCoords(
+    1,
+    ((90 - station.latDeg) * Math.PI) / 180,
+    ((station.lonDeg + 90) * Math.PI) / 180,
+  );
+  return Math.acos(Math.max(-1, Math.min(1, unit.dot(st))));
+}
 
 beforeEach(() => {
   h.r!.reset();
@@ -145,7 +152,7 @@ afterEach(() => {
 
 // ==========================================================================
 describe('GroundStationCones — mount contract', () => {
-  it('renders exactly one disc per station in the registry', () => {
+  it('renders exactly one cap per station in the registry', () => {
     render(<GroundStationCones altitudeKm={550} />);
     expect(discMeshes()).toHaveLength(GROUND_STATIONS.length);
   });
@@ -155,63 +162,67 @@ describe('GroundStationCones — mount contract', () => {
     expect(h.r!.frames).toHaveLength(0);
   });
 
-  it('all discs share ONE CircleGeometry (one allocation per layer)', () => {
+  it('all caps share ONE SphereGeometry (one allocation per layer)', () => {
     render(<GroundStationCones altitudeKm={550} />);
     const geo = sharedGeometry()!;
-    expect(geo).toBeInstanceOf(THREE.CircleGeometry);
+    expect(geo).toBeInstanceOf(THREE.SphereGeometry);
     for (const m of discMeshes()) expect(m.geometry).toBe(geo);
   });
 
-  it('the disc radius follows the horizon law at the given altitude', () => {
+  it('every cap vertex lies on the lifted sphere (the rim hugs the globe, no hover)', () => {
     render(<GroundStationCones altitudeKm={550} />);
-    const geo = sharedGeometry()!;
-    expect(geo.parameters.radius).toBeCloseTo(
-      footprintConeRadiusUnits(550),
-      9,
-    );
-  });
-
-  it('every disc sits ON the globe surface, lifted 1.002 off the texture sphere', () => {
-    render(<GroundStationCones altitudeKm={550} />);
-    for (const m of discMeshes()) {
-      const p = new THREE.Vector3().fromArray(m.position);
-      // Every vertex of the geometry ring must be at the surface radius too.
-      expect(p.length()).toBeCloseTo(SCENE_EARTH_RADIUS * 1.002, 6);
-      expect(Number.isFinite(p.x + p.y + p.z)).toBe(true);
-    }
     const geo = sharedGeometry()!;
     const pos = geo.attributes.position as THREE.BufferAttribute;
-    // Vertex 0 is the CIRCLE CENTRE, (0,0,0) by construction in three's
-    // CircleGeometry — it is 0 long, and asserting radius there would fail on
-    // correct code. Every OTHER vertex is on the rim.
-    expect(pos.count).toBe(circleVertices(geo.parameters.segments));
-    expect(new THREE.Vector3().fromBufferAttribute(pos, CIRCLE_CENTRE_INDEX).length()).toBe(0);
-    for (let i = 1; i < pos.count; i++) {
+    expect(pos.count).toBeGreaterThan(0);
+    for (let i = 0; i < pos.count; i++) {
       const v = new THREE.Vector3().fromBufferAttribute(pos, i);
-      // The rim is stored in a Float32Array, so each component carries ~7 digits
-      // of the double it was computed from; the resulting length error reaches
-      // ~1e-6 at this radius, which is the float32 floor rather than a defect.
-      // Tolerance is derived from radius · Float32 eps so it scales with the
-      // value instead of being a magic number, and stays TIGHT: a vertex that
-      // was actually off the ring by a percent would still fail it.
-      expect(v.length()).toBeCloseTo(geo.parameters.radius, 5);
+      expect(v.length()).toBeCloseTo(SCENE_EARTH_RADIUS * 1.002, 5);
     }
   });
 
-  it('each disc is oriented so its +Y normal lies along the radial surface normal', () => {
+  it('the cap rim sits at the min-elevation central angle from the station', () => {
     render(<GroundStationCones altitudeKm={550} />);
-    const dsn = discMeshes().find((m, i) => GROUND_STATIONS[i].role === 'dsn');
-    expect(dsn).toBeTruthy();
-    const pos = new THREE.Vector3().fromArray(dsn!.position).normalize();
+    const meshes = discMeshes();
+    const geo = sharedGeometry()!;
+    const widthSegs = geo.parameters.widthSegments;
+    const heightSegs = geo.parameters.heightSegments;
+    // Last polar ring = the rim.
+    for (let i = 0; i < meshes.length; i++) {
+      const station = GROUND_STATIONS[i];
+      const expected = minElevationCentralAngleRad(550, station.minElevationDeg);
+      expect(expected).toBeGreaterThan(0);
+      for (let s = 0; s <= widthSegs; s++) {
+        const idx = heightSegs * (widthSegs + 1) + s;
+        const angle = centralAngleToStation(station, capVertexWorld(meshes[i], idx));
+        expect(angle, `${station.id} rim vertex ${s}`).toBeCloseTo(expected, 4);
+      }
+      // The pole lands exactly on the station.
+      expect(centralAngleToStation(station, capVertexWorld(meshes[i], 0))).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('the cap pole axis (+Y) lies along the radial surface normal', () => {
+    render(<GroundStationCones altitudeKm={550} />);
+    const idx = GROUND_STATIONS.findIndex((s) => s.role === 'dsn');
+    expect(idx).toBeGreaterThanOrEqual(0);
+    const dsn = discMeshes()[idx];
+    // The cap mesh sits at the globe centre (the sphere slice is drawn around
+    // the origin), so the radial to compare against is the station's own
+    // scene direction, not the mesh position (which is [0,0,0] by design).
+    const station = GROUND_STATIONS[idx];
+    const pos = new THREE.Vector3().setFromSphericalCoords(
+      1,
+      ((90 - station.latDeg) * Math.PI) / 180,
+      ((station.lonDeg + 90) * Math.PI) / 180,
+    );
     const normal = new THREE.Vector3(0, 1, 0)
       .applyQuaternion(new THREE.Quaternion().fromArray(dsn!.quaternion));
-    // CircleGeometry's normal is +Y; the quaternion must carry it onto the
-    // radial direction, so the disc lies flat on the globe rather than
-    // edge-on (the bug a missing setFromUnitVectors would produce).
+    // A sphere cap's pole axis is +Y; the quaternion must carry it onto the
+    // radial direction so the pole sits over the station, not off to the side.
     expect(normal.dot(pos)).toBeGreaterThan(0.9999);
   });
 
-  it('the disc quaternion is a real unit quaternion', () => {
+  it('the cap quaternion is a real unit quaternion', () => {
     render(<GroundStationCones altitudeKm={550} />);
     for (const m of discMeshes()) {
       const q = new THREE.Quaternion().fromArray(m.quaternion);
@@ -219,7 +230,7 @@ describe('GroundStationCones — mount contract', () => {
     }
   });
 
-  it('disc positions are finite for every station (no NaN in the vertex buffer)', () => {
+  it('cap positions are finite for every station (no NaN in the vertex buffer)', () => {
     render(<GroundStationCones altitudeKm={550} />);
     for (const m of discMeshes()) {
       for (const c of m.position) expect(Number.isFinite(c)).toBe(true);
@@ -227,7 +238,7 @@ describe('GroundStationCones — mount contract', () => {
     }
   });
 
-  it('sets the documented transparent-pass renderOrder of 1 on every disc', () => {
+  it('sets the documented transparent-pass renderOrder of 1 on every cap', () => {
     render(<GroundStationCones altitudeKm={550} />);
     for (const m of discMeshes()) expect(m.renderOrder).toBe(1);
   });
@@ -290,48 +301,52 @@ describe('GroundStationCones — the 550 km honesty fallback', () => {
     ['negative', -400],
   ])('a %s altitude falls back to the documented 550 km default', (_label, alt) => {
     render(<GroundStationCones altitudeKm={alt} />);
-    expect(sharedGeometry()!.parameters.radius).toBeCloseTo(
-      footprintConeRadiusUnits(DEFAULT_CONE_ALTITUDE_KM),
+    expect(sharedGeometry()!.parameters.thetaLength).toBeCloseTo(
+      minElevationCentralAngleRad(DEFAULT_CONE_ALTITUDE_KM, GROUND_STATIONS[0].minElevationDeg),
       9,
     );
   });
 
   it('the fallback geometry is IDENTICAL across all invalid altitudes', () => {
-    const radii = new Set<number>();
+    const angles = new Set<number>();
     for (const alt of [undefined, null, Number.NaN, 0, -400]) {
       cleanup();
       hosts.length = 0;
       render(<GroundStationCones altitudeKm={alt} />);
-      radii.add(sharedGeometry()!.parameters.radius);
+      angles.add(sharedGeometry()!.parameters.thetaLength);
     }
-    expect(radii.size).toBe(1);
+    expect(angles.size).toBe(1);
   });
 
-  it('a real altitude change actually resizes the discs', () => {
+  it('a real altitude change actually resizes the caps', () => {
     const { rerender } = render(<GroundStationCones altitudeKm={550} />);
-    const low = sharedGeometry()!.parameters.radius;
+    const low = sharedGeometry()!.parameters.thetaLength;
     rerender(<GroundStationCones altitudeKm={1200} />);
-    const high = sharedGeometry()!.parameters.radius;
-    // Higher orbit -> larger horizon footprint.
+    const high = sharedGeometry()!.parameters.thetaLength;
+    // Higher orbit -> larger min-elevation footprint.
     expect(high).toBeGreaterThan(low);
-    expect(high).toBeCloseTo(footprintConeRadiusUnits(1200), 9);
+    expect(high).toBeCloseTo(
+      minElevationCentralAngleRad(1200, GROUND_STATIONS[0].minElevationDeg),
+      9,
+    );
   });
 
   it('a lower orbit shrinks them (the law is not monotonic-flat)', () => {
     const { rerender } = render(<GroundStationCones altitudeKm={1200} />);
-    const high = sharedGeometry()!.parameters.radius;
+    const high = sharedGeometry()!.parameters.thetaLength;
     rerender(<GroundStationCones altitudeKm={300} />);
-    expect(sharedGeometry()!.parameters.radius).toBeLessThan(high);
+    expect(sharedGeometry()!.parameters.thetaLength).toBeLessThan(high);
   });
 
-  it('a NaN altitude never reaches CircleGeometry (degenerate vertex buffer)', () => {
+  it('a NaN altitude never reaches SphereGeometry (degenerate vertex buffer)', () => {
     render(<GroundStationCones altitudeKm={Number.NaN} />);
     const geo = sharedGeometry()!;
-    expect(Number.isFinite(geo.parameters.radius)).toBe(true);
+    expect(Number.isFinite(geo.parameters.thetaLength)).toBe(true);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       expect(Number.isFinite(pos.getX(i))).toBe(true);
       expect(Number.isFinite(pos.getY(i))).toBe(true);
+      expect(Number.isFinite(pos.getZ(i))).toBe(true);
     }
   });
 });
@@ -344,13 +359,13 @@ describe('GroundStationCones — quality tiers', () => {
     expect(sharedGeometry()).toBeNull();
   });
 
-  it('tier 1 halves the disc segments (48 -> 24)', () => {
+  it('tier 1 halves the cap segments (48 -> 24)', () => {
     render(<GroundStationCones altitudeKm={550} quality={q(2)} />);
-    const full = sharedGeometry()!.parameters.segments;
+    const full = sharedGeometry()!.parameters.widthSegments;
     cleanup();
     hosts.length = 0;
     render(<GroundStationCones altitudeKm={550} quality={q(1)} />);
-    const reduced = sharedGeometry()!.parameters.segments;
+    const reduced = sharedGeometry()!.parameters.widthSegments;
     expect(full).toBe(48);
     expect(reduced).toBe(24);
     expect(reduced).toBe(full / 2);
@@ -403,7 +418,7 @@ describe('GroundStationCones — quality tiers', () => {
     // A new geometry per rebuild is expected (segments changed back); what must
     // NOT happen is the OLD one being reused after a tier flip.
     expect(second).not.toBe(first);
-    expect(second.parameters.segments).toBe(48);
+    expect(second.parameters.widthSegments).toBe(48);
   });
 });
 
@@ -456,7 +471,7 @@ describe('GroundStationCones — disposal', () => {
   it('the tier-0 render still runs the disposal effect — the guard sits BELOW the hooks', () => {
     // The crash fix cannot be pinned by `.not.toThrow()` (see the tier describe
     // above for the measurement), so it is pinned by the effect the guard used
-    // to skip. `useEffect(() => () => discGeometry?.dispose(), [discGeometry])`
+    // to skip. `useEffect(() => () => capGeometries?.forEach(g => g.dispose()), [capGeometries])`
     // must RUN at tier 0: a guard placed above the hooks returns before the
     // effect is registered, and the cleanup that disposes the geometry
     // allocated on the previous pass never fires, leaking a GPU buffer on every
@@ -479,7 +494,7 @@ describe('GroundStationCones — disposal', () => {
 
   it('20 altitude changes dispose 19 superseded geometries (no accumulation)', () => {
     const { rerender, unmount } = render(<GroundStationCones altitudeKm={300} />);
-    const seen: THREE.CircleGeometry[] = [];
+    const seen: THREE.SphereGeometry[] = [];
     for (let alt = 320; alt <= 700; alt += 20) {
       rerender(<GroundStationCones altitudeKm={alt} />);
       seen.push(sharedGeometry()!);
@@ -502,19 +517,53 @@ describe('GroundStationCones — disposal', () => {
 });
 
 // ==========================================================================
-describe('GroundStationCones — the horizon law is the folder single source', () => {
-  it('the disc radius equals psi * SCENE_EARTH_RADIUS exactly', () => {
+describe('GroundStationCones — the min-elevation law is the real footprint', () => {
+  it('the cap half-angle equals the min-elevation central angle exactly', () => {
     render(<GroundStationCones altitudeKm={800} />);
     const geo = sharedGeometry()!;
-    const psi = horizonCentralAngleRad(800);
-    expect(geo.parameters.radius).toBeCloseTo(psi * SCENE_EARTH_RADIUS, 9);
+    const expected = minElevationCentralAngleRad(800, GROUND_STATIONS[0].minElevationDeg);
+    expect(geo.parameters.thetaLength).toBeCloseTo(expected, 9);
+    // And it is strictly INSIDE the zero-elevation horizon angle: a usable-pass
+    // footprint is smaller than the geometric horizon.
+    expect(expected).toBeLessThan(horizonCentralAngleRad(800));
+  });
+
+  it('the min-elevation central angle inverts lookAngles (elevation == minElevationDeg at the rim)', () => {
+    // Cross-check the closed form against the folder's forward look-angle law
+    // (orbitalGeometry): a satellite `psi` degrees of central angle from a
+    // station at 800 km must sit exactly at the station's min elevation.
+    // `lookAngles` uses the WGS84 equatorial radius (6378.137 km,
+    // orbitalGeometry.ts:33) while the cone law uses the scene tuning radius
+    // (6371 km, tuning.ts:101) — pass lookAngles' radius explicitly so the
+    // inversion is exact; the 7 km difference otherwise shifts psi by ~0.014°
+    // and the rim elevation by ~0.016°, which is a tolerance mismatch between
+    // two documented constants, not a geometry error.
+    const station = GROUND_STATIONS[0];
+    const psiDeg =
+      (minElevationCentralAngleRad(800, station.minElevationDeg, LOOK_ANGLES_EARTH_RADIUS_KM) *
+        180) /
+      Math.PI;
+    const satLat = station.latDeg + psiDeg; // due north along the meridian
+    const { elevationDeg } = lookAngles(satLat, station.lonDeg, 800, station.latDeg, station.lonDeg, 0);
+    expect(elevationDeg).toBeCloseTo(station.minElevationDeg, 6);
+  });
+
+  it('at zero min-elevation the law reduces to the folder horizon law', () => {
+    expect(minElevationCentralAngleRad(550, 0)).toBeCloseTo(horizonCentralAngleRad(550), 12);
+    expect(minElevationCentralAngleRad(550, 5)).toBeLessThan(horizonCentralAngleRad(550));
   });
 
   it('a very low orbit gives a near-zero footprint rather than a negative one', () => {
     render(<GroundStationCones altitudeKm={0.0001} />);
-    const r = sharedGeometry()!.parameters.radius;
-    expect(Number.isFinite(r)).toBe(true);
-    expect(r).toBeGreaterThanOrEqual(0);
-    expect(r).toBeLessThan(footprintConeRadiusUnits(550));
+    const a = sharedGeometry()!.parameters.thetaLength;
+    expect(Number.isFinite(a)).toBe(true);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThan(minElevationCentralAngleRad(550, GROUND_STATIONS[0].minElevationDeg));
+  });
+
+  it('non-finite inputs degrade to a zero footprint, never NaN', () => {
+    expect(Number.isFinite(minElevationCentralAngleRad(Number.NaN, 5))).toBe(true);
+    expect(Number.isFinite(minElevationCentralAngleRad(550, Number.NaN))).toBe(true);
+    expect(minElevationCentralAngleRad(-50, 5)).toBe(0);
   });
 });

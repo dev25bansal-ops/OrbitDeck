@@ -26,7 +26,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { closeAarIndex as __closeAarIndex } from '../src/aarIndex.js';
+import { closeAarIndex as __closeAarIndex, indexAar, openAarIndex, getIndexedAar, indexedAarCount } from '../src/aarIndex.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-durability-'));
 process.env.ORBITDECK_DATA_DIR = dataDir;
@@ -88,6 +88,10 @@ beforeEach(() => {
   fs.rmSync(path.join(dataDir, 'credentials.json.tmp'), { force: true });
   fs.rmSync(path.join(dataDir, 'aar.jsonl'), { force: true });
   fs.rmSync(path.join(dataDir, 'aar.jsonl.tmp'), { force: true });
+  // Durability-Mediums checkpoint pins: no checkpoint may leak between cases.
+  for (const f of ['session-checkpoint.json', 'session-checkpoint.json.tmp', 'session-checkpoint.json.consumed']) {
+    fs.rmSync(path.join(dataDir, f), { force: true });
+  }
   // F3: the SQLite accelerator must reset with the file. These tests delete
   // aar.jsonl directly, so an index left over from the previous test would
   // (once the read path serves it) describe records the file no longer has.
@@ -283,5 +287,454 @@ describe('K6R-09 aar.jsonl retention', () => {
     expect((await p.getAar('G0'))?.record.id).toBe('G0');
     expect((await p.getAar('G4'))?.record.id).toBe('G4');
     expect(await p.getAar('G-MISSING')).toBeUndefined();
+  });
+});
+
+/**
+ * Item 1 MED — torn-line poisoning (persistence.ts appendAar).
+ *
+ * A process that dies mid-appendFile leaves a torn final line: partial JSON,
+ * no trailing newline. The NEXT appendAar wrote its complete JSON + '\n'
+ * directly after those torn bytes, so the new (valid) record landed ON the
+ * malformed line and parseAarLine null-skipped BOTH forever — one crash
+ * silently lost two records. These pins seed the torn tail explicitly (the
+ * on-disk shape of SIGKILL mid-write) and require the next append to be
+ * readable again, with the complete records before the tear intact.
+ *
+ * RED pre-fix: the appended record merges onto the torn line and listAars /
+ * getAar cannot see it.
+ */
+describe('Item 1 — torn aar.jsonl tail must not poison the next append', () => {
+  const envelope = (id: string) =>
+    JSON.stringify({ storedAt: '2026-01-01T00:00:00.000Z', record: { id } });
+
+  it('a torn tail (no newline, partial JSON) does not swallow the next append', async () => {
+    fs.writeFileSync(
+      path.join(dataDir, 'aar.jsonl'),
+      `${envelope('TORN-OLD-1')}\n${envelope('TORN-OLD-2')}\n{"storedAt":"2026-01-01T00:00:00.000Z","record":{"id":"TORN`,
+      'utf8',
+    );
+
+    await p.appendAar({ id: 'TORN-NEW' });
+
+    const page = await p.listAars(10, 0);
+    expect(page.aars.map((e) => e.record.id)).toContain('TORN-NEW');
+    expect(page.aars.map((e) => e.record.id)).toContain('TORN-OLD-1');
+    expect(page.aars.map((e) => e.record.id)).toContain('TORN-OLD-2');
+    expect((await p.getAar('TORN-NEW'))?.record.id).toBe('TORN-NEW');
+    expect((await p.getAar('TORN-OLD-2'))?.record.id).toBe('TORN-OLD-2');
+  });
+
+  it('a second append after the separator also survives (repair sticks, no re-poisoning)', async () => {
+    fs.writeFileSync(
+      path.join(dataDir, 'aar.jsonl'),
+      `${envelope('TORN2-OLD')}\n{"storedAt":"2026-01-01T00:00:00.000Z","rec`,
+      'utf8',
+    );
+
+    await p.appendAar({ id: 'TORN2-NEW-1' });
+    await p.appendAar({ id: 'TORN2-NEW-2' });
+
+    const page = await p.listAars(10, 0);
+    expect(page.aars.map((e) => e.record.id)).toEqual(
+      expect.arrayContaining(['TORN2-NEW-1', 'TORN2-NEW-2', 'TORN2-OLD']),
+    );
+    expect((await p.getAar('TORN2-NEW-2'))?.record.id).toBe('TORN2-NEW-2');
+  });
+});
+
+/**
+ * Item 2 MED — retention ghosts (persistence.ts getAar × aarIndex.ts).
+ *
+ * Byte-compaction keeps <10k lines by BYTES (32 MiB) while the index trim ran
+ * BEFORE compaction keeping 10k by COUNT, so getAar's index hit could return a
+ * record the JSONL had already dropped — a ghost that listAars (protected by
+ * its count-equality proof) never showed. The pin forces the divergence:
+ * an index row whose record is absent from the retained file must NOT be
+ * served by getAar.
+ *
+ * RED pre-fix: getAar returns the ghost straight from the index.
+ */
+describe('Item 2 — getAar must not serve a record compaction dropped from the JSONL', () => {
+  it('under a granted proof, an index-only ghost is refused AND healed (row deleted, proof re-grantable)', async () => {
+    await p.appendAar({ id: 'GHOST-KEPT' });
+    await p.appendAar({ id: 'GHOST-NEWEST' });
+    // Arrange VERIFIED state first: the appends withdrew the proof, so grant
+    // it with a listAars scan (count equality). The ghost is then indexed
+    // UNDER the live proof — the exact reviewer choreography. Pre-fix, the
+    // appends had already withdrawn the proof and getAar fell into the
+    // pre-existing `else if (hit)` fallthrough, so mutating the new gate back
+    // to "return the index hit" kept this pin green.
+    const warm = await p.listAars(10, 0);
+    expect(warm.aars.map((e) => e.record.id)).toEqual(['GHOST-NEWEST', 'GHOST-KEPT']);
+    // The ghost row: present in the index, absent from the authoritative log —
+    // the exact state byte-compaction + count-trim used to leave behind.
+    openAarIndex(dataDir);
+    indexAar({
+      id: 'GHOST-DROPPED',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-DROPPED' }),
+    });
+    expect(getIndexedAar('GHOST-DROPPED')).toBeDefined();
+
+    // Mutating the gate to "return index hit" makes this return the ghost —
+    // RED. Only the proof gate refuses it.
+    expect(await p.getAar('GHOST-DROPPED')).toBeUndefined();
+    // …and the proof failure HEALS: the ghost row is deleted, not just the
+    // proof withdrawn. Pre-heal code left the row immortal (count equality
+    // unreachable while it was counted), so this assertion went red forever.
+    expect(getIndexedAar('GHOST-DROPPED')).toBeUndefined();
+    expect(indexedAarCount()).toBe(2);
+    // Records the log actually holds still resolve (via either path).
+    expect((await p.getAar('GHOST-KEPT'))?.record.id).toBe('GHOST-KEPT');
+    expect((await p.getAar('GHOST-NEWEST'))?.record.id).toBe('GHOST-NEWEST');
+    // listAars already refused the ghost; getAar must agree with it — and the
+    // proof is re-granted after the heal (no permanent full-scan).
+    const page = await p.listAars(10, 0);
+    expect(page.aars.map((e) => e.record.id)).not.toContain('GHOST-DROPPED');
+    expect(indexedAarCount()).toBe(2);
+
+    // Finding 6 (pin honesty): the assertions above pass on ANY scan, granted
+    // proof or not. Prove the heal+grant OBSERVABLY, entered proof-ABSENT
+    // through the HEAL path (the only entry where deleting the grant is
+    // detectable — a heal entered proof-live leaves the pre-existing proof in
+    // place either way, and a clean scan grants via the fast-equality branch):
+    //   append (withdraws proof) + divergent ghost → listAars scan-HEALS
+    //   (deletes ghost-2) and RE-GRANTS → index a THIRD ghost under the live
+    //   proof → getAar refuses it VIA the verified branch AND heals it (row
+    //   deleted). Without the re-grant, getAar falls through to the plain
+    //   scan — also undefined, but the row SURVIVES.
+    // Mutant that reds: deleting `setIndexVerified` from
+    // healDivergentIndexFromFreshScan (the single heal+grant point).
+    await p.appendAar({ id: 'GHOST-KEPT-3' }); // withdraws the proof; count 3
+    indexAar({
+      id: 'GHOST-DROPPED-2',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-DROPPED-2' }),
+    });
+    expect(indexedAarCount()).toBe(4); // divergent: heal (not fast-equality) must grant
+    const rehealed = await p.listAars(10, 0);
+    expect(rehealed.aars.map((e) => e.record.id)).not.toContain('GHOST-DROPPED-2');
+    expect(getIndexedAar('GHOST-DROPPED-2')).toBeUndefined();
+    expect(indexedAarCount()).toBe(3);
+    indexAar({
+      id: 'GHOST-DROPPED-3',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-DROPPED-3' }),
+    });
+    expect(getIndexedAar('GHOST-DROPPED-3')).toBeDefined();
+    expect(await p.getAar('GHOST-DROPPED-3')).toBeUndefined();
+    expect(getIndexedAar('GHOST-DROPPED-3')).toBeUndefined();
+    expect(indexedAarCount()).toBe(3);
+  });
+});
+
+/**
+ * Finding 2 (Medium) — proof denominator: the index count is GLOBAL, so the
+ * grant comparison must use the UNFILTERED parseable count, never the
+ * owner-scoped `total` (which is the returned page's ceiling). Pre-fix, the
+ * primary route always passes an owner (server.ts:3363), so on a multi-owner
+ * store the equality could never hold: proof never re-granted (permanent
+ * full scans) and the heal ran on every read.
+ *
+ * RED pre-fix: the two getAar calls below after the heal — without the
+ * re-grant the second ghost is answered via the plain fallthrough scan
+ * (which never heals), so its row survives and the deletion assertion REDs.
+ */
+describe('Finding 2 — owner-filtered listAars still grants the global proof', () => {
+  it('with two owners, an owner-scoped listAars heals ghosts and re-grants (second ghost healed via the verified branch)', async () => {
+    await p.appendAar({ id: 'OWN-A1', ownerOperatorId: 'owner-a' });
+    await p.appendAar({ id: 'OWN-B1', ownerOperatorId: 'owner-b' });
+    await p.appendAar({ id: 'OWN-A2', ownerOperatorId: 'owner-a' });
+
+    // Ghost under no owner — present in the index, absent from the log.
+    indexAar({
+      id: 'GHOST-OWNED',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: 'owner-a',
+      json: JSON.stringify({ id: 'GHOST-OWNED', ownerOperatorId: 'owner-a' }),
+    });
+    expect(getIndexedAar('GHOST-OWNED')).toBeDefined();
+    expect(indexedAarCount()).toBe(4); // 3 real + 1 ghost; global ≠ owner-scoped total (2)
+
+    // Owner-scoped read: page + total describe owner-a only…
+    const scoped = await p.listAars(10, 0, 'owner-a');
+    expect(scoped.total).toBe(2);
+    expect(scoped.aars.map((e) => e.record.id)).toEqual(
+      expect.arrayContaining(['OWN-A1', 'OWN-A2']),
+    );
+    expect(scoped.aars.map((e) => e.record.id)).not.toContain('GHOST-OWNED');
+    // …and the heal ran against the GLOBAL scan, deleting the ghost.
+    expect(getIndexedAar('GHOST-OWNED')).toBeUndefined();
+    expect(indexedAarCount()).toBe(3);
+
+    // The grant is observable: a second ghost indexed under the live proof
+    // is refused VIA the verified branch and healed (row deleted). Without
+    // the Finding-2 grant (owner-filtered denominator), getAar's plain
+    // fallthrough scan answers undefined but leaves the row — RED there.
+    indexAar({
+      id: 'GHOST-OWNED-2',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: 'owner-a',
+      json: JSON.stringify({ id: 'GHOST-OWNED-2' }),
+    });
+    expect(await p.getAar('GHOST-OWNED-2')).toBeUndefined();
+    expect(getIndexedAar('GHOST-OWNED-2')).toBeUndefined();
+    expect(indexedAarCount()).toBe(3);
+  });
+});
+
+/**
+ * Finding 3 (Low) — getAar's heal path must RE-GRANT the proof on fresh
+ * equality (mirroring listAars), not merely withdraw it. Pre-fix, getAar
+ * healed + withdrew and never re-granted; its fallthrough scan neither
+ * healed nor granted. The docstring claimed a re-grant that never happened.
+ *
+ * RED pre-fix: deleting getAar's re-grant leaves the proof withdrawn, so the
+ * second ghost below is answered by the plain fallthrough scan (undefined,
+ * but the row SURVIVES) — the deletion assertion REDs.
+ */
+describe('Finding 3 — getAar heal re-grants the proof', () => {
+  it('a ghost healed by getAar leaves the proof live — a second ghost is healed via the verified branch', async () => {
+    await p.appendAar({ id: 'F3-KEPT' });
+    const warm = await p.listAars(10, 0);
+    expect(warm.aars.map((e) => e.record.id)).toEqual(['F3-KEPT']);
+
+    indexAar({
+      id: 'GHOST-F3-1',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-F3-1' }),
+    });
+    // getAar takes the verified branch (proof live from the warm scan),
+    // refuses the ghost, and heals it — row deleted (not just proof withdrawn).
+    expect(await p.getAar('GHOST-F3-1')).toBeUndefined();
+    expect(getIndexedAar('GHOST-F3-1')).toBeUndefined();
+
+    // Finding 3 core: the SHARED heal helper re-grants on fresh equality, so a
+    // heal entered proof-ABSENT leaves the proof live. (A heal entered
+    // proof-live cannot distinguish grant-vs-persist — the pre-existing proof
+    // survives either way — so enter proof-absent: append withdraws, then a
+    // diverging scan heals+grants, then a fresh ghost must be refused VIA the
+    // verified branch and healed.) Mutant that reds: deleting
+    // `setIndexVerified` from healDivergentIndexFromFreshScan — the second
+    // ghost below then comes back via the plain fallthrough scan and its row
+    // SURVIVES.
+    await p.appendAar({ id: 'F3-KEPT-2' }); // withdraws proof; count 2
+    indexAar({
+      id: 'GHOST-F3-2',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-F3-2' }),
+    });
+    const healed = await p.listAars(10, 0); // scan-heal (deletes ghost) + re-grant
+    expect(healed.aars.map((e) => e.record.id)).not.toContain('GHOST-F3-2');
+    expect(getIndexedAar('GHOST-F3-2')).toBeUndefined();
+
+    indexAar({
+      id: 'GHOST-F3-3',
+      storedAt: '2026-01-01T00:00:00.000Z',
+      ownerOperatorId: null,
+      json: JSON.stringify({ id: 'GHOST-F3-3' }),
+    });
+    expect(await p.getAar('GHOST-F3-3')).toBeUndefined();
+    expect(getIndexedAar('GHOST-F3-3')).toBeUndefined();
+    expect(indexedAarCount()).toBe(2);
+  });
+});
+
+/**
+ * Finding 5 (Low) — empty-scan guard: a genuinely emptied log (readable-
+ * empty) must purge + withdraw; a read failure (absent/unreadable) must
+ * purge NOTHING. Distinguished by a stat probe inside the heal — no change
+ * to readAarLines' contract for its other callers.
+ */
+describe('Finding 5 — readable-empty log purges the index; read failure purges nothing', () => {
+  it('externally emptied log (0 bytes) heals ghost rows away on the next scan read', async () => {
+    await p.appendAar({ id: 'F5-KEPT' });
+    // NO warm listAars: the append withdrew the proof, so the next read takes
+    // the scan branch where the empty-scan heal lives. (With a live proof the
+    // verified fast path serves from the index without scanning — external
+    // truncation under a live proof is the documented residual; internal
+    // compaction never empties the log.)
+    expect(indexedAarCount()).toBe(1);
+
+    // External truncation to a genuinely empty file — the only way the log
+    // empties (internal compaction never empties it).
+    fs.writeFileSync(path.join(dataDir, 'aar.jsonl'), '', 'utf8');
+
+    // The scan-wins answer is unchanged (empty page)…
+    const page = await p.listAars(10, 0);
+    expect(page.aars).toHaveLength(0);
+    expect(page.total).toBe(0);
+    // …but the index is now purged — no ghost rows survive a readable-empty log.
+    expect(indexedAarCount()).toBe(0);
+    expect(getIndexedAar('F5-KEPT')).toBeUndefined();
+  });
+
+  it('absent log (read failure shape) purges nothing — index rows survive', async () => {
+    await p.appendAar({ id: 'F5-ABSENT' });
+    expect(indexedAarCount()).toBe(1);
+
+    fs.rmSync(path.join(dataDir, 'aar.jsonl'), { force: true });
+
+    const page = await p.listAars(10, 0);
+    expect(page.aars).toHaveLength(0);
+    // Read failure ⇒ untrustworthy empty scan ⇒ purge nothing (the index is
+    // the only remaining copy; a transient read error must not destroy it).
+    expect(indexedAarCount()).toBe(1);
+    expect(getIndexedAar('F5-ABSENT')).toBeDefined();
+  });
+});
+
+/**
+ * Item 3 MED — zombie checkpoint (persistence.ts checkpoint restore).
+ *
+ * Graceful shutdown writes checkpoint{A}; boot restores A; A is legitimately
+ * deleted during the run; SIGKILL writes no new checkpoint ⇒ the next boot
+ * resurrected zombie A forever, because restore was unconditional and
+ * clearSessionCheckpoint had zero production callers. The persistence-only
+ * fix is a consume-once restore loader: a successful restore load moves the
+ * checkpoint aside so a second load cannot resurrect it.
+ *
+ * RED pre-fix: consumeSessionCheckpoint does not exist, and a plain second
+ * loadSessionCheckpoint() after a restore load still returns A.
+ */
+describe('Item 3 — checkpoint restore is consume-once (no zombie resurrection)', () => {
+  const ckptPath = () => path.join(dataDir, 'session-checkpoint.json');
+
+  it('save → consume-load → second consume-load returns empty', async () => {
+    await p.saveSessionCheckpoint('test', { 'ROOM-ZOMBIE': '{"roomId":"ROOM-ZOMBIE"}' });
+
+    const first = await p.consumeSessionCheckpoint();
+    expect(first).not.toBeNull();
+    expect(first!.sessions['ROOM-ZOMBIE']).toBe('{"roomId":"ROOM-ZOMBIE"}');
+
+    const second = await p.consumeSessionCheckpoint();
+    expect(second).toBeNull();
+    expect(fs.existsSync(ckptPath())).toBe(false);
+  });
+
+  it('a consumed checkpoint cannot resurrect through the plain loader either', async () => {
+    await p.saveSessionCheckpoint('test', { 'ROOM-ZOMBIE-2': '{"roomId":"ROOM-ZOMBIE-2"}' });
+
+    const first = await p.consumeSessionCheckpoint();
+    expect(first!.sessions['ROOM-ZOMBIE-2']).toBeDefined();
+
+    // Simulates the zombie boot: restore again after the room was deleted and
+    // the process died without writing a new checkpoint.
+    expect(await p.loadSessionCheckpoint()).toBeNull();
+    expect(await p.consumeSessionCheckpoint()).toBeNull();
+  });
+
+  it('a malformed checkpoint consumed at restore yields null and is cleared', async () => {
+    fs.writeFileSync(ckptPath(), '{ this is not json', 'utf8');
+    expect(await p.consumeSessionCheckpoint()).toBeNull();
+    expect(fs.existsSync(ckptPath())).toBe(false);
+    expect(await p.consumeSessionCheckpoint()).toBeNull();
+  });
+});
+
+/**
+ * Item 3 follow-up — consume must be ATOMIC vs saves and vs other consumes.
+ *
+ * The pre-fix consume awaited loadSessionCheckpoint() OFF the store queue and
+ * only then enqueued the rename, capturing whatever the queue tail was at that
+ * later moment. Two failure shapes fall out of that gap:
+ *   (b) a saveSessionCheckpoint(B) landing between the load and the rename has
+ *       its file renamed away to .consumed by the in-flight consume — the
+ *       NEWEST checkpoint is destroyed and the caller still gets stale A.
+ *   (c) two concurrent consumes both load A off-queue and both return it —
+ *       a double restore of the same checkpoint.
+ *
+ * Both pins drive the interleaving deterministically by gating the FIRST
+ * fs.promises.rename (the exact op the old code performed after the gap):
+ * the consume is held mid-flight while the racing operation is issued.
+ * RED pre-fix: (b) B is gone from session-checkpoint.json when the gate opens;
+ * (c) both consumes resolve to A.
+ */
+describe('Item 3 — consumeSessionCheckpoint is atomic (no load→rename gap)', () => {
+  const ckptPath = () => path.join(dataDir, 'session-checkpoint.json');
+
+  /**
+   * Gate the next fs.promises.rename: it signals `entered`, then waits for
+   * `release()` before performing the real rename. Restore-all in finally.
+   */
+  async function withGatedFirstRename<T>(run: () => Promise<T>): Promise<T> {
+    const realRename = fs.promises.rename;
+    let enteredResolve!: () => void;
+    let releaseResolve!: () => void;
+    const entered = new Promise<void>((r) => { enteredResolve = r; });
+    const gate = new Promise<void>((r) => { releaseResolve = r; });
+    let gated = false;
+    fs.promises.rename = (async (from: unknown, to: unknown, ...rest: unknown[]) => {
+      if (!gated) {
+        gated = true;
+        enteredResolve();
+        await gate;
+      }
+      return (realRename as (f: unknown, t: unknown, ...r: unknown[]) => Promise<void>)(from, to, ...rest);
+    }) as typeof fs.promises.rename;
+    const expose = { entered, release: () => releaseResolve() };
+    (globalThis as { __ckptGate?: typeof expose }).__ckptGate = expose;
+    try {
+      return await run();
+    } finally {
+      fs.promises.rename = realRename;
+      delete (globalThis as { __ckptGate?: unknown }).__ckptGate;
+    }
+  }
+
+  it('(b) a save issued while consume is mid-flight survives on disk — consume never renames a checkpoint it did not read', async () => {
+    await p.saveSessionCheckpoint('test', { 'ROOM-A': '{"roomId":"ROOM-A"}' });
+
+    await withGatedFirstRename(async () => {
+      const gate = (globalThis as { __ckptGate: { entered: Promise<void>; release: () => void } }).__ckptGate;
+      const consuming = p.consumeSessionCheckpoint();
+      // Wait until the consume is parked inside its rename — the exact point
+      // where the old code had already loaded A off-queue and was about to
+      // rename whatever session-checkpoint.json contained at that moment.
+      await gate.entered;
+
+      // The racing save lands B on disk while the consume is parked.
+      const saving = p.saveSessionCheckpoint('test', { 'ROOM-B': '{"roomId":"ROOM-B"}' });
+      gate.release();
+
+      const consumed = await consuming;
+      await saving;
+
+      // The consume returned the checkpoint it actually read (A)…
+      expect(consumed!.sessions['ROOM-A']).toBeDefined();
+      expect(consumed!.sessions['ROOM-B']).toBeUndefined();
+      // …and the newest checkpoint B SURVIVES on disk for the next boot —
+      // the old code renamed B into .consumed here and destroyed it.
+      const onDisk = await p.loadSessionCheckpoint();
+      expect(onDisk, 'newest checkpoint B must survive on disk after the consume').not.toBeNull();
+      expect(onDisk!.sessions['ROOM-B']).toBeDefined();
+      expect(onDisk!.sessions['ROOM-A']).toBeUndefined();
+    });
+  });
+
+  it('(c) two concurrent consumes — exactly one returns the checkpoint, the second returns null', async () => {
+    await p.saveSessionCheckpoint('test', { 'ROOM-C': '{"roomId":"ROOM-C"}' });
+
+    await withGatedFirstRename(async () => {
+      const gate = (globalThis as { __ckptGate: { entered: Promise<void>; release: () => void } }).__ckptGate;
+      const first = p.consumeSessionCheckpoint();
+      await gate.entered;
+      // Second consume issued while the first is parked mid-rename. The old
+      // code loaded A off-queue for BOTH callers, so both resolved to A.
+      const second = p.consumeSessionCheckpoint();
+      gate.release();
+
+      const [a, b] = await Promise.all([first, second]);
+      const results = [a, b].filter((r) => r !== null);
+      expect(results).toHaveLength(1);
+      expect(results[0]!.sessions['ROOM-C']).toBeDefined();
+      expect(fs.existsSync(ckptPath())).toBe(false);
+    });
   });
 });

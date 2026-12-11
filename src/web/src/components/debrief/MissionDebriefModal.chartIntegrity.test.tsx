@@ -141,8 +141,15 @@ const resultFor = (over: { baseline?: BranchSeriesPoint[]; summary?: Partial<Bra
   };
 };
 
-const toastNodes = (): Element[] =>
-  Array.from(document.querySelectorAll('#orbitdeck-toast-root [role="status"]'));
+/** Visible toast nodes — root children excluding the announcer live region
+ *  (#orbitdeck-toast-announcer), which alone carries role="status" post gap#6
+ *  and a `${message} (${seq})` text suffix (utils/toast.ts). Mirrors
+ *  MissionDebriefModal.test.tsx's toastNodes helper. */
+const toastNodes = (): Element[] => {
+  const root = document.getElementById('orbitdeck-toast-root');
+  if (!root) return [];
+  return Array.from(root.children).filter((el) => el.id !== 'orbitdeck-toast-announcer');
+};
 const verdictLegend = (): string | null =>
   Array.from(document.querySelectorAll('legend'))
     .map((l) => (l.textContent ?? '').trim())

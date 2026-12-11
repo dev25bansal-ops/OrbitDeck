@@ -42,6 +42,16 @@ namespace OrbitDeck.SrdViewer
         private GUIStyle _valueStyle;
         private bool _stylesInitialized;
 
+        // Late-binding retry: FindControllers() runs once in Awake, but rigs/
+        // controllers created later in the load order are not in the scene yet
+        // at that point, so their slots stay null (and their buttons dead) for
+        // the whole session. While any slot is unresolved, Update() re-runs
+        // FindControllers() at most once per RetryIntervalSeconds; each lookup
+        // only fills a null slot, so a found controller is cached forever;
+        // once every slot is filled the retry block is skipped entirely.
+        private const float RetryIntervalSeconds = 0.5f;
+        private float _nextResolveAttemptTime;
+
         private void Awake()
         {
             FindControllers();
@@ -61,8 +71,27 @@ namespace OrbitDeck.SrdViewer
             if (cameraController == null) cameraController = Object.FindAnyObjectByType<SrdDesktopCameraController>();
         }
 
+        private bool ControllersResolved()
+        {
+            return satelliteRenderer != null
+                && simulator != null
+                && explodedController != null
+                && cinematicDirector != null
+                && replayRecorder != null
+                && callouts != null
+                && audioManager != null
+                && flightGauges != null
+                && cameraController != null;
+        }
+
         private void Update()
         {
+            if (!ControllersResolved() && Time.time >= _nextResolveAttemptTime)
+            {
+                FindControllers();
+                _nextResolveAttemptTime = Time.time + RetryIntervalSeconds;
+            }
+
             if (Input.GetKeyDown(KeyCode.F1))
             {
                 showHelpCard = !showHelpCard;

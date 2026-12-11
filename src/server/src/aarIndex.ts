@@ -235,22 +235,35 @@ export function pageIndexedAars(
     const where = ownerOperatorId ? 'WHERE owner = ?' : '';
     const args: (string | number)[] = ownerOperatorId ? [ownerOperatorId] : [];
     const totalRow = db.prepare(`SELECT COUNT(*) AS n FROM aar ${where}`).get(...args) as { n: number };
-    const window = db
-      .prepare('SELECT id, stored_at, owner, json FROM aar ORDER BY stored_at DESC, rowid DESC LIMIT ? OFFSET ?')
-      .all(Math.max(0, limit + Math.max(0, offset)), 0) as Array<{
+    // Walk newest-first in chunks, mirroring the file scan exactly: skip
+    // `offset` RAW rows (malformed-at-insert excluded already — the index
+    // only holds parseable records), then owner-filter, then materialise up
+    // to `limit` — and stop. The walk must NOT be capped at `limit + offset`
+    // rows upfront: rows the filter drops still count toward the raw offset
+    // window, so a pre-filter cap starves sparse owners (F3 regression H3:
+    // file a2,a0 vs index a2 for limit 2 / offset 2 / owner op-a).
+    const safeLimit = Math.max(0, limit);
+    const safeOffset = Math.max(0, offset);
+    const stmt = db.prepare('SELECT id, stored_at, owner, json FROM aar ORDER BY stored_at DESC, rowid DESC LIMIT ? OFFSET ?');
+    const rows: AarIndexRow[] = [];
+    const CHUNK = 512;
+    let fetched = 0;
+    let seen = 0;
+    while (rows.length < safeLimit) {
+      const chunk = stmt.all(CHUNK, fetched) as Array<{
         id: string; stored_at: string; owner: string | null; json: string;
       }>;
-    // Skip `offset` RAW rows (malformed-at-insert excluded already — the index
-    // only holds parseable records), then owner-filter, then materialise up to
-    // `limit` — the same order of operations as the file scan.
-    const rows = window
-      .slice(Math.max(0, offset))
-      .filter((r) => !ownerOperatorId || r.owner === ownerOperatorId)
-      .slice(0, Math.max(0, limit));
-    return {
-      rows: rows.map((r) => ({ id: r.id, storedAt: r.stored_at, ownerOperatorId: r.owner, json: r.json })),
-      total: totalRow.n,
-    };
+      if (chunk.length === 0) break;
+      fetched += chunk.length;
+      for (const r of chunk) {
+        if (seen++ < safeOffset) continue;
+        if (ownerOperatorId && r.owner !== ownerOperatorId) continue;
+        rows.push({ id: r.id, storedAt: r.stored_at, ownerOperatorId: r.owner, json: r.json });
+        if (rows.length >= safeLimit) break;
+      }
+      if (chunk.length < CHUNK) break;
+    }
+    return { rows, total: totalRow.n };
   } catch {
     return { rows: [], total: 0 };
   }
@@ -335,6 +348,39 @@ export function trimIndexToCap(keep: number): number {
         SELECT id FROM aar ORDER BY stored_at DESC, rowid DESC LIMIT ?
       )
     `).run(limit);
+    return Number(result.changes ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Heal a divergent index: delete every row whose id is absent from the
+ * authoritative scan's id set, so a ghost row (left behind when byte
+ * compaction dropped its record from the JSONL while the count trim kept it)
+ * cannot make the count-equality proof fail on every future read forever.
+ *
+ * `keepIds` is the scan's distinct record-id set: the caller has just taken
+ * the authoritative file scan, so a row outside that set is provably not in
+ * the log. Returns the number of rows removed. Same degradation contract as
+ * every other export here — no open handle (or any failure) is a quiet 0, the
+ * JSONL stays authoritative, and a failed purge simply leaves the next read
+ * to rescan the file.
+ *
+ * The caller runs this inside the same synchronous step as the scan's
+ * count/proof check — SQLite calls are synchronous, so no append can land
+ * between the scan and the purge inside one healed read.
+ */
+export function deleteAarRowsAbsentFromIds(keepIds: ReadonlySet<string>): number {
+  if (!db || keepIds.size === 0) return 0;
+  try {
+    const ids = (db.prepare('SELECT id FROM aar').all() as Array<{ id: string }>)
+      .map((r) => r.id)
+      .filter((id) => !keepIds.has(id));
+    if (ids.length === 0) return 0;
+    const result = db.prepare(
+      `DELETE FROM aar WHERE id IN (${ids.map(() => '?').join(', ')})`,
+    ).run(...ids);
     return Number(result.changes ?? 0);
   } catch {
     return 0;

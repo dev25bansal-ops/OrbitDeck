@@ -11,6 +11,15 @@ import { perf01VendorDynamicImport } from './scripts/vite-plugin-perf01-vendor-d
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Subpath-portable production build (future HF Spaces/subpath demo): relative
+  // asset URLs so dist/ works mounted under any prefix, while root serving is
+  // byte-for-byte unaffected ('./assets/...' resolves identically at '/').
+  // Vite resolves base './' to './' ONLY for the client build; dev and vitest
+  // resolve it to '/', so import.meta.env.BASE_URL stays '/' there and the
+  // Playwright dev server on localhost:5173 is unchanged (Vite 8.2.2
+  // resolveConfig: `base === "./" ? !isBuild ? "/" : "./"`). Do not "fix" this
+  // to '/' or an absolute subpath — relative is the whole point.
+  base: './',
   // ENH-10: the shared twin-event contract package (src/shared) is imported by
   // both the web app and the server; alias it so bundler + vitest resolution
   // works uniformly from any depth (server consumes it via relative path).
@@ -36,7 +45,20 @@ export default defineConfig({
     // A15/D01: fail fast when 5173 is taken instead of silently drifting to
     // 5174 — the Playwright webServer (reuseExistingServer) and baseURL pin 5173.
     strictPort: true,
-    host: true,
+    // Loopback-only (was host: true / 0.0.0.0): nothing consumes the dev
+    // server over the LAN. The Browser preview pane (Claude.exe) and
+    // Playwright (baseURL + webServer.url in playwright.config.ts, and
+    // `reuseExistingServer` which probes localhost:5173) all connect via
+    // localhost; .claude/launch.json pins no host either. Verified
+    // 2026-12-10: with host: '127.0.0.1' the app shell and a lazy chunk
+    // (Satellite3DViewerR3F.tsx) serve 200 on 127.0.0.1 while the LAN
+    // address (172.20.168.188:5173) refuses connections. Note this binds
+    // IPv4 loopback only: `localhost` still resolves (to ::1 first on
+    // this machine) and Vite/Node happy-eyeballs falls back to 127.0.0.1.
+    // HMR over the preview pane's ::1 connection is unaffected.
+    // To expose on the LAN for a phone/tablet, override per-run with
+    // `vite --host` — do not re-widen the committed default.
+    host: '127.0.0.1',
     fs: {
       // M-11 (scoped): the only outside-root reads are the shared package
       // (src/shared, via the @shared alias above), the archival scenario
@@ -44,8 +66,8 @@ export default defineConfig({
       // MLAnomalyMonitorModal import of src/models/ml/mlMetadataHonesty.
       // The old allow list climbed five levels to the repo root, exposing
       // every file in the checkout to ?raw / fs serving; these three
-      // directories are the actual vault-equivalent needs. host stays true
-      // (the Browser preview pane binds the dev server on the LAN address).
+      // directories are the actual vault-equivalent needs. (host is
+      // loopback-only — see the server.host comment above.)
       //
       // The '.' entry is load-bearing: an explicit allow list REPLACES
       // Vite's default (root + workspace roots), it does not extend it.
@@ -134,9 +156,19 @@ export default defineConfig({
     },
   },
   // L-2 fix: document why satellite.js is excluded from pre-bundle
-  // satellite.js ships 200KB UMD (base-release/index.js + pthreads-release) vs 3.1KB ESM entry.
-  // Excluding prevents Vite from pulling WASM/pthreads UMD into optimizeDeps, keeps treeshakable ESM path
-  // and avoids "node:module"/"node:worker_threads" externalize warnings (see vite build log).
+  // Corrected 2026-12-10 against npm/jsDelivr metadata (7.1.0 installed /
+  // 7.2.0 latest): there is NO UMD build — the package is ESM-only
+  // ("type": "module", ESM WASM wrappers). The ESM entry is 782B (7.1.0) /
+  // 834B (7.2.0) and is only a re-export barrel; the imported JS behind it
+  // is ≈167KB unminified. The WASM payloads are lazily dynamic-imported and
+  // not paid by the pure-JS path: base WASM ≈127KB single-thread, pthreads
+  // WASM ≈285KB. What remains true of the original rationale: the ESM entry
+  // exists, the WASM payloads lazy-load, and excluding prevents Vite from
+  // pulling the package into optimizeDeps (and avoids the "node:module" /
+  // "node:worker_threads" externalize warnings in the build log); together
+  // with `worker: { format: 'es' }` above this is the correct ESM posture.
+  // The exclude is in ACTIVE use: src/sim/orbitPropagator.ts imports
+  // satellite.js.
   optimizeDeps: { exclude: ['satellite.js'] },
   // @ts-ignore — vitest `test` prop extends Vite UserConfig at runtime (needs vitest/config types)
   test: {
@@ -147,7 +179,7 @@ export default defineConfig({
     // (fleet MCC packages place their suites next to the module they test,
     // e.g. src/state/missionClock.test.ts). Additive — tests/unit is unchanged.
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
-    // W59/ISS-22: raise the per-test budget from vitest's 5 s default.
+    // W59/ISS-22 (2026-09-18): raise the per-test budget from vitest's 5 s default.
     //
     // Observed, reproducibly: running this suite alongside the server suite (the
     // way a developer runs both, and the way a loaded CI runner does) stretched a
@@ -161,33 +193,103 @@ export default defineConfig({
     //
     // None of those assertions is wall-clock dependent — they check hashes,
     // finiteness, log output and physics values — so a timeout here is always the
-    // budget and never the subject. 20 s is ~10x the slowest baseline measured
-    // (2.3 s) while still turning a genuine hang red well before the 15-minute
-    // CI job limit.
+    // budget and never the subject.
+    //
+    // 2026-12-10 retightening (was 20 s): per-test durations measured from the
+    // JSON reporter across src/components/mcc under load: p50 0.13 s, p99
+    // 2.7 s, max 8.5 s (MissionTimeline.component cold-frame regression —
+    // 4.8 s isolated, transiently 8.5 s when sibling agents saturate the box).
+    // Every documented casualty above passes at 10 s (branchSimulator's
+    // eclipse case measured 3.4 s under load; tsCppParity's slowest test
+    // 1.4 s). 10 s testTimeout now sits above the measured loaded max while
+    // still turning a genuine hang red well before the 15-minute CI limit.
+    // 5 s was tried first and is NOT safe: the slowest measured test exceeds
+    // it under load (8.5 s > 5 s), independent of any assertion.
+    //
+    // KNOWN RESIDUAL at 10 s (2026-12-10, named not chased): under sustained
+    // multi-agent box saturation, src/sim/fallbackOrbitModel.test.ts:155
+    // ('longitude stays inside [0, 360)...', 20k ticks with a per-tick expect)
+    // measured 11.3 s and timed out at 10 s, vs 2.9 s at 20 s in the same
+    // session; and the twinStore.boot / twinStoreHooks.stability beforeEach
+    // dynamic-import hooks transiently exceeded 10 s under the same load
+    // (both pass in ~3-7 s batches). Its sibling 20k-tick test at :142
+    // already carries an explicit 60 s for exactly this class.
+    // :155 now carries its own explicit 60 s per-test budget (same sibling
+    // class; 11.3 s saturated worst), so it no longer relies on the blanket.
+    // The suite's own per-file timeouts (60-90 s in
+    // fallbackOrbitModel) are untouched by this change.
     //
     // This is a load budget, deliberately not a per-file pile of overrides: the
     // alternative — patching each file as it fails — is how a suite ends up with
-    // arbitrary numbers nobody can justify.
-    testTimeout: 20_000,
-    // Same load sensitivity applies to beforeEach/afterEach (hookTimeout is a
-    // SEPARATE budget from testTimeout; vitest defaults it to 10 s). The W59
-    // stability audit's beforeEach dynamically imports the whole store graph
-    // through the mocked react facade, which under a cold transform cache or a
-    // loaded CI runner exceeds 10 s and fails the file on TIMEOUT, not logic.
-    // Raising it to the same 20 s as testTimeout keeps a genuine hang red well
-    // before the 15-minute CI limit while ignoring load, not assertions.
-    hookTimeout: 20_000,
+    // arbitrary numbers nobody can justify. Tests that legitimately exceed
+    // 10 s of simulation keep explicit per-test timeouts (e.g.
+    // src/sim/fallbackOrbitModel.test.ts at 60–90 s).
+    testTimeout: 10_000,
+    // Hook budget (separate from testTimeout; vitest defaults it to 10 s). The
+    // W59 stability audit's beforeEach dynamically imports the whole store
+    // graph through the mocked react facade (twinStoreHooks.stability.test.tsx
+    // :97-103) — measured 2026-12-10: clears at 10 s under load, TIMES OUT at
+    // 5 s. The old comment's "exceeds 10 s under cold cache" was not
+    // reproducible today, but 5 s provably is too small, and a hook timeout
+    // fails the whole file before any assertion runs. 10 s is therefore both
+    // the measured floor and vitest's default; the 20 s raise is withdrawn.
+    hookTimeout: 10_000,
     coverage: {
       provider: 'v8',
       // Task #21 (Wave 40): 'json-summary' lets tools/generate_health.cjs read
       // real measured coverage into docs/continuous-build/health.json — prose
       // docs link that file instead of restating numbers that then rot.
       reporter: ['text', 'html', 'json-summary'],
+      reportOnFailure: true,
+      // Complete denominator (reviewer finding): without `include`, Vitest
+      // 4.1.11 counts only files LOADED during the run — a source file no
+      // suite exercises end-to-end (e.g. src/App.tsx: 8.69% lines, 10/115,
+      // measured in the last full run) is invisible at 0% instead of
+      // failing the gate. `include` makes every src/ file count, loaded or
+      // not; `exclude` drops test suites, type-only declarations, and
+      // tests/** — loaded helpers there match `src/` via Vitest's
+      // contains-match and would otherwise enter the denominator.
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts', '**/tests/**'],
       // D-14: thresholds are a REAL CI gate now (web job runs test:coverage).
       // Measured 2026-09-21: lines 68.37 % / branches 58.98 % — the aspirational
       // 70/60 never passed, so the floor is set just below measured; any
       // regression below it fails CI instead of silently drifting.
-      thresholds: { lines: 68, branches: 58 },
+      //
+      // Per-directory floors (2026-12-10): the global gate alone lets a
+      // critical directory rot while the aggregate stays green, so sim/,
+      // state/ and services/ each carry their own aggregate floor (Vitest
+      // evaluates glob keys over the matching files' combined coverage; the
+      // top-level lines/branches remain the all-files gate on top). sim/ and
+      // state/ floors sit ~3 points below the values measured 2026-12-10 by a
+      // coverage run scoped to the three directories (thresholds zeroed for
+      // the measurement): sim/ lines 83.45 % / branches 71.28 % → 80/68,
+      // state/ 86.87 % / 76.08 % → 84/73.
+      //
+      // services/ 80/65 (was 48/33): the old floor was a colocated-only
+      // artifact — measured 2026-12-10 over a scoped run it read 51.30 %
+      // lines / 36.41 % branches, but that scope excluded the tests/unit
+      // suites that exercise most service modules. Targeted union runs
+      // (tests/unit + colocated suites) weight services at ≈85.8 % lines /
+      // 72.2 % branches (lower bounds), consistent with the Dec 2 full-run
+      // global 87.97/77.76 in docs/continuous-build/health.json — and
+      // aarPersist.ts coverage landed after that measurement, raising the
+      // true figure further. So 48/33 passed by ~38 points and guarded
+      // nothing. Do NOT "fix" this back down from a colocated-only scoped
+      // run; the union number is the real one. 80/65 keeps honest headroom
+      // below measured reality (~6–7 pts, wider than sim/'s ~3 because the
+      // composition of the union — which suites run in CI — is the thing
+      // that can shift): the floor catches regression, it must not flake on
+      // suite composition. Raise it only when a fresh full-run measurement
+      // clears the new number; a floor above measured reality is a broken
+      // gate, not a goal.
+      thresholds: {
+        lines: 68,
+        branches: 58,
+        'src/sim/**': { lines: 80, branches: 68 },
+        'src/state/**': { lines: 84, branches: 73 },
+        'src/services/**': { lines: 80, branches: 65 },
+      },
     },
   },
 })

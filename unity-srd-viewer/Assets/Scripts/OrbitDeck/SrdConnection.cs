@@ -72,6 +72,8 @@ namespace OrbitDeck.SrdViewer
     public class SrdConnectionConfig
     {
         // Base URL of the OrbitDeck server, e.g. "http://192.168.1.10:4000".
+        // Resolution order at connect time (SrdConnection.ResolveServerBaseUrl):
+        // ORBITDECK_SERVER_URL env var > this serialized value > built-in default.
         public string serverBaseUrl = "http://localhost:4000";
         public string roomId = "room-1";
         public string spacecraftId = ""; // optional; one of the server's ALLOWED_SPACECRAFT_IDS
@@ -109,6 +111,7 @@ namespace OrbitDeck.SrdViewer
         private bool _disposed;
 
         private string _token;
+        private string _resolvedBaseUrl;     // set at each DoConnect; names the endpoint in failure logs
         private double _reconnectAtUtcMs;       // next reconnect attempt
         private int _reconnectDelayMs = 1000;   // grows x2, capped at 5000
         private bool _roomJoined;
@@ -130,6 +133,20 @@ namespace OrbitDeck.SrdViewer
         // ------------------------------------------------------------------
 
         public void Configure(SrdConnectionConfig c) { if (c != null) config = c; }
+
+        // Endpoint resolution, read at connect time so an operator can point a
+        // built player at the server host without a scene edit:
+        //   1. ORBITDECK_SERVER_URL env var (trimmed; whitespace-only ignored)
+        //   2. the serialized config value (scene/prefab/bootstrap)
+        //   3. built-in default below (only when the serialized value is empty)
+        public static string ResolveServerBaseUrl(string configured)
+        {
+            string env = null;
+            try { env = Environment.GetEnvironmentVariable("ORBITDECK_SERVER_URL"); } catch { env = null; }
+            if (!string.IsNullOrWhiteSpace(env)) return env.Trim().TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim().TrimEnd('/');
+            return "http://localhost:4000";
+        }
 
         public void StartConnection()
         {
@@ -159,13 +176,15 @@ namespace OrbitDeck.SrdViewer
             SetState(_state == SrdConnState.Reconnecting ? SrdConnState.Reconnecting : SrdConnState.Connecting);
             _hs = Handshake.AwaitingEngineOpen;
             _roomJoined = false;
-            SetStatus("Minting trainee token…");
+            _resolvedBaseUrl = ResolveServerBaseUrl(config.serverBaseUrl);
+            SetStatus("Minting trainee token from " + _resolvedBaseUrl + "…");
 
             // 1. Mint a trainee token. F4/F19: poll the UnityWebRequest op with
             //    `yield return null` + a Stopwatch deadline instead of the bare
             //    `while (!op.isDone) yield return op` (no bound) — the same
             //    pattern is used for the WS connect below (replacing `.Wait()`).
-            var mint = new UnityWebRequest(config.serverBaseUrl.TrimEnd('/') + "/api/auth/token", "POST");
+            string mintUrl = _resolvedBaseUrl + "/api/auth/token";
+            var mint = new UnityWebRequest(mintUrl, "POST");
             mint.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{\"role\":\"trainee\"}"));
             mint.downloadHandler = new DownloadHandlerBuffer();
             mint.SetRequestHeader("Content-Type", "application/json");
@@ -176,14 +195,23 @@ namespace OrbitDeck.SrdViewer
             if (myGen != _connectGeneration) yield break; // F5: abandoned while minting
             if (!mintOp.isDone)
             {
-                SetStatus("Token mint timed out (" + MINT_TIMEOUT_MS + " ms).");
+                // No HTTP response within the bound: host unreachable, wrong
+                // port, or TLS rejected before any response. Name the endpoint
+                // so a localhost default on a separate display PC is obvious.
+                SetStatus("Token mint timed out (" + MINT_TIMEOUT_MS + " ms) against " + mintUrl +
+                    " — server unreachable or TLS rejected; check ORBITDECK_SERVER_URL / scene serverBaseUrl.");
                 AbortMint(mint);
                 if (IsCurrentConnect(myGen)) { TearDownTransport(); ScheduleReconnect("mint timeout"); }
                 yield break;
             }
             if (mint.result != UnityWebRequest.Result.Success)
             {
-                SetStatus("Token mint failed: HTTP " + mint.responseCode + " — " + mint.downloadHandler.text);
+                // mint.error carries the transport detail UnityWebRequest
+                // knows (DNS failure, connection refused, TLS/cert errors);
+                // responseCode 0 means no HTTP response was ever received.
+                SetStatus("Token mint failed against " + mintUrl + ": HTTP " + mint.responseCode +
+                    (mint.responseCode == 0 ? " (no HTTP response)" : "") +
+                    " — " + mint.error + " — " + mint.downloadHandler.text);
                 if (IsCurrentConnect(myGen)) ScheduleReconnect("mint HTTP " + mint.responseCode);
                 yield break;
             }
@@ -194,7 +222,7 @@ namespace OrbitDeck.SrdViewer
             }
             catch (Exception e)
             {
-                SetStatus("Token mint: unparseable response (" + e.Message + ")");
+                SetStatus("Token mint: unparseable response from " + mintUrl + " (" + e.Message + ")");
                 if (IsCurrentConnect(myGen)) ScheduleReconnect("bad mint json");
                 yield break;
             }
@@ -202,7 +230,7 @@ namespace OrbitDeck.SrdViewer
             // 2. Open the Engine.IO websocket. F19: poll the ConnectAsync Task
             //    with `yield return null` + a stopwatch instead of
             //    `task.Wait(10000)` (which blocked the main thread for up to 10 s).
-            string wsUrl = config.serverBaseUrl.TrimEnd('/')
+            string wsUrl = _resolvedBaseUrl
                 .Replace("http://", "ws://").Replace("https://", "wss://")
                 + "/socket.io/?EIO=4&transport=websocket";
             SetStatus("Opening WebSocket…");
@@ -211,19 +239,35 @@ namespace OrbitDeck.SrdViewer
             _netBuffer.Length = 0;
             bool opened = false;
             Task connectTask = null;
+            string wsFailDetail = null; // inner exception type/message from the connect attempt, for diagnosis
             var wsSw = Stopwatch.StartNew();
             try { connectTask = _ws.ConnectAsync(new Uri(wsUrl), CancellationToken.None); }
-            catch { connectTask = null; }
+            catch (Exception e) { wsFailDetail = e.GetType().Name + ": " + e.Message; }
             if (connectTask != null)
             {
                 while (!connectTask.IsCompleted && wsSw.ElapsedMilliseconds < 10000)
                     yield return null;
                 if (connectTask.IsCompletedSuccessfully && _ws.State == WebSocketState.Open) opened = true;
+                else if (connectTask.IsFaulted && connectTask.Exception != null)
+                {
+                    // Walk to the innermost cause so a TLS/cert rejection
+                    // (AuthenticationException chain) is named, not hidden
+                    // behind the aggregate. No validation callback is added —
+                    // that is a deliberate security decision, out of scope here.
+                    var inner = connectTask.Exception;
+                    while (inner.InnerException != null && inner.InnerException is AggregateException) inner = inner.InnerException;
+                    var cause = inner.InnerException ?? inner;
+                    wsFailDetail = cause.GetType().Name + ": " + cause.Message;
+                }
+                else if (!connectTask.IsCompleted)
+                    wsFailDetail = "connect timed out after 10 s";
             }
             if (myGen != _connectGeneration) { if (_ws != null) { try { _ws.Abort(); } catch { } } yield break; } // F5: abandoned while connecting — abort only our own socket
             if (!opened)
             {
-                SetStatus("WebSocket connect failed.");
+                SetStatus("WebSocket connect failed (" + wsUrl + ")" +
+                    (!string.IsNullOrEmpty(wsFailDetail) ? " — " + wsFailDetail : "") +
+                    ". Showing simulated telemetry until the live server connects; check ORBITDECK_SERVER_URL / scene serverBaseUrl.");
                 TearDownTransport();
                 ScheduleReconnect("ws connect");
                 yield break;
@@ -600,7 +644,14 @@ namespace OrbitDeck.SrdViewer
         private void SetStatus(string s)
         {
             OnStatus?.Invoke(s);
+            // Failure-class statuses also get a Unity warning so they are
+            // greppable in the player log even when nobody is watching the HUD.
+            // This is the simulator-yield channel: OnStatus drives the HUD
+            // alarmText in SrdViewerBootstrap, and the yield log below names
+            // the endpoint the same way.
             UnityEngine.Debug.Log("[SrdConnection] " + s);
+            if (s.Contains("failed") || s.Contains("timed out") || s.Contains("unparseable") || s.Contains("rejected"))
+                UnityEngine.Debug.LogWarning("[SrdConnection] " + s);
         }
 
         private void OnDestroy()

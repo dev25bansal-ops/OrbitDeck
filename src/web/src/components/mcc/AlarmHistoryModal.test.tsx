@@ -143,14 +143,191 @@ describe('AlarmHistoryModal — keyboard-reachable history scroll region (K3R-51
     expect((region.getAttribute('aria-label') ?? '').length).toBeGreaterThan(0);
   });
 
+  it('gap #2: the programmatic-focus backdrop carries a visible focus ring, not a bare outline suppression', () => {
+    seed([alarm({ id: 'A-1' })]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const backdrop = screen.getByTestId('alarm-history-modal');
+    expect(backdrop.getAttribute('role')).toBe('dialog');
+    expect(backdrop.tabIndex).toBe(-1);
+    // WCAG 2.4.7: focus:outline-none alone leaves the operator with NO focus
+    // indication on the element the dialog focuses on open. The ring keeps
+    // the suppression honest — visible on keyboard focus, identical inline
+    // class vocabulary to the scroll region below.
+    expect(backdrop.classList.contains('focus-visible:ring-2')).toBe(true);
+    expect(backdrop.classList.contains('focus-visible:ring-inset')).toBe(true);
+    expect(backdrop.classList.contains('focus-visible:ring-mcc-info')).toBe(true);
+    expect(backdrop.classList.contains('focus:outline-none')).toBe(true);
+  });
+
   it('the element made focusable is the one that scrolls the timeline', () => {
     seed([alarm({ id: 'A-1', title: 'Bus undervoltage' })]);
     render(<AlarmHistoryModal onClose={() => {}} />);
     const region = scrollRegion();
     expect(region.classList.contains('overflow-y-auto')).toBe(true);
+    // WCAG 2.4.11: 48px scroll-padding-top clears the ≈45px sticky thead, so
+    // keyboard scroll/focus into the region is not hidden beneath it.
+    expect(region.classList.contains('scroll-pt-12')).toBe(true);
     expect(region.tabIndex).toBe(0);
     expect(region.querySelector('table')).not.toBeNull();
     expect(screen.getAllByTestId('alarm-history-row').length).toBe(1);
+  });
+});
+
+/**
+ * Step-5 evidence pack: stamped ack/clear transitions render their T+ time
+ * and the ack latency (acknowledgedAt − raisedAt) in parentheses; unstamped
+ * transitions stay an honest '—' with no latency. Epoch = earliest raise
+ * (BASE here), so BASE+35_000 renders T+00:00:35 and latency (+00:00:35).
+ */
+describe('AlarmHistoryModal — ack/clear stamps render (step 5)', () => {
+  it('a stamped ACK shows its T+ time and the latency in parentheses', () => {
+    seed([
+      alarm({
+        id: 'A-ACK',
+        title: 'Stamped alarm',
+        acknowledged: true,
+        acknowledgedAt: BASE + 35_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const row = screen.getByTestId('alarm-history-row');
+    const text = row.textContent ?? '';
+    expect(text).toContain('T+00:00:35 ACK');
+    expect(text).toContain('(+00:00:35)');
+  });
+
+  it('a stamped CLEAR shows its T+ time', () => {
+    seed([
+      alarm({
+        id: 'A-CLR',
+        title: 'Cleared alarm',
+        acknowledged: true,
+        acknowledgedAt: BASE + 35_000,
+        cleared: true,
+        clearedAt: BASE + 90_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const row = screen.getByTestId('alarm-history-row');
+    const text = row.textContent ?? '';
+    expect(text).toContain('T+00:01:30 CLEAR');
+  });
+
+  it('an acked alarm WITHOUT stamps renders honest — and no fabricated latency', () => {
+    seed([alarm({ id: 'A-OLD', title: 'Legacy alarm', acknowledged: true, cleared: true })]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const row = screen.getByTestId('alarm-history-row');
+    const text = row.textContent ?? '';
+    expect(text).toContain('— ACK');
+    expect(text).toContain('— CLEAR');
+    expect(text).not.toContain('(+');
+  });
+
+  it('step-5 fix (1): a re-raised alarm renders TWO rows — fresh ACTIVE row bare, retained CLEARED row with old stamps', () => {
+    // One newest-first twin batch: fresh raise unshifted ahead of the retained
+    // cleared entry under the same id. Pre-fix the two merged into one entry
+    // that rendered the OLD ack/clear against the new raise and counted the
+    // fresh alarm as cleared (active 0 / cleared 1).
+    seed([
+      alarm({ id: 'A-RR', title: 'Re-raised alarm', timestamp: BASE + 20_000 }),
+      alarm({
+        id: 'A-RR',
+        title: 'Re-raised alarm',
+        acknowledged: true,
+        acknowledgedAt: BASE + 5_000,
+        cleared: true,
+        clearedAt: BASE + 8_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const rows = screen.getAllByTestId('alarm-history-row');
+    expect(rows.length).toBe(2);
+    const [oldRow, newRow] = rows.map((r) => r.textContent ?? '');
+    expect(oldRow).toContain('T+00:00:05 ACK (+00:00:05)');
+    expect(oldRow).toContain('T+00:00:08 CLEAR');
+    expect(newRow).toContain('T+00:00:20 RAISED');
+    expect(newRow).not.toContain('ACK');
+    expect(newRow).not.toContain('CLEAR');
+    expect(newRow).not.toContain('(+');
+    expect(screen.getByText('Active alarms').parentElement?.textContent).toContain('1');
+    expect(screen.getByText('Cleared alarms').parentElement?.textContent).toContain('1');
+  });
+
+  it('step-5 fix (2): second-lifecycle ACK latency is measured from ITS raise — re-raise20/ack26 renders (+00:00:06)', () => {
+    // Pre-fix the cell subtracted entry.raisedMs (the FIRST-ever raise, BASE),
+    // rendering (+00:00:26) for an alarm raised 6 s earlier in its second
+    // lifecycle.
+    seed([
+      alarm({
+        id: 'A-RR2',
+        title: 'Second lifecycle ack',
+        timestamp: BASE + 20_000,
+        acknowledged: true,
+        acknowledgedAt: BASE + 26_000,
+      }),
+      alarm({
+        id: 'A-RR2',
+        title: 'Second lifecycle ack',
+        acknowledged: true,
+        acknowledgedAt: BASE + 5_000,
+        cleared: true,
+        clearedAt: BASE + 8_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const rows = screen.getAllByTestId('alarm-history-row');
+    expect(rows.length).toBe(2);
+    const [oldRow, newRow] = rows.map((r) => r.textContent ?? '');
+    expect(oldRow).toContain('(+00:00:05)');
+    expect(newRow).toContain('T+00:00:26 ACK (+00:00:06)');
+    expect(newRow).not.toContain('(+00:00:26)');
+  });
+
+  it('step-5 fix (4): an ACK stamp BEFORE its raise renders no latency parenthetical (never fabricated instant-ack)', () => {
+    // Pre-fix `formatTransitionTime(ev.atMs - entry.raisedMs, 0)` went through
+    // tPlusSeconds' clamp and rendered (+00:00:00) — an instant-ack the data
+    // never recorded. A negative delta means the stamps disagree (clock
+    // skew / replay), so the latency must be suppressed entirely.
+    seed([
+      alarm({
+        id: 'A-NEG',
+        title: 'Clock-skewed alarm',
+        acknowledged: true,
+        acknowledgedAt: BASE - 10_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const row = screen.getByTestId('alarm-history-row');
+    const text = row.textContent ?? '';
+    expect(text).not.toContain('(+00:00:00)');
+    expect(text).not.toContain('(+');
+  });
+
+  it('finding 5: an ACK/CLEAR stamp earlier than the epoch renders —, never a clamped T+00:00:00', () => {
+    // A stamp before the epoch (earliest raise) is clock skew: tPlusSeconds
+    // clamps the negative delta to 0, so the pre-fix cell FABRICATED
+    // T+00:00:00 for a transition the data places before mission start. The
+    // latency parenthetical was already suppressed for negative deltas
+    // (fix (4) above); the time cell itself must be honest too.
+    seed([
+      alarm({
+        id: 'A-SKEW',
+        title: 'Skewed stamps',
+        acknowledged: true,
+        acknowledgedAt: BASE - 10_000,
+        cleared: true,
+        clearedAt: BASE - 5_000,
+      }),
+    ]);
+    render(<AlarmHistoryModal onClose={() => {}} />);
+    const row = screen.getByTestId('alarm-history-row');
+    const text = row.textContent ?? '';
+    expect(text).toContain('T+00:00:00 RAISED');
+    expect(text).toContain('— ACK');
+    expect(text).toContain('— CLEAR');
+    expect(text).not.toContain('T+00:00:00 ACK');
+    expect(text).not.toContain('T+00:00:00 CLEAR');
+    expect(text).not.toContain('(+');
   });
 });
 

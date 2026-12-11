@@ -33,7 +33,13 @@
  */
 import type { SatelliteState } from '../types/satellite';
 import type { StripSample } from '../types/channels';
-import { getPanelExtractor } from '../data/channelResolver';
+import {
+  getActiveProfile,
+  getChannelCatalog,
+  getPanelExtractor,
+  getProfileRevision,
+  isChannelTelemetered,
+} from '../data/channelResolver';
 
 // ── configuration ────────────────────────────────────────────────────────────
 
@@ -97,6 +103,71 @@ export function toggleChannel(
     return { selected: [...selected], rejected: true };
   }
   return { selected: [...selected, id], rejected: false };
+}
+
+/**
+ * T1 (catalog enumeration): the chip set the trend recorder may offer under
+ * the ACTIVE channel catalog (profile or bundled).
+ *
+ * Rule: `TREND_CHANNEL_IDS ∩ catalog` (in TREND order — the pre-profile
+ * default) followed, ONLY under an active profile, by profile-only ids in
+ * CATALOG order, and ONLY when telemetered. A dark custom (declared, no
+ * extractor) records nothing forever, so offering it in a picker would be a
+ * chip that can never draw — excluded by design. The profile-only append is
+ * gated on `profileActive` because the BUNDLED catalog carries 18 further
+ * telemetered channels (35 ids, 32 telemetered) that were never trend
+ * chips: appending under no-profile would grow the default picker from 10
+ * to 32 chips, breaking the byte-for-byte default. With no profile the
+ * bundled catalog is a superset of TREND_CHANNEL_IDS, so the derived set IS
+ * TREND_CHANNEL_IDS (see the D30 pins).
+ *
+ * Ring lifecycle (ring-union): chips and rings are the same derived set.
+ * `TrendRecorder` keeps a ring for every id in this derivation under the
+ * active catalog — TREND_CHANNEL_IDS always, plus telemetered profile-only
+ * ids while a profile is active — created lazily on profile revision and
+ * NEVER destroyed on a later swap (a recording in flight survives a profile
+ * change; see `TrendRecorder.unionRingsForCatalog`).
+ */
+export function deriveTrendChannelIds(
+  catalog: readonly { readonly id: string }[],
+  isTelemetered: (id: string) => boolean,
+  profileActive: boolean,
+): string[] {
+  const catalogIds = new Set(catalog.map((def) => def.id));
+  const survivors = TREND_CHANNEL_IDS.filter((id) => catalogIds.has(id));
+  if (!profileActive) return survivors;
+  const trendIds = new Set<string>(TREND_CHANNEL_IDS);
+  const profileOnly = catalog
+    .map((def) => def.id)
+    .filter((id) => !trendIds.has(id) && isTelemetered(id));
+  return [...survivors, ...profileOnly];
+}
+
+/**
+ * T1: the selection the panel actually renders under the derived chip set.
+ *
+ * Ids absent from the derived set (their channel does not exist on the
+ * active spacecraft) are pruned. If the PRIMARY (last element) was pruned,
+ * the primary falls back to the FIRST derived id — promoted to last (the
+ * primary position) if it somehow survives as a secondary — so a profile
+ * swap can never strand the panel on the NO HISTORY face for a channel
+ * this spacecraft does not have. An empty derived set yields an empty
+ * selection (the panel's existing empty state). Pure: never mutates.
+ */
+export function effectiveTrendSelection(
+  selected: readonly string[],
+  derived: readonly string[],
+): string[] {
+  const derivedSet = new Set(derived);
+  const survivors = selected.filter((id) => derivedSet.has(id));
+  const primary = selected[selected.length - 1];
+  if (primary !== undefined && derivedSet.has(primary)) return survivors;
+  const fallback = derived[0];
+  if (fallback === undefined) return survivors;
+  if (survivors.includes(fallback)) {
+    return [...survivors.filter((id) => id !== fallback), fallback];
+  }
+  return [...survivors, fallback];
 }
 
 /**
@@ -203,6 +274,31 @@ export function createTrendRings(): TrendRings {
 }
 
 /**
+ * Ring-union on profile revision: ensure a ring exists for every id in
+ * `channelIds` and return the (possibly widened) ring set. Pure over the
+ * passed map: existing rings keep identity AND data — the function only
+ * APPENDS a fresh empty ring for a missing id, never replaces or deletes
+ * one — so a recording in flight survives a profile swap untouched.
+ *
+ * Bound: the widened set grows by at most |channelIds| — under an active
+ * profile that is ≤ the profile's declared channel count. Each ring is two
+ * pre-allocated Float64Arrays (1800 × 8 B × 2 ≈ 29 KB), so even a profile
+ * declaring a few hundred telemetered channels costs a few MB, and rings
+ * are created only for ids already offered as chips (the derived set), so
+ * dark customs never allocate.
+ */
+export function unionTrendRings(
+  rings: TrendRings,
+  channelIds: readonly string[],
+): Record<string, TrendRing> {
+  const mutable = rings as Record<string, TrendRing>;
+  for (const id of channelIds) {
+    if (!mutable[id]) mutable[id] = new TrendRing();
+  }
+  return mutable;
+}
+
+/**
  * Fold one 1 Hz history frame into the rings: every recorded channel with a
  * finite extractable value pushes `{tMs: state.timestamp, value}` in O(1);
  * channels with a null/NaN value are left untouched. Eviction past
@@ -216,6 +312,14 @@ export function createTrendRings(): TrendRings {
  * mutation and is exactly what caused the 7.8 MB/min GC churn; the live
  * recorder and its tests now rely on append semantics instead.
  *
+ * Ring-union: the fold walks `Object.keys(rings)`, NOT the static
+ * TREND_CHANNEL_IDS — under an active profile the recorder's ring set also
+ * carries rings for telemetered profile-only ids (see `TrendRecorder`'s
+ * revision-gated union), and a ring with no extractor resolves to null and
+ * is skipped untouched, so the bundled default folds exactly the static
+ * ten. The pure-core callers (`createTrendRings` + `ingest`) therefore
+ * keep byte-identical default behaviour.
+ *
  * W59 (state audit): the RETURN VALUE is UNCHANGED — still the same map, for
  * every existing caller. Whether anything was appended is instead read from
  * the per-ring WRITE counts (`TrendRing.writes`) by the recorder's publish
@@ -224,7 +328,7 @@ export function createTrendRings(): TrendRings {
  */
 export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
   const tMs = state.timestamp;
-  for (const id of TREND_CHANNEL_IDS) {
+  for (const id of Object.keys(rings)) {
     const ring = rings[id];
     if (!ring) continue;
     const extract = extractFor(id);
@@ -253,7 +357,7 @@ export function ingest(rings: TrendRings, state: SatelliteState): TrendRings {
  */
 function totalWrites(rings: TrendRings): number {
   let total = 0;
-  for (const id of TREND_CHANNEL_IDS) {
+  for (const id of Object.keys(rings)) {
     const ring = rings[id];
     if (ring) total += ring.writes;
   }
@@ -331,6 +435,16 @@ interface TrendSubscription {
  */
 export class TrendRecorder {
   private rings: TrendRings = createTrendRings();
+  /**
+   * Last profile revision this recorder has unioned rings for (`null` =
+   * never synced). The union runs lazily at the top of `ingestSnapshot` —
+   * the ONE feed entry point — rather than inside a change listener, so a
+   * profile activated while the feed is detached still grows its rings on
+   * the next frame, and the constructor never reads the resolver singleton
+   * (module purity holds: nothing touches twinStore at import, and the
+   * revision counter is a plain number read).
+   */
+  private lastUnionRevision: number | null = null;
   private lastFrameTs: number | null = null;
   /** Last-seen history array reference (MINOR-7 new-run detection). */
   private lastHistory: readonly { state: SatelliteState }[] | null = null;
@@ -351,6 +465,7 @@ export class TrendRecorder {
 
   /** Feed entry: dedupe + append + notify. Safe to call at any rate. */
   ingestSnapshot = (snap: TrendFeedSnapshot): void => {
+    this.unionRingsForCatalog();
     let changed = false;
     if (snap.isLive !== this.recording) {
       this.recording = snap.isLive;
@@ -411,10 +526,48 @@ export class TrendRecorder {
     }
   };
 
+  /**
+   * Ring-union on profile revision — the ring half of T1's chip derivation.
+   *
+   * Chips are derived in the panel (`deriveTrendChannelIds` over the active
+   * catalog: TREND survivors in TREND order, then telemetered profile-only
+   * ids appended ONLY under an active profile). Rings must cover that same
+   * derived set or an appended id's chip would sit on NO HISTORY forever —
+   * which is exactly the state T1 shipped and named as its follow-up. This
+   * method runs the SAME derivation against the resolver singleton and
+   * appends a fresh ring for any derived id that lacks one.
+   *
+   * Append-only, by contract:
+   *  - existing rings keep identity and data — a profile swap mid-record
+   *    never drops or clears a ring (recordings in flight survive);
+   *  - under NO profile the derivation returns the TREND survivors, every
+   *    one of which already has a ring from `createTrendRings`, so the
+   *    union is a no-op and bundled-default behaviour is byte-identical;
+   *  - gated on the resolver's profile revision so the steady-state 10 Hz
+   *    feed pays one integer compare per notification, and the derivation
+   *    itself runs only when a profile actually changed.
+   *
+   * Import-cycle note: this reaches the cache key `ingest`/`getPanelExtractor`
+   * already walks (`getProfileRevision` is a counter read on the same
+   * singleton the fold samples through) — no new edge into twinStore, and
+   * the lazy-sync shape keeps the recorder usable detached or not attached.
+   */
+  private unionRingsForCatalog = (): void => {
+    const revision = getProfileRevision();
+    if (revision === this.lastUnionRevision) return;
+    this.lastUnionRevision = revision;
+    const derived = deriveTrendChannelIds(
+      getChannelCatalog(),
+      isChannelTelemetered,
+      getActiveProfile() !== null,
+    );
+    unionTrendRings(this.rings, derived);
+  };
+
   /** Clear every ring (+ re-arm the dedupe anchor). True if data was lost. */
   private clearRings = (): boolean => {
     let had = false;
-    for (const id of TREND_CHANNEL_IDS) {
+    for (const id of Object.keys(this.rings)) {
       const ring = this.rings[id];
       if (ring && ring.count > 0) {
         ring.clear();
@@ -522,7 +675,7 @@ export class TrendRecorder {
 
   /** Clear all rings + dedupe/run-detect state (mission restart / manual re-arm). */
   reset = (): void => {
-    for (const id of TREND_CHANNEL_IDS) this.rings[id]?.clear();
+    for (const id of Object.keys(this.rings)) this.rings[id]?.clear();
     this.lastFrameTs = null;
     this.lastHistory = null;
     this.version += 1;

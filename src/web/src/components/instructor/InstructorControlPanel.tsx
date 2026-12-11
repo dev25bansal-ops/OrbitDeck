@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
 import { FDIRScenario } from '../../types/satellite';
 // FEAT-1: `Zap` (Payload Overcurrent) removed — that fault type has no physicsEngine
 // handler (healthPenaltyForFault returns 0), so the button only faked a critical alarm.
@@ -7,7 +7,12 @@ import {
   Zap, Antenna, Thermometer, X,
 } from 'lucide-react';
 import { FOD_THRESHOLDS } from '@shared/fodThresholds';
-import { getActiveFaultSelection } from '../../data/channelResolver';
+import {
+  getActiveFaultSelection,
+  getProfileRevision,
+  subscribeProfileChanged,
+} from '../../data/channelResolver';
+import { profileFaultDefaultIntensity } from '../../scenarios/faultRouting';
 
 /**
  * NEW-FOD-ICP: the EPS button advertised `Triggers battery short >55°C`. 55 was the
@@ -82,19 +87,50 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
   onOpenAuthoringStudio,
   onClose,
 }) => {
-  const [intensity, setIntensity] = useState(1.0);
+  // G2: subscribe to profile changes (the ConsoleLayout StripTile pattern). Boot
+  // renders with the bundled catalog and swaps the active profile in when the
+  // fetch settles; a bare render-time read of `getActiveFaultSelection()` below
+  // would never re-run, so a profile settling under a mounted deck left the
+  // fault list (and the default intensity) stale until the next unrelated
+  // render. The revision is this subscription's snapshot.
+  useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
 
-  // G2 discoverability half (same split as MultiplayerRoomModal:190-200, whose
-  // comment names it): the deck offers only the faults the ACTIVE PROFILE admits.
-  // Null selection — the bundled catalog, i.e. the default build — means the FULL
-  // set and must keep showing every button; `null` is "no profile", never "all
-  // disabled" (channelResolver.ts:72-86). The handler is still the enforcement
-  // half: faultSelectionProblem refuses an out-of-profile fault with a named
-  // diagnostic, so this filter decides what is ADVERTISED, not what is allowed.
+  // The shared severity slider is NEUTRAL until the instructor touches it:
+  // null = "no manual edit yet", so the effective value is the ACTIVE
+  // PROFILE's per-fault default for whichever fault is about to be injected
+  // (`faults.defaults`, via `profileFaultDefaultIntensity`), falling back to
+  // the neutral 1.0 under bundled resolution or when the profile declares no
+  // default for that fault. A manual edit (`manualIntensity`) is the user's
+  // own choice and is NEVER clobbered by a later profile event — only the
+  // DEFAULT behind the slider moves when the profile settles. The slider
+  // itself is the edit path, so null-ing it back is not offered.
+  const [manualIntensity, setManualIntensity] = useState<number | null>(null);
+  const sliderIntensityFor = (fault: string): number =>
+    manualIntensity ?? profileFaultDefaultIntensity(fault) ?? 1.0;
+  const setIntensity = (value: number): void => setManualIntensity(value);
+
+  // G2 discoverability half (same split as MultiplayerRoomModal): `admitsFault` is presentational
+  // only — it decides what is ADVERTISED, not allowed. Null (bundled catalog) means the full set,
+  // never "all disabled". This panel's `onInjectManualFault` handler only forwards to the store;
+  // enforcement now lives at the twinStore.injectFault choke point, where `faultSelectionProblem`
+  // (`scenarios/faultRouting.ts`) gates injection before any transport/ledger/journal mutation —
+  // also covering boot, multiplayer receivers, and campaign.
   const activeFaultSelection = getActiveFaultSelection();
   const admitsFault = (fault: string): boolean =>
     activeFaultSelection === null ||
     (activeFaultSelection.enabled as readonly string[]).includes(fault);
+
+  // The slider's neutral position (before any manual edit) is the profile
+  // default for the FIRST fault the deck currently offers — RW2_BEARING_DEGRADATION
+  // under bundled resolution, the sole admitted fault once a profile restricts
+  // the deck. Anchoring it to a fault the profile no longer offers would park
+  // the slider on the neutral 1.0 while the one injectable fault carries a
+  // different default. Buttons still resolve per-fault via sliderIntensityFor.
+  const neutralFault =
+    (['RW2_BEARING_DEGRADATION', 'BATTERY_CELL2_THERMAL_RUNAWAY', 'STAR_TRACKER_LOCK_LOSS', 'PROPULSION_OVERPRESSURE', 'COMMS_LINK_LOSS', 'POWER_RAIL_FAILURE', 'SENSOR_RAIL_DROPOUT'] as const).find(
+      (f) => admitsFault(f),
+    ) ?? 'RW2_BEARING_DEGRADATION';
+  const intensity = sliderIntensityFor(neutralFault);
 
   return (
     <div
@@ -125,7 +161,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close"
+              aria-label="Close instructor deck"
               className="od-icon-button shrink-0"
             >
               <X className="size-5" aria-hidden="true" />
@@ -223,7 +259,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('RW2_BEARING_DEGRADATION') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', intensity)}
+              onClick={() => onInjectManualFault('RW2_BEARING_DEGRADATION', sliderIntensityFor('RW2_BEARING_DEGRADATION'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -239,7 +275,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('BATTERY_CELL2_THERMAL_RUNAWAY') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', intensity)}
+              onClick={() => onInjectManualFault('BATTERY_CELL2_THERMAL_RUNAWAY', sliderIntensityFor('BATTERY_CELL2_THERMAL_RUNAWAY'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -255,7 +291,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('STAR_TRACKER_LOCK_LOSS') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', intensity)}
+              onClick={() => onInjectManualFault('STAR_TRACKER_LOCK_LOSS', sliderIntensityFor('STAR_TRACKER_LOCK_LOSS'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -277,7 +313,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('PROPULSION_OVERPRESSURE') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', intensity)}
+              onClick={() => onInjectManualFault('PROPULSION_OVERPRESSURE', sliderIntensityFor('PROPULSION_OVERPRESSURE'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -293,7 +329,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('COMMS_LINK_LOSS') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('COMMS_LINK_LOSS', intensity)}
+              onClick={() => onInjectManualFault('COMMS_LINK_LOSS', sliderIntensityFor('COMMS_LINK_LOSS'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -309,7 +345,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('POWER_RAIL_FAILURE') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', intensity)}
+              onClick={() => onInjectManualFault('POWER_RAIL_FAILURE', sliderIntensityFor('POWER_RAIL_FAILURE'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-critical/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">
@@ -325,7 +361,7 @@ export const InstructorControlPanel: React.FC<InstructorControlPanelProps> = ({
             {admitsFault('SENSOR_RAIL_DROPOUT') && (
             <button
               type="button"
-              onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', intensity)}
+              onClick={() => onInjectManualFault('SENSOR_RAIL_DROPOUT', sliderIntensityFor('SENSOR_RAIL_DROPOUT'))}
               className="min-w-0 rounded-md p-3 bg-mcc-void/50 hover:bg-mcc-panel2 border border-mcc-line hover:border-mcc-caution/50 text-left transition group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
             >
               <div className="flex items-center gap-2 text-mcc-text font-semibold">

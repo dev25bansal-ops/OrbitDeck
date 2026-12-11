@@ -25,7 +25,7 @@ import {
 } from 'recharts';
 import { getRoomScopedApiToken, getJoinedRoomId } from '../../services/socketService';
 import { verifyJournalChain, verifySignedJournal, type RoomJournal, type JournalEvent } from '@shared/missionJournal';
-import { DialogShell } from '../layout/ModalChrome';
+import { DialogHeader, DialogShell } from '../layout/ModalChrome';
 
 const JWK_IMPORT = (key: { kty?: string; n?: string; e?: string; alg?: string; use?: string }): JsonWebKey => ({
   ...key,
@@ -352,35 +352,48 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
     return cache.rows;
   }, [mirrors, safeFrame]);
 
-  // P2: binary-search upper-bound on the (time-ordered) event journal —
-  // count = first event with ts > playhead, then slice once.
+  // P2: binary-search upper-bound on the event journal, keyed on SEQ — the
+  // journal's one true order (a single shared per-room counter, the order
+  // the verifier seals). `ts`/`wallClockMs` are hashed payload fields with
+  // no monotonicity guarantee: a gateway clock step-back makes later
+  // entries carry SMALLER wall times, and a wall-time cut then returns a
+  // non-prefix (future-seq events leak in early; already-shown markers
+  // vanish while scrubbing forward). `ev.seq <= current.seq` is always a
+  // true prefix. seq is monotonic in `journal.events` (verifier-enforced),
+  // so the binary search is sound in seq space.
   const eventsUpToNow = React.useMemo(() => {
     const evs = journal?.events ?? EMPTY_EVENTS;
     if (!current) return EMPTY_EVENTS;
-    const upto = current.wallClockMs;
+    const uptoSeq = current.seq;
     let lo = 0;
     let hi = evs.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       const ev = evs[mid];
-      if (ev && ev.ts <= upto) lo = mid + 1;
+      if (ev && ev.seq <= uptoSeq) lo = mid + 1;
       else hi = mid;
     }
     return lo === evs.length ? evs : evs.slice(0, lo);
   }, [journal, current]);
 
-  // W62 (perf): precomputed O(1) anchor lookup — previously `mirrors.find(m => m.wallClockMs >= e.ts)`
-  // ran inside every event's ReferenceLine render, i.e. O(n*m) per draw. Now a single
-  // O(n) build + binary search per event. `mirrors` is time-ordered by construction.
+  // W62 (perf): precomputed O(1) anchor lookup — previously
+  // `mirrors.find(...)` ran inside every event's ReferenceLine render, i.e.
+  // O(n*m) per draw. Now a single O(n) build + binary search per event,
+  // keyed on SEQ (monotonic in `mirrors` by the same shared counter). The
+  // old wallClockMs search assumed time-ordered mirrors "by construction" —
+  // false under a clock step, which put the marker at the wrong
+  // mission-time anchor. Semantics preserved: an event anchors at the
+  // mission `t` of the first mirror sampled at/after it (clamped to the
+  // first sample before the window, last sample after it).
   const anchorIndex = React.useMemo(() => {
-    const arr = mirrors.map((m) => m.wallClockMs);
-    return (ts: number): number | undefined => {
+    const arr = mirrors.map((m) => m.seq);
+    return (seq: number): number | undefined => {
       let lo = 0;
       let hi = arr.length - 1;
       let found: number | undefined;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
-        if (arr[mid] >= ts) { found = mid; hi = mid - 1; }
+        if (arr[mid] >= seq) { found = mid; hi = mid - 1; }
         else lo = mid + 1;
       }
       return found !== undefined ? mirrors[found]?.t : mirrors[mirrors.length - 1]?.t;
@@ -389,16 +402,21 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
 
   return (
     <DialogShell size="lg" className="flex max-h-[92dvh] flex-col overflow-hidden">
-        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
-          <div className="min-w-0 space-y-1">
-            <p className="evidence-kicker">Room recordings</p>
-            <h2 className="evidence-heading">Mission theater</h2>
-            <p className="text-sm text-mcc-dim">Replay journaled events and 1 Hz mirror samples from the room gateway.</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close mission theater" className="od-icon-button shrink-0">
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </header>
+        <DialogHeader
+          paddingX="7"
+          title={(
+            <div className="min-w-0 space-y-1">
+              <p className="evidence-kicker">Room recordings</p>
+              <h2 className="evidence-heading">Mission theater</h2>
+              <p className="text-sm text-mcc-dim">Replay journaled events and 1 Hz mirror samples from the room gateway.</p>
+            </div>
+          )}
+          actions={(
+            <button type="button" onClick={onClose} aria-label="Close mission theater" className="od-icon-button shrink-0">
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          )}
+        />
         <div className="evidence-body space-y-5">
           <div className="grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <label className="grid min-w-0 gap-1 font-semibold text-mcc-dim">
@@ -511,7 +529,7 @@ export const MissionTheaterModal: React.FC<TheaterProps> = ({ onClose, initialRo
                           // precedes hosting) anchor at the first sample's t; events
                           // after the last sample anchor at the last. Without this,
                           // ReferenceLine x={undefined} silently drops the marker.
-                          const anchorT = anchorIndex(e.ts);
+                          const anchorT = anchorIndex(e.seq);
                           if (typeof anchorT !== 'number') return null;
                           return (
                             <ReferenceLine

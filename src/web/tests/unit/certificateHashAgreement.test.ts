@@ -45,6 +45,7 @@ import { toPersistedAarBody } from '../../src/services/aarPersist';
 // record, certNumberArg)) with node:crypto. Importing the shared module here (the
 // way the client does) is the shared-implementation path the server uses too.
 import { buildCertificateHashInput as buildServerHashInput } from '@shared/aarCanonicalization';
+import type { MissionEventSnapshot } from '../../src/types/satellite';
 
 /** The server's computeCertificateHash, replicated with node:crypto exactly. */
 function serverComputeCertificateHash(record: Record<string, unknown>, certNumber?: unknown): string {
@@ -167,5 +168,299 @@ describe('certificate hash agreement: PDF == signed export == stored record', ()
     expect(serverComputeCertificateHash(storedBare)).toBe(
       serverComputeCertificateHash({ ...historicalBody, ownerOperatorId: 'FC-AAR-TRAINEE' }),
     );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Evidence pack step 7 — MARKER-GATED signing of the step-2/3/4 fields.
+//
+// The preservation guarantee under test: WITHOUT certificateHashV2:true the
+// canonical bytes are identical to the pre-step-7 form for EVERY record
+// shape — including records bearing step-2 identity fields, step-4 timings,
+// and a journal snapshot — so live re-verification of stored records keeps
+// matching their issued digests. WITH the marker, each newly-signed field is
+// covered (tamper changes the digest), the journal is covered only as its
+// redacted projection, and empty stepCompletions collapse to absent.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const STEP2_FIELDS = {
+  profileId: 'cubesat-1',
+  profileSchemaVersion: 1,
+  spacecraftModelId: 'sm-cubesat',
+  scenarioPackId: 'pack-42',
+  scenarioSourceHash: 'a'.repeat(64),
+} as const;
+
+function journalEvent(over: Partial<MissionEventSnapshot> = {}): MissionEventSnapshot {
+  return {
+    seq: 7,
+    kind: 'inject',
+    atMissionTimeSeconds: 12.5,
+    wallClockMs: 1_700_000_000_000,
+    label: 'RW2 bearing fault',
+    faultType: 'RW2_BEARING',
+    intensity: 0.6,
+    injectParams: { severity: 2 },
+    parameters: { source: 'panel' },
+    ...over,
+  };
+}
+
+describe('evidence step 7: legacy invariance (no marker, byte-identical)', () => {
+  it('no marker: step-2/3/4 fields present hash EXACTLY like the same record without them', () => {
+    // THE preservation guarantee, as digest equality (not just absence of the
+    // new keys): a stored step-2/3/4 record re-verifies under the new builder.
+    const bare = fullRecord();
+    const withStep234 = fullRecord({
+      ...STEP2_FIELDS,
+      stepCompletions: [
+        { id: 'detect', seconds: 21 },
+        { id: 'isolate', seconds: 40 },
+      ],
+      rejectedCommands: 2,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    expect(serverComputeCertificateHash(withStep234)).toBe(serverComputeCertificateHash(bare));
+  });
+
+  it('marker false (or any non-true value) behaves exactly like absent', () => {
+    const bare = fullRecord();
+    const falseMarker = fullRecord({
+      certificateHashV2: false,
+      ...STEP2_FIELDS,
+      rejectedCommands: 9,
+      stepCompletions: [{ id: 'detect', seconds: 1 }],
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    expect(serverComputeCertificateHash(falseMarker)).toBe(serverComputeCertificateHash(bare));
+    const truthyString = { ...falseMarker, certificateHashV2: 'yes' } as unknown as AARRecord;
+    expect(serverComputeCertificateHash(truthyString)).toBe(serverComputeCertificateHash(bare));
+  });
+
+  it('legacy canonical bytes end at the seniorBaselineComparison tail (no new keys leak)', () => {
+    const withStep234 = fullRecord({
+      ...STEP2_FIELDS,
+      rejectedCommands: 3,
+      stepCompletions: [{ id: 'detect', seconds: 5 }],
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    const input = buildServerHashInput(withStep234);
+    expect(input).not.toContain('certificateHashV2');
+    expect(input).not.toContain('profileId');
+    expect(input).not.toContain('journalSnapshot');
+    expect(input).not.toContain('stepCompletions');
+    expect(input).not.toContain('rejectedCommands');
+    // Ends with the W59 tail — the exact historical ending (the baseline is
+    // the last key and its closing brace closes the document).
+    expect(input.endsWith('}}')).toBe(true);
+  });
+});
+
+describe('evidence step 7: marker opts in (fields covered, tamper-sensitive)', () => {
+  it('marker on + step-2/3/4 fields absent: only the marker key is added', () => {
+    const bare = fullRecord();
+    const marked = fullRecord({ certificateHashV2: true });
+    const input = buildServerHashInput(marked);
+    expect(input).toContain('"certificateHashV2":true');
+    expect(input).not.toContain('"profileId"');
+    expect(input).not.toContain('"stepCompletions"');
+    expect(input).not.toContain('"journalSnapshot"');
+    // ... and the digest moved (the marker itself is signed bytes).
+    expect(serverComputeCertificateHash(marked)).not.toBe(serverComputeCertificateHash(bare));
+  });
+
+  it('TAMPER: removing the marker after signing changes the digest', () => {
+    const marked = fullRecord({ certificateHashV2: true, ...STEP2_FIELDS });
+    const stripped = { ...marked } as Record<string, unknown>;
+    delete stripped.certificateHashV2;
+    expect(serverComputeCertificateHash(stripped as AARRecord)).not.toBe(serverComputeCertificateHash(marked));
+  });
+
+  it('TAMPER per field: each newly-signed field changes the digest when altered', () => {
+    const marked = fullRecord({
+      certificateHashV2: true,
+      ...STEP2_FIELDS,
+      stepCompletions: [
+        { id: 'detect', seconds: 21 },
+        { id: 'isolate', seconds: 40 },
+      ],
+      rejectedCommands: 2,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    const base = serverComputeCertificateHash(marked);
+
+    const tampers: Array<[string, AARRecord]> = [
+      ['profileId', fullRecord({ ...STEP2_FIELDS, profileId: 'other-profile', certificateHashV2: true, rejectedCommands: 2, stepCompletions: marked.stepCompletions, journalSnapshot: marked.journalSnapshot })],
+      ['spacecraftModelId', { ...marked, spacecraftModelId: 'sm-other' }],
+      ['scenarioPackId', { ...marked, scenarioPackId: 'pack-99' }],
+      ['scenarioSourceHash', { ...marked, scenarioSourceHash: 'b'.repeat(64) }],
+      ['profileSchemaVersion', { ...marked, profileSchemaVersion: 2 }],
+      ['rejectedCommands', { ...marked, rejectedCommands: 3 }],
+      ['stepCompletions.seconds', { ...marked, stepCompletions: [{ id: 'detect', seconds: 22 }, { id: 'isolate', seconds: 40 }] }],
+      ['journalSnapshot wrapper', { ...marked, journalSnapshot: { version: 1 as const, truncated: true, omittedCount: 1, events: marked.journalSnapshot!.events } }],
+      ['journalSnapshot event seq', { ...marked, journalSnapshot: { version: 1 as const, truncated: false, omittedCount: 0, events: [journalEvent({ seq: 8 })] } }],
+      ['journalSnapshot event kind', { ...marked, journalSnapshot: { version: 1 as const, truncated: false, omittedCount: 0, events: [journalEvent({ kind: 'command', faultType: undefined, commandName: 'SWITCH_MODE' })] } }],
+    ];
+
+    for (const [name, record] of tampers) {
+      expect(serverComputeCertificateHash(record), `tamper: ${name}`).not.toBe(base);
+    }
+  });
+
+  it('[] stepCompletions under the marker == absent stepCompletions', () => {
+    const withEmpty = fullRecord({ certificateHashV2: true, ...STEP2_FIELDS, stepCompletions: [] });
+    const absent = fullRecord({ certificateHashV2: true, ...STEP2_FIELDS });
+    expect(serverComputeCertificateHash(withEmpty)).toBe(serverComputeCertificateHash(absent));
+    expect(buildServerHashInput(withEmpty)).not.toContain('stepCompletions');
+  });
+
+  it('nested key-shuffle is invariant; array reorder is sensitive', () => {
+    const a = fullRecord({
+      certificateHashV2: true,
+      stepCompletions: [
+        { id: 'detect', seconds: 21 },
+        { id: 'isolate', seconds: 40 },
+      ],
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent(), journalEvent({ seq: 9, kind: 'command', faultType: undefined, commandName: 'SAFE_MODE' })] },
+    });
+    // Same content, keys shuffled at every depth (objects would embed
+    // undefined for absent optionals — JSON.stringify drops them both ways).
+    const shuffled = {
+      ...a,
+      stepCompletions: a.stepCompletions!.map((s) => ({ seconds: s.seconds, id: s.id })),
+      journalSnapshot: {
+        events: a.journalSnapshot!.events.map((e) => ({
+          commandName: e.commandName,
+          faultType: e.faultType,
+          intensity: e.intensity,
+          injectParams: e.injectParams ? { severity: e.injectParams.severity } : undefined,
+          atMissionTimeSeconds: e.atMissionTimeSeconds,
+          kind: e.kind,
+          seq: e.seq,
+        })),
+        omittedCount: 0,
+        truncated: false,
+        version: 1 as const,
+      },
+    } as AARRecord;
+    expect(serverComputeCertificateHash(shuffled)).toBe(serverComputeCertificateHash(a));
+
+    // Reordering the EVENTS array is a content change (arrays are ordered).
+    const reorderedEvents = {
+      ...a,
+      journalSnapshot: { version: 1 as const, truncated: false, omittedCount: 0, events: [...a.journalSnapshot!.events].reverse() },
+    };
+    expect(serverComputeCertificateHash(reorderedEvents)).not.toBe(serverComputeCertificateHash(a));
+
+    // Reordering stepCompletions is likewise content.
+    const reorderedSteps = { ...a, stepCompletions: [...a.stepCompletions!].reverse() };
+    expect(serverComputeCertificateHash(reorderedSteps)).not.toBe(serverComputeCertificateHash(a));
+  });
+
+  it('NaN/Infinity in a signed numeric field THROWS (normalize/canonicalDeep guard)', () => {
+    // profileSchemaVersion / rejectedCommands go through normalizeHashField;
+    // step seconds / journal mission times go through canonicalDeep. All
+    // throw rather than colliding with null under JSON.stringify.
+    expect(() =>
+      buildServerHashInput(fullRecord({ certificateHashV2: true, rejectedCommands: Number.NaN })),
+    ).toThrow(/non-finite/);
+    expect(() =>
+      buildServerHashInput(fullRecord({ certificateHashV2: true, profileSchemaVersion: Number.POSITIVE_INFINITY })),
+    ).toThrow(/non-finite/);
+    expect(() =>
+      buildServerHashInput(fullRecord({ certificateHashV2: true, stepCompletions: [{ id: 'detect', seconds: Number.NaN }] })),
+    ).toThrow(/non-finite/);
+    expect(() =>
+      buildServerHashInput(fullRecord({
+        certificateHashV2: true,
+        journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent({ atMissionTimeSeconds: Number.NaN })] },
+      })),
+    ).toThrow(/non-finite/);
+  });
+});
+
+describe('evidence step 7: redacted journal projection', () => {
+  it('wallClockMs / parameters / label changes do NOT move the digest', () => {
+    const marked = fullRecord({
+      certificateHashV2: true,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    const base = serverComputeCertificateHash(marked);
+
+    const redactedTwiddles: Array<[string, MissionEventSnapshot]> = [
+      ['wallClockMs', journalEvent({ wallClockMs: 123 })],
+      ['parameters value', journalEvent({ parameters: { source: 'someone-else', extra: [1, 2, 3] } })],
+      ['parameters absent', journalEvent({ parameters: undefined })],
+      ['label changed', journalEvent({ label: 'Operator FC-7 note' })],
+      ['label absent', journalEvent({ label: undefined })],
+    ];
+    for (const [name, event] of redactedTwiddles) {
+      const twiddled = { ...marked, journalSnapshot: { version: 1 as const, truncated: false, omittedCount: 0, events: [event] } };
+      expect(serverComputeCertificateHash(twiddled), `redacted: ${name}`).toBe(base);
+    }
+  });
+
+  it('seq / kind / faultType / intensity DO move the digest', () => {
+    const marked = fullRecord({
+      certificateHashV2: true,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    const base = serverComputeCertificateHash(marked);
+    const coveredTwiddles: Array<[string, MissionEventSnapshot]> = [
+      ['seq', journalEvent({ seq: 99 })],
+      ['kind', journalEvent({ kind: 'clear' })],
+      ['faultType', journalEvent({ faultType: 'RW1_BEARING' })],
+      ['faultType absent', journalEvent({ faultType: undefined })],
+      ['intensity', journalEvent({ intensity: 0.9 })],
+      ['injectParams', journalEvent({ injectParams: { severity: 3 } })],
+      ['atMissionTimeSeconds', journalEvent({ atMissionTimeSeconds: 13 })],
+    ];
+    for (const [name, event] of coveredTwiddles) {
+      const twiddled = { ...marked, journalSnapshot: { version: 1 as const, truncated: false, omittedCount: 0, events: [event] } };
+      expect(serverComputeCertificateHash(twiddled), `covered: ${name}`).not.toBe(base);
+    }
+  });
+
+  it('the canonical bytes visibly carry the redaction (no wallClockMs/parameters/label keys)', () => {
+    const marked = fullRecord({
+      certificateHashV2: true,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+    const input = buildServerHashInput(marked);
+    expect(input).toContain('"journalSnapshot"');
+    expect(input).not.toContain('wallClockMs');
+    expect(input).not.toContain('"parameters"');
+    expect(input).not.toContain('"label"');
+    // The covered skeleton is there.
+    expect(input).toContain('"faultType":"RW2_BEARING"');
+    expect(input).toContain('"seq":7');
+  });
+});
+
+describe('evidence step 7: end-to-end (projection POSTed == modal digest)', () => {
+  it('a marker-bearing record survives toPersistedAarBody and H1 == H2', async () => {
+    const record = fullRecord({
+      certificateHashV2: true,
+      ...STEP2_FIELDS,
+      stepCompletions: [{ id: 'detect', seconds: 21 }],
+      rejectedCommands: 2,
+      journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [journalEvent()] },
+    });
+
+    const h1 = await computeClientHash(buildCertificateHashInput(record, record.certNumber));
+    expect(h1).not.toBeNull();
+
+    const body = toPersistedAarBody(record, 'rec-v2');
+    expect(body.certificateHashV2).toBe(true);
+    const storedRecord = { ...body, ownerOperatorId: 'FC-AAR-TRAINEE' };
+    const h2 = serverComputeCertificateHash(storedRecord);
+    expect(h2).toBe(h1);
+  });
+
+  it('a legacy record (no marker) still projects byte-identically — no certificateHashV2 key', () => {
+    const bare = fullRecord();
+    delete (bare as { certificateHashV2?: boolean }).certificateHashV2;
+    const body = toPersistedAarBody(bare, 'rec-legacy-v2');
+    expect('certificateHashV2' in body).toBe(false);
   });
 });

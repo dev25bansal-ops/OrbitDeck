@@ -86,27 +86,34 @@
 #
 # THE FRESH-CLONE-1 KEYS GUARD (the blocker the .env alone does NOT solve)
 # -------------------------------------------------------------------------
-# src/server/keys/jwt_public.pem is COMMITTED, but src/server/keys/jwt_private.pem
-# is GITIGNORED (.gitignore:68 `keys/`). A fresh CI checkout therefore has a
-# HALF key-pair: hasPublicFile=true, hasPrivateFile=false. server.ts:152 then runs:
+# NEITHER half of the RS256 key pair is committed: src/server/keys/jwt_public.pem
+# is gitignored exactly like jwt_private.pem (root .gitignore `*.pem` + `keys/`;
+# only README.md / rotate-keys.sh / .gitignore in that directory are tracked).
+# CI and deploys mint per-run keypairs instead (ci.yml `openssl genpkey` per
+# audit job); this workflow mints none and runs HS256 on the synthetic
+# JWT_SECRET. A fresh checkout is therefore already BALANCED-ABSENT — both
+# halves missing — so the half-pair guard cannot fire. The Prepare step below
+# still balances the pair defensively: if a public key somehow IS present on
+# the runner (e.g. restored from a cache), the guard (auth.ts:119)
 #
 #     if (hasPrivateFile !== hasPublicFile && !isTest) process.exit(1);
 #
-# and the harness FORCES NODE_ENV=development in its child (harness.mjs:345), so
-# isTest=false (logger.ts:16) and the guard fires -> process.exit(1) at import,
-# BEFORE the listener starts (the listener is server.ts:4308, gated `if (!isTest)`
-# at 4289). The harness's waitServerReady (60 s) times out and it exits 2.
+# would fire at import, because the harness FORCES NODE_ENV=development in its
+# child (harness.mjs:345), so isTest=false (logger.ts:16) — the server exits
+# before the listener starts, and the harness's waitServerReady (60 s) times
+# out and it exits 2.
 #
-# A .env value cannot fix this: the guard is filesystem-based (fs.existsSync) and
-# fires before env-key loading, and you cannot set isTest=true (that also disables
-# the listener, server.ts:4289). The fix, from the workflow side, is to make the
-# pair BALANCED-ABSENT: delete the orphan jwt_public.pem before running. Then
-# hasPrivateFile===hasPublicFile===false -> `false !== false` -> no exit, and the
-# server takes the documented "neither file present -> dev default (unchanged)"
-# path (server.ts:131) running HS256 with our synthetic JWT_SECRET. The listener
-# still starts because isTest is false. The tracked public key is restored by the
-# "Restore" step via `git checkout --`. The CI checkout is throwaway, so this is
-# safe and never committed.
+# A .env value cannot fix that case: the guard is filesystem-based
+# (fs.existsSync) and fires before env-key loading, and you cannot set
+# isTest=true (that also disables the listener). The fix, from the workflow
+# side, is to keep the pair BALANCED-ABSENT: delete any orphan jwt_public.pem
+# before running. Then hasPrivateFile===hasPublicFile===false ->
+# `false !== false` -> no exit, and the server runs HS256 with our synthetic
+# JWT_SECRET. The listener still starts because isTest is false. On a normal
+# fresh checkout the key is already absent, so the Prepare step's delete is a
+# no-op and the "Restore" step's `git checkout --` is likewise a tolerated
+# no-op (the key is gitignored, not in HEAD). The CI checkout is throwaway,
+# so this is safe either way.
 #
 # NODE VERSION
 # ------------
@@ -250,16 +257,18 @@ jobs:
           fi
 
           # (2) Balance the JWT key pair so the FRESH-CLONE-1 guard
-          #     (server.ts:132-175, exit at :152) does not kill the server at
-          #     import. Fresh checkout => jwt_public.pem present (tracked),
-          #     jwt_private.pem absent (gitignored) => half pair => guard fires
-          #     because the tool forces NODE_ENV=development (isTest=false).
-          #     Removing the orphan public key makes BOTH absent => the guard's
+          #     (auth.ts:103-122, exit at :119) does not kill the server at
+          #     import. Neither half is committed (both gitignored), so a fresh
+          #     checkout is already balanced-absent; this delete is defensive,
+          #     for a runner where a public key somehow IS present (orphan
+          #     half => guard fires because the tool forces
+          #     NODE_ENV=development, isTest=false). Removing any orphan public
+          #     key makes BOTH absent => the guard's
           #     `hasPrivateFile !== hasPublicFile` is false => no exit, and the
-          #     server runs the documented HS256 dev-default (server.ts:131,
-          #     :201-210) with the synthetic JWT_SECRET. The listener still
-          #     starts (server.ts:4289 `if (!isTest)`). Restored by the "Restore"
-          #     step via git checkout.
+          #     server runs the HS256 dev-default with the synthetic JWT_SECRET.
+          #     The listener still starts (server.ts:4289 `if (!isTest)`).
+          #     Nothing is committed, so there is nothing to restore — the
+          #     "Restore" step's git checkout is a tolerated no-op.
           if [ -f src/server/keys/jwt_public.pem ]; then
             rm -f src/server/keys/jwt_public.pem
             echo "balanced key pair: removed orphan src/server/keys/jwt_public.pem (server now HS256 dev-default)"
@@ -309,16 +318,19 @@ jobs:
       # a tool step above failed, so a failing run cannot leave the synthetic .env
       # or the deleted key behind in the (throwaway) checkout. Best-effort — a
       # restore hiccup must not mask the real tool verdict, so no `set -e`.
-      - name: Restore — remove synthetic .env, restore tracked public key
+      - name: Restore — remove synthetic .env
         if: always()
         run: |
           rm -f src/server/.env
           echo "removed synthetic src/server/.env"
-          # Restore the tracked public key we removed to balance the pair.
+          # The public key is NOT committed (gitignored with the private half),
+          # so on a fresh checkout its absence is the normal state — there is
+          # nothing tracked to restore. The git checkout below is a tolerated
+          # no-op kept in case a stray key ever lands in HEAD.
           if ! git checkout -- src/server/keys/jwt_public.pem 2>/dev/null; then
-            echo "note: git checkout of keys/jwt_public.pem was a no-op (already in committed state or absent from HEAD)"
+            echo "note: git checkout of keys/jwt_public.pem was a no-op (key is gitignored and absent from HEAD, as expected)"
           else
-            echo "restored src/server/keys/jwt_public.pem to its committed state"
+            echo "restored src/server/keys/jwt_public.pem from HEAD"
           fi
           # Belt-and-suspenders: confirm the working tree has no SRD-gate residue
           # that could confuse a downstream step (informational only).

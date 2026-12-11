@@ -184,14 +184,14 @@ const minimalState = {
 
 describe('shared dialog semantics (bare-overlay modals)', () => {
   it('SimulinkModelViewerModal has one named dialog in the shared host', () => {
-    const title = 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture';
+    const title = 'Simulink & digital twin architecture';
     const { container } = render(<Modal title={title}><SimulinkModelViewerModal onClose={noop} /></Modal>);
     expectDialog(container, title);
     expect(screen.getByRole('dialog', { name: title })).toBeTruthy();
   });
 
   it('MLAnomalyMonitorModal has one named dialog in the shared host', () => {
-    const title = 'NASA Flight Data Trained Machine Learning Anomaly Detector';
+    const title = 'ML anomaly monitor';
     const ringBufferRef = { current: new TelemetryRingBuffer(600, 32) };
     const { container } = render(
       <Modal title={title}><MLAnomalyMonitorModal state={minimalState} ringBufferRef={ringBufferRef} onClose={noop} /></Modal>,
@@ -200,13 +200,13 @@ describe('shared dialog semantics (bare-overlay modals)', () => {
   });
 
   it('RealDataStreamingModal has one named dialog in the shared host', () => {
-    const title = 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets';
+    const title = 'Telemetry feeds and archives';
     const { container } = render(<Modal title={title}><RealDataStreamingModal onClose={noop} /></Modal>);
     expectDialog(container, title);
   });
 
   it('SpaceWeatherHUDModal has one named dialog in the shared host', () => {
-    const title = 'Space Weather & Orbital Radiation Environment (SWPC Feed)';
+    const title = 'Space weather and orbital environment';
     const { container } = render(<Modal title={title}><SpaceWeatherHUDModal state={minimalState} onClose={noop} /></Modal>);
     expectDialog(container, title);
   });

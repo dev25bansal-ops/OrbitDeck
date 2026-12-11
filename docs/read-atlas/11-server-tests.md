@@ -218,7 +218,7 @@ Atlas entries written: **103** (verified by diffing `git ls-files` against the `
 ### src/server/tests/commandVocabularyDepth.test.ts (137 lines) [tracked]
 - Purpose: D23 — depth coverage of the command vocabulary, with a count pin tracking deliberate promotions.
 - Contracts pinned: `FLIGHT_COMMANDS.length === 12` (history in comments: 8→9 EPS emergency shedding, →10 COMMS_REACQUIRE_SIGNAL, →11 EPS_RESTORE_BUS_SEGMENT, →12 EPS_CYCLE_SENSOR_RAIL); includes `EPS_ENABLE_EMERGENCY_SHEDDING`, `ADCS_SWITCH_SECONDARY_STAR_TRACKER`, `ADCS_SWITCH_WHEEL_SPARE`; SCREAMING_SNAKE_CASE, no duplicates, subsystem prefixes ADCS/EPS/PROPULSION/TELEMETRY present; `TRAINEE_ALLOWED_COMMANDS` ⊆ FLIGHT_COMMANDS, excludes wheel-spare, includes safe commands, no duplicates; `VOICE_COMMAND_PHRASES` has ≥2 non-empty, non-enum-name phrases per command, and `ADCS_ENTER_SAFE_HOLD` includes acoustic spelling `A D C S`.
-- Cross-refs: src/shared/commandVocabulary.ts; citations to `src/scenarios/eps/EPS-BAT-002.yaml:64`, `physicsEngine.ts:603`.
+- Cross-refs: src/shared/commandVocabulary.ts; citations to `src/scenarios/eps/EPS-BAT-002.yaml:63`, `physicsEngine.ts:1012`.
 - Observations: the count pin `toBe(12)` requires editing this file on every deliberate command addition — documented as intentional (it catches accidental changes) but is a maintenance tax and a merge-conflict magnet.
 
 ### src/server/tests/rooms.test.ts (140 lines) [tracked]

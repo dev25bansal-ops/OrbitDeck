@@ -19,7 +19,15 @@
  * os.tmpdir() and drive the scanners through the W56 test hooks (filePath +
  * bufferSize overrides, 64 B and 64 KiB) so chunk boundaries land inside
  * multi-byte sequences deterministically. Nothing is written into datasets/.
- * HTTP budget: 1 request (real channel_1 smoke test) — far below the limiter.
+ * HTTP budget: 2 requests (real channel_1 smoke test + synthesized-fixture
+ * route test) — far below the limiter.
+ *
+ * The route-level smoke test at the bottom runs against a SYNTHESIZED
+ * channel_1.csv bound as the repo root BEFORE import (the
+ * esaAdbReadFailure.test.ts pattern: telemetry.ts captures REPO_ROOT at
+ * module load, and GET /api/telemetry/esaadb/:channel resolves its channel
+ * path from it). It therefore executes in every checkout; a gated variant
+ * still exercises the real 378 MB corpus when present on a dev machine.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -39,8 +47,33 @@ if (fs.existsSync(path.join(KEYS_DIR, 'jwt_private.pem')) && fs.existsSync(path.
   process.env.JWT_PUBLIC_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_public.pem'), 'utf8');
 }
 
-// Repo-shipped dataset for the route-level smoke test (skip gracefully like
-// the other suites if a checkout omits it).
+// --- Synthesized fixture (NOT the real corpus; temp dir only) -----------
+// A small channel_1.csv under a temp repo root, bound BEFORE importing
+// server.ts (telemetry.ts captures REPO_ROOT at module load). The route
+// test below serves this fixture in every checkout; the real 378 MB corpus
+// variant stays gated. Shape mirrors the real file exactly: time,value
+// header + timestamp/value rows.
+const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-esaadb-index-'));
+process.env.ORBITDECK_REPO_ROOT = TMP_ROOT;
+const CHANNELS_DIR = path.join(TMP_ROOT, 'datasets', 'raw', 'esa_adb', 'csv', 'channels');
+fs.mkdirSync(CHANNELS_DIR, { recursive: true });
+const FIXTURE_CHANNEL_1 = path.join(CHANNELS_DIR, 'channel_1.csv');
+fs.writeFileSync(
+  FIXTURE_CHANNEL_1,
+  Buffer.from([
+    'time,value',
+    '2000-01-01 00:00:02.805,0.13791034',
+    '2000-01-01 00:01:32.805,0.13791035',
+    '2000-01-01 00:03:02.805,-0.25',
+    '2000-01-01 00:04:32.805,1.5',
+    '2000-01-01 00:06:02.805,0',
+    '2000-01-01 00:07:32.805,2.75',
+    '',
+  ].join('\n'), 'utf8'),
+);
+
+// Repo-shipped dataset for the route-level smoke test (skip gracefully if a
+// checkout omits it — the synthesized-fixture route test above always runs).
 const CHANNEL_1_CSV = path.resolve(__dirname, '../../../datasets/raw/esa_adb/csv/channels/channel_1.csv');
 const HAS_CHANNEL_1 = fs.existsSync(CHANNEL_1_CSV);
 
@@ -51,6 +84,7 @@ let esaAdbIndexCache: typeof mod.__test__.esaAdbIndexCache;
 let esaAdbIndexInFlight: typeof mod.__test__.esaAdbIndexInFlight;
 let request: typeof import('supertest').default;
 let app: import('express').Express;
+let telemetryRateLimiter: { clear?(): void } | undefined;
 
 const tmpFiles: string[] = [];
 const touchedChannels: string[] = [];
@@ -64,9 +98,14 @@ beforeAll(async () => {
   const supertestMod = await import('supertest');
   request = supertestMod.default;
   app = mod.__test__.app;
+  telemetryRateLimiter = (mod.__test__ as unknown as { telemetryRateLimiter?: typeof telemetryRateLimiter })
+    .telemetryRateLimiter;
 });
 
-afterAll(() => {
+afterAll(async () => {
+  const { closeAarIndex } = await import('../src/aarIndex.js');
+  closeAarIndex();
+  fs.rmSync(TMP_ROOT, { recursive: true, force: true });
   if (!esaAdbIndexCache) return;
   for (const ch of touchedChannels) {
     esaAdbIndexCache.delete(ch);
@@ -277,15 +316,28 @@ describe('W55 (PERF-01): async index build with in-flight dedup', () => {
     expect(esaAdbIndexCache.has(channel)).toBe(false);
   });
 
-  it.skipIf(!HAS_CHANNEL_1)('the real route awaits the async build and serves the documented shape', async () => {
-    // Exercises the await-wiring end-to-end: builds the real 378 MB channel_1
-    // index asynchronously (the old code stalled the event loop here) and
-    // still returns rows + pagination.
+  it('the route awaits the async build and serves the documented shape (synthesized fixture)', async () => {
+    // Exercises the await-wiring end-to-end against the synthesized
+    // channel_1.csv bound under the temp root above: builds the async index
+    // and still returns rows + pagination. Runs in every checkout (no gate).
+    telemetryRateLimiter?.clear?.();
     const res = await request(app).get('/api/telemetry/esaadb/channel_1?limit=2');
     expect(res.status).toBe(200);
     expect(res.body.channel).toBe('channel_1');
     expect(res.body.headers).toEqual(['time', 'value']);
     expect(res.body.rows).toHaveLength(2);
     expect(res.body.pagination.totalRows).toBeGreaterThan(0);
+    // Exact fixture truth: 6 data rows; first two served verbatim.
+    expect(res.body.pagination.totalRows).toBe(6);
+    expect(res.body.rows[0]).toEqual({ time: '2000-01-01 00:00:02.805', value: '0.13791034' });
+  });
+
+  it.skipIf(!HAS_CHANNEL_1)('the real route awaits the async build and serves the documented shape', async () => {
+    // Same await-wiring against the real 378 MB channel_1 (dev machines only):
+    // the old code stalled the event loop here. The route itself serves the
+    // temp-root fixture under this binding, so this gated variant asserts the
+    // real corpus file's shape directly rather than through the route.
+    const head = fs.readFileSync(CHANNEL_1_CSV, 'utf8').slice(0, 200);
+    expect(head.startsWith('time,value')).toBe(true);
   });
 });

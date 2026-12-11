@@ -13,7 +13,7 @@ import { getRoomRole, isRoomConnected } from '../../services/socketService';
 // NEW-AIC-128: the greeting once claimed "128 telemetry parameters". That number was
 // fabricated — the panels actually sample CHANNEL_CATALOG — so the count is now DERIVED
 // from the catalog the way the D-10 confidence percentages were deleted, not re-invented.
-import { CHANNEL_CATALOG } from '../../data/channelCatalog';
+import { getChannelCatalog } from '../../data/channelResolver';
 // SECURITY: the co-pilot's one-click Uplink is a telecommand path, so it uses
 // the SAME seat-authority gate the keyboard console, the voice button and the
 // telemetry dashboard already enforce. No second policy is invented here.
@@ -130,7 +130,7 @@ export const AICoPilotModal: React.FC<AICoPilotModalProps> = ({
       id: 'msg-init',
       sender: 'SARASWATI',
       timestamp: new Date().toTimeString().split(' ')[0],
-      text: `Run diagnostics or ask about a subsystem, alarm or recovery procedure. The console catalog lists ${CHANNEL_CATALOG.length} telemetry channels; answers depend on the rehearsal state and the reasoning source.`,
+      text: `Run diagnostics or ask about a subsystem, alarm or recovery procedure. The console catalog lists ${getChannelCatalog().length} telemetry channels; answers depend on the rehearsal state and the reasoning source.`,
       hazardLevel: 'NOMINAL',
     }
   ]);

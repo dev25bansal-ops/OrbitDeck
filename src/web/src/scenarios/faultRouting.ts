@@ -58,6 +58,41 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
 }
 
 /**
+ * G2: the active profile's per-fault default intensity (`faults.defaults`),
+ * sanitized through the same path every other intensity crosses ([MIN, MAX]
+ * clamp; non-finite/non-positive → neutral 1.0 — though a compiled profile
+ * only ever stores sanitized values, so this is defensive). Undefined when no
+ * profile is active or the profile declares no default for the fault.
+ * Exported for the instructor deck's neutral slider position.
+ */
+export function profileFaultDefaultIntensity(faultType: unknown): number | undefined {
+  const fault = normalizeFaultType(faultType);
+  if (!fault) return undefined;
+  const dflt = getActiveFaultSelection()?.defaults[fault];
+  return dflt === undefined ? undefined : sanitizeIntensity(dflt);
+}
+
+/**
+ * G2: intensity precedence for a resolved fault, highest first:
+ *   1. the scenario's explicit `injectParams.intensity` — a PRESENT key wins
+ *      after sanitizing (a present-but-invalid declaration sanitizes to the
+ *      neutral 1.0, the documented legacy behaviour, and still wins:
+ *      "explicit" means the scenario spoke, however poorly);
+ *   2. the active profile's `faults.defaults[fault]`;
+ *   3. the neutral 1.0.
+ * Presence is key-based (`!== undefined`), NOT truthiness: `intensity: 0` is a
+ * declaration (sanitizing to 1.0), not an absence.
+ */
+function resolveScenarioIntensity(
+  fault: SupportedFaultType,
+  injectParams?: InjectParams,
+): number {
+  const raw = injectParams?.intensity;
+  if (raw !== undefined) return sanitizeIntensity(raw);
+  return profileFaultDefaultIntensity(fault) ?? 1.0;
+}
+
+/**
  * K2-04: the per-fault parameter contract - the ONLY inject.parameters keys each
  * supported fault may carry across the scenario/physics boundary.
  *
@@ -80,22 +115,22 @@ export function resolveInjectIntensity(injectParams?: InjectParams): number {
  * and stores a copy on the active fault, which the arms read as
  * `fault.params.<key>`.
  * 16 of the 16 keys below are read today, each at the line cited:
- *   friction_coeff_initial         -> physicsEngine.ts:1420
- *   friction_rate_per_sec          -> physicsEngine.ts:1421
- *   friction_coeff_terminal        -> physicsEngine.ts:1422
- *   exothermic_heating_rate_c_per_sec -> physicsEngine.ts:1493
- *   terminal_temperature_c         -> physicsEngine.ts:1494
- *   voltage_decay_rate_v_per_sec   -> physicsEngine.ts:1495
- *   tracked_stars_drop_to          -> physicsEngine.ts:1532
- *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1553
- *   terminal_pressure_bar          -> physicsEngine.ts:1554
- *   burst_threshold_bar            -> physicsEngine.ts:1562
- *   drop_rate_db_per_sec           -> physicsEngine.ts:1595
- *   link_down_to_db                -> physicsEngine.ts:1596
- *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1635
- *   bus_voltage_floor_v            -> physicsEngine.ts:1636
- *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1674
- *   sensor_temp_floor_c            -> physicsEngine.ts:1675
+ *   friction_coeff_initial         -> physicsEngine.ts:1424
+ *   friction_rate_per_sec          -> physicsEngine.ts:1425
+ *   friction_coeff_terminal        -> physicsEngine.ts:1426
+ *   exothermic_heating_rate_c_per_sec -> physicsEngine.ts:1497
+ *   terminal_temperature_c         -> physicsEngine.ts:1498
+ *   voltage_decay_rate_v_per_sec   -> physicsEngine.ts:1499
+ *   tracked_stars_drop_to          -> physicsEngine.ts:1536
+ *   pressure_ramp_rate_bar_per_sec -> physicsEngine.ts:1557
+ *   terminal_pressure_bar          -> physicsEngine.ts:1558
+ *   burst_threshold_bar            -> physicsEngine.ts:1566
+ *   drop_rate_db_per_sec           -> physicsEngine.ts:1599
+ *   link_down_to_db                -> physicsEngine.ts:1600
+ *   rail_drop_rate_v_per_sec       -> physicsEngine.ts:1639
+ *   bus_voltage_floor_v            -> physicsEngine.ts:1640
+ *   sensor_temp_drop_c_per_sec     -> physicsEngine.ts:1678
+ *   sensor_temp_floor_c            -> physicsEngine.ts:1679
  * ZERO inert keys remain: every allow-listed key is read by its arm (G2
  * Slices A-C, 2026-12-10 - see docs/g2-inert-parameter-plan-2026-12-10.md).
  * The INERT_FAULT_PARAMETERS table below is therefore empty for every
@@ -434,7 +469,9 @@ export interface ScenarioFaultResolution {
   fault: SupportedFaultType;
   /** Finite numeric and boolean parameters from the authored inject block (fresh copy). */
   injectParams: InjectParams;
-  /** Intensity for the injection (authored injectParams.intensity when honored, else 1.0). */
+  /** Intensity for the injection: scenario-explicit `injectParams.intensity`
+   *  (sanitized) wins, else the active profile's `faults.defaults[fault]`,
+   *  else the neutral 1.0. */
   intensity: number;
   /** True when the scenario's authored faultType was honored. */
   usedAuthoredFault: boolean;
@@ -447,9 +484,14 @@ export interface ScenarioFaultResolution {
 
 /**
  * Pure decision for which fault a scenario should inject:
- *   1. authored scenario with a supported faultType → that fault (+ its injectParams intensity);
+ *   1. authored scenario with a supported faultType → that fault;
  *   2. known library id → its hardcoded mapping (preserved fallback);
  *   3. anything else (unsupported declaration included) → safe default fallback.
+ *
+ * Intensity (G2): scenario-explicit `injectParams.intensity` wins; when the
+ * scenario declares none, the active profile's `faults.defaults[resolvedFault]`
+ * applies (on EVERY branch — the profile governs the spacecraft, like the
+ * refusal gate below), else the neutral 1.0. See `resolveScenarioIntensity`.
  *
  * G2 D1-enforcement (`docs/g2-fault-contribution-spec.md` §2): when an active
  * profile's `faults.enabled` excludes the resolved fault, the resolution carries
@@ -468,7 +510,7 @@ export function resolveScenarioFault(
       return {
         fault: authored,
         injectParams: normalizeInjectParams(sc.injectParams, authored),
-        intensity: resolveInjectIntensity(sc.injectParams),
+        intensity: resolveScenarioIntensity(authored, sc.injectParams),
         usedAuthoredFault: true,
         problem,
       };
@@ -476,7 +518,7 @@ export function resolveScenarioFault(
     return {
       fault: authored,
       injectParams: normalizeInjectParams(sc.injectParams, authored),
-      intensity: resolveInjectIntensity(sc.injectParams),
+      intensity: resolveScenarioIntensity(authored, sc.injectParams),
       usedAuthoredFault: true,
     };
   }
@@ -493,7 +535,12 @@ export function resolveScenarioFault(
   return {
     fault,
     injectParams: normalizeInjectParams(sc.injectParams, fault),
-    intensity: 1.0,
+    // G2: the library/fallback branch used to hardcode the neutral 1.0 and drop
+    // any authored `injectParams.intensity` on the floor. An explicit intensity
+    // the caller carried (e.g. a legacy caller that set injectParams without
+    // faultType) still wins; absent that, the profile default for the RESOLVED
+    // fault applies — the same precedence as the authored branch.
+    intensity: resolveScenarioIntensity(fault, sc.injectParams),
     usedAuthoredFault: false,
     ...(declared ? { declaredFaultType: declared } : {}),
     ...(problem ? { problem } : {}),

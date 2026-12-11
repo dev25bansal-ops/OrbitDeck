@@ -218,3 +218,329 @@ describe('K6R-12: inject.fault_type is checked against the shared fault vocabula
     expect(errors).toEqual(['/inject/fault_type: required non-empty string']);
   });
 });
+
+// ── Throw/money residuals: diagnostics must never throw on the value they describe ──
+// YAML anchors/aliases can produce circular graphs (JSON.stringify throws) and
+// null-prototype / hostile-toString objects throw on String() coercion. Every
+// pin below fed validateScenarioDocument a value that used to crash the
+// validator (web: diagnostics escape; server: 500 instead of 422).
+describe('scenarioSchema diagnostics never throw on unserializable/hostile values', () => {
+  const nullProto = (): Record<string, unknown> => Object.create(null) as Record<string, unknown>;
+  const throwingToString = (): Record<string, unknown> => ({
+    toString() { throw new Error('hostile toString'); },
+    valueOf() { throw new Error('hostile valueOf'); },
+  });
+  const circular = (): Record<string, unknown> => {
+    const c: Record<string, unknown> = {};
+    c['self'] = c;
+    return c;
+  };
+
+  const baseDoc = () => ({
+    scenario_id: 'SCN-ADCS-01',
+    code: 'ADCS-RW-001',
+    title: 'Throw-residual test',
+    subsystem: 'adcs',
+    difficulty: 'Standard',
+    summary: 'Throw-residual test',
+    historical_analog: 'test fixture',
+    trigger_time_s: 0,
+    inject: { fault_type: 'RW2_BEARING_DEGRADATION' },
+    steps: [{
+      id: 'step_recover',
+      phase: 'recover',
+      label: 'Recover',
+      description: 'Throw-residual test',
+      action_required: 'Switch spare',
+      consequences_if_skipped: 'Wheel lost',
+      time_limit_s: 10,
+    }],
+    success_criteria: ['Recovered'],
+  });
+
+  const exerciseDoc = () => ({
+    ...baseDoc(),
+    exercise: {
+      exercise_id: 'SCN-ADCS-01',
+      approval_status: 'approved',
+      objectives: [{ id: 'obj-1', statement: 'Recover', test_case_refs: ['step_recover'] }],
+      success_criteria: [{
+        criterion_ref: 'Recovered',
+        witnessed_proof: { steps: ['step_recover'], telemetry: [{ parameter: 'RW_CURRENT_DRAW', op: 'eq', value: 0.42 }] },
+      }],
+      rubric: [{
+        scale: 5,
+        acceptable_min: 3,
+        unacceptable_below: 2,
+        marker_evidence: { steps: ['step_recover'] },
+      }],
+    },
+  });
+
+  it('(a) circular inject.intensity returns errors, never throws', () => {
+    const doc = baseDoc();
+    (doc.inject as Record<string, unknown>)['intensity'] = circular();
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/inject/intensity'));
+  });
+
+  it('(a) circular inject.parameters.intensity returns errors, never throws', () => {
+    const doc = baseDoc();
+    (doc.inject as Record<string, unknown>)['parameters'] = { intensity: circular() };
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/inject/parameters/intensity'));
+  });
+
+  it('(a) circular rubric scale returns the scale error, never throws', () => {
+    const doc = exerciseDoc();
+    (doc.exercise.rubric[0] as Record<string, unknown>)['scale'] = circular();
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/exercise/rubric/0/scale'));
+  });
+
+  it('(b) null-prototype difficulty/subsystem/phase are reported, never thrown', () => {
+    const byDifficulty = { ...baseDoc(), difficulty: nullProto() };
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(byDifficulty); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/difficulty'));
+
+    const bySubsystem = { ...baseDoc(), subsystem: nullProto() };
+    expect(() => { errors = validateScenarioDocument(bySubsystem); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/subsystem'));
+
+    const byPhase = baseDoc();
+    (byPhase.steps[0] as Record<string, unknown>)['phase'] = nullProto();
+    expect(() => { errors = validateScenarioDocument(byPhase); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/steps/0/phase'));
+  });
+
+  it('(b) hostile-toString difficulty is reported, never thrown', () => {
+    const doc = { ...baseDoc(), difficulty: throwingToString() };
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/difficulty'));
+  });
+
+  it('(b) null-prototype scenario_id in the exercise_id mismatch message never throws', () => {
+    const doc = exerciseDoc();
+    (doc as Record<string, unknown>)['scenario_id'] = nullProto();
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/exercise/exercise_id'));
+  });
+
+  it('(b) null-prototype approval_status is reported, never thrown', () => {
+    const doc = exerciseDoc();
+    (doc.exercise as Record<string, unknown>)['approval_status'] = nullProto();
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/exercise/approval_status'));
+  });
+
+  it('(b) null-prototype / hostile refs (test_case_refs, proof steps, criterion_ref) never throw', () => {
+    const byObjectiveRef = exerciseDoc();
+    (byObjectiveRef.exercise.objectives[0] as Record<string, unknown>)['test_case_refs'] = [nullProto()];
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(byObjectiveRef); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/test_case_refs/0'));
+
+    const byHostileRef = exerciseDoc();
+    (byHostileRef.exercise.objectives[0] as Record<string, unknown>)['test_case_refs'] = [throwingToString()];
+    expect(() => { errors = validateScenarioDocument(byHostileRef); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/test_case_refs/0'));
+
+    const byProofStep = exerciseDoc();
+    (byProofStep.exercise.success_criteria[0].witnessed_proof as Record<string, unknown>)['steps'] = [nullProto()];
+    expect(() => { errors = validateScenarioDocument(byProofStep); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/witnessed_proof/steps/0'));
+
+    const byMarkerStep = exerciseDoc();
+    (byMarkerStep.exercise.rubric[0].marker_evidence as Record<string, unknown>)['steps'] = [nullProto()];
+    expect(() => { errors = validateScenarioDocument(byMarkerStep); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/marker_evidence/steps/0'));
+
+    const byCriterionRef = exerciseDoc();
+    (byCriterionRef.exercise.success_criteria[0] as Record<string, unknown>)['criterion_ref'] = nullProto();
+    expect(() => { errors = validateScenarioDocument(byCriterionRef); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/criterion_ref'));
+  });
+
+  it('(c) empty and whitespace-only success_criteria entries are validation errors', () => {
+    for (const blank of ['', '   ']) {
+      const doc = { ...baseDoc(), success_criteria: [blank] };
+      const errors = validateScenarioDocument(doc);
+      expect(errors).toContainEqual(expect.stringContaining('/success_criteria/0'));
+    }
+    expect(validateScenarioDocument(baseDoc())).toEqual([]);
+  });
+
+  it('(c) whitespace-only acceptance_criteria (flight-data variant) is a validation error', () => {
+    const flightDoc = {
+      scenario_id: 'adcs-test-001',
+      code: 'ADCS-RW-001',
+      title: 'Flight-data fixture',
+      subsystem: 'adcs',
+      difficulty: 'Standard',
+      historical_analog: 'test fixture',
+      inject: { fault_type: 'RW2_BEARING_DEGRADATION' },
+      fdir_checklist: [{
+        id: 'step-1',
+        phase: 'detect',
+        label: 'Detect',
+        description: 'Detect it',
+        consequence_if_delayed: 'Wheel lost',
+        time_limit_s: 10,
+      }],
+      acceptance_criteria: ['   '],
+    };
+    expect(validateScenarioDocument(flightDoc)).toContainEqual(
+      expect.stringContaining('/acceptance_criteria/0'),
+    );
+  });
+
+  it('(e) hostile values at trigger_time_s return errors, never throw (unguarded Number() regression)', () => {
+    for (const hostile of [nullProto(), Symbol('trigger'), throwingToString()]) {
+      const doc = { ...baseDoc(), trigger_time_s: hostile };
+      let errors: string[] = [];
+      expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+      expect(errors).toContainEqual(expect.stringContaining('/trigger_time_s'));
+    }
+  });
+
+  it('(e) hostile values at steps[0].time_limit_s return errors, never throw (unguarded Number() regression)', () => {
+    for (const hostile of [nullProto(), Symbol('limit'), throwingToString()]) {
+      const doc = baseDoc();
+      (doc.steps[0] as Record<string, unknown>)['time_limit_s'] = hostile;
+      let errors: string[] = [];
+      expect(() => { errors = validateScenarioDocument(doc); }).not.toThrow();
+      expect(errors).toContainEqual(expect.stringContaining('/steps/0/time_limit_s'));
+    }
+  });
+
+  it('(f) wrong-type numerics ("45", true) at trigger_time_s/time_limit_s are rejected, not coerced', () => {
+    for (const wrongType of ['45', true]) {
+      const byTrigger = { ...baseDoc(), trigger_time_s: wrongType };
+      expect(validateScenarioDocument(byTrigger)).toContainEqual(
+        expect.stringContaining('/trigger_time_s'),
+      );
+
+      const byLimit = baseDoc();
+      (byLimit.steps[0] as Record<string, unknown>)['time_limit_s'] = wrongType;
+      expect(validateScenarioDocument(byLimit)).toContainEqual(
+        expect.stringContaining('/steps/0/time_limit_s'),
+      );
+    }
+  });
+
+  it('(f) non-finite numerics (NaN, Infinity) at both numeric fields are rejected', () => {
+    for (const nonFinite of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(validateScenarioDocument({ ...baseDoc(), trigger_time_s: nonFinite })).toContainEqual(
+        expect.stringContaining('/trigger_time_s'),
+      );
+      const byLimit = baseDoc();
+      (byLimit.steps[0] as Record<string, unknown>)['time_limit_s'] = nonFinite;
+      expect(validateScenarioDocument(byLimit)).toContainEqual(
+        expect.stringContaining('/steps/0/time_limit_s'),
+      );
+    }
+  });
+
+  it('(g) acceptance_criteria "" and [123] produce per-index errors', () => {
+    const flightDocWith = (criteria: unknown[]) => ({
+      scenario_id: 'adcs-test-001',
+      code: 'ADCS-RW-001',
+      title: 'Flight-data fixture',
+      subsystem: 'adcs',
+      difficulty: 'Standard',
+      historical_analog: 'test fixture',
+      inject: { fault_type: 'RW2_BEARING_DEGRADATION' },
+      fdir_checklist: [{
+        id: 'step-1',
+        phase: 'detect',
+        label: 'Detect',
+        description: 'Detect it',
+        consequence_if_delayed: 'Wheel lost',
+        time_limit_s: 10,
+      }],
+      acceptance_criteria: criteria,
+    });
+    for (const criteria of [[''], [123]] as unknown[][]) {
+      expect(validateScenarioDocument(flightDocWith(criteria))).toContainEqual(
+        expect.stringContaining('/acceptance_criteria/0'),
+      );
+    }
+    expect(validateScenarioDocument({ ...baseDoc(), success_criteria: [123] })).toContainEqual(
+      expect.stringContaining('/success_criteria/0'),
+    );
+  });
+
+  it('(h) hostile-toString subsystem/phase/approval_status/criterion_ref/fault_type/criteria never throw', () => {
+    const bySubsystem = { ...baseDoc(), subsystem: throwingToString() };
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioDocument(bySubsystem); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/subsystem'));
+
+    const byPhase = baseDoc();
+    (byPhase.steps[0] as Record<string, unknown>)['phase'] = throwingToString();
+    expect(() => { errors = validateScenarioDocument(byPhase); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/steps/0/phase'));
+
+    const byApproval = exerciseDoc();
+    (byApproval.exercise as Record<string, unknown>)['approval_status'] = throwingToString();
+    expect(() => { errors = validateScenarioDocument(byApproval); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/exercise/approval_status'));
+
+    const byCriterionRef = exerciseDoc();
+    (byCriterionRef.exercise.success_criteria[0] as Record<string, unknown>)['criterion_ref'] = throwingToString();
+    expect(() => { errors = validateScenarioDocument(byCriterionRef); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/criterion_ref'));
+
+    const byFault = baseDoc();
+    (byFault.inject as Record<string, unknown>)['fault_type'] = throwingToString();
+    expect(() => { errors = validateScenarioDocument(byFault); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/inject/fault_type'));
+
+    const byCriteria = { ...baseDoc(), success_criteria: [throwingToString()] };
+    expect(() => { errors = validateScenarioDocument(byCriteria); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/success_criteria/0'));
+  });
+});
+
+import scenarioSchemaJson from '../../web/src/scenarios/scenario.schema.json' with { type: 'json' };
+
+describe('(d) scenario.schema.json op pattern rejects whitespace-only ops', () => {
+  type SchemaNode = {
+    properties?: Record<string, SchemaNode>;
+    items?: SchemaNode;
+    pattern?: string;
+    minLength?: number;
+  };
+  const asNode = (v: unknown): SchemaNode => v as SchemaNode;
+  const opOf = (root: SchemaNode, section: 'success_criteria' | 'rubric', proofKey: string): SchemaNode => {
+    const ex = root.properties?.['exercise'] as SchemaNode;
+    const sectionNode = ex.properties?.[section] as SchemaNode;
+    const items = sectionNode.items as SchemaNode;
+    const proof = items.properties?.[proofKey] as SchemaNode;
+    const telemetry = proof.properties?.['telemetry'] as SchemaNode;
+    const tItems = telemetry.items as SchemaNode;
+    return tItems.properties?.['op'] as SchemaNode;
+  };
+
+  it('both telemetry op sites declare pattern \\S alongside minLength 1', () => {
+    const root = asNode(scenarioSchemaJson);
+    for (const op of [
+      opOf(root, 'success_criteria', 'witnessed_proof'),
+      opOf(root, 'rubric', 'marker_evidence'),
+    ]) {
+      expect(op.minLength).toBe(1);
+      expect(op.pattern).toBe('\\S');
+      const re = new RegExp(op.pattern as string);
+      expect(re.test('   ')).toBe(false);
+      expect(re.test('')).toBe(false);
+      expect(re.test('eq')).toBe(true);
+    }
+  });
+});

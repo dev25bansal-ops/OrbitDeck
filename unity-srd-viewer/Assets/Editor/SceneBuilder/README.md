@@ -139,6 +139,18 @@ Each such spot is tagged in the source with
    Inspector's Main Light Shadows → Max Shadow Distance). If it moved under a
    sub-struct, set it there.
 
+## Server URL (`serverBaseUrl`) — baked demo default, env override
+
+The builder always bakes `http://localhost:4000` (`BOOTSTRAP_URL` → `boot.serverBaseUrl`
+in `CreateBootstrapRoot`); that is the local demo default, not production pointing.
+To point a built player at a real server, set **`ORBITDECK_SERVER_URL`** on the
+display PC — `SrdConnection.ResolveServerBaseUrl` resolves env var > serialized
+scene value > hardcoded localhost, so the env var wins without a scene edit.
+Manual Inspector edits to `serverBaseUrl` in the scene do **not** survive a
+rebuild: `BuildDemoScene` destroys and recreates the scene, re-baking the
+localhost default. No gate checks the URL value — the smoke gate only asserts
+`serverBaseUrl` is non-empty.
+
 ## Re-running after importing the Sony plugin
 
 1. Import the `.unitypackage` (all options checked, per SETUP.md).

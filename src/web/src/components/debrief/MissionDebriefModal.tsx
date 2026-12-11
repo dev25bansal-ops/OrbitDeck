@@ -30,7 +30,7 @@ import { runCounterfactualAsync, type BranchResult, type BranchEvent } from '../
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { FLIGHT_COMMANDS } from '@shared/commandVocabulary';
 import { showToast } from '../../utils/toast';
-import { DialogShell } from '../layout/ModalChrome';
+import { DialogHeader, DialogShell } from '../layout/ModalChrome';
 
 const HORIZON_OPTIONS_S = [60, 120, 300];
 
@@ -308,16 +308,21 @@ export const MissionDebriefModal: React.FC<MissionDebriefModalProps> = ({ onClos
 
   return (
     <DialogShell size="lg" className="flex max-h-[92dvh] flex-col overflow-hidden">
-        <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
-          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-            <p className="evidence-kicker">Counterfactual analysis</p>
-            <h2 className="evidence-heading">Mission debrief</h2>
-            <p className="text-sm text-mcc-dim">Scenario: <strong>{scenario.title}</strong> · {events.length} journal event{events.length === 1 ? '' : 's'}</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close mission debrief" className="od-icon-button shrink-0">
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </header>
+        <DialogHeader
+          paddingX="7"
+          title={(
+            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+              <p className="evidence-kicker">Counterfactual analysis</p>
+              <h2 className="evidence-heading">Mission debrief</h2>
+              <p className="text-sm text-mcc-dim">Scenario: <strong>{scenario.title}</strong> · {events.length} journal event{events.length === 1 ? '' : 's'}</p>
+            </div>
+          )}
+          actions={(
+            <button type="button" onClick={onClose} aria-label="Close mission debrief" className="od-icon-button shrink-0">
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          )}
+        />
         <div className="evidence-body space-y-5">
           <p className="max-w-[72ch] text-mcc-dim">
             Both timelines re-simulate a retained frame with deterministic physics, without live feeds or audio.

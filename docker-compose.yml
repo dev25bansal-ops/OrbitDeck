@@ -2,7 +2,7 @@
 # OrbitDeck full-stack compose (post-restructure layout)
 #
 # TOPOLOGY (honest version):
-#   browser -> web (nginx :8080)  — serves the vite SPA build from the image
+#   browser -> web (nginx :8443 HTTPS; :8080 plaintext under --profile demo)
 #           -> /api/*, /.well-known/*, /socket.io/* proxied to server:4000
 #   server (node :4000)           — REST + Socket.IO gateway, in-memory or
 #                                   Redis-backed sessions (REDIS_URL)
@@ -11,7 +11,9 @@
 # 1. src/server/src/server.ts does NOT serve static files (no express.static /
 #    sendFile anywhere in src/server/src). That is why the SPA is served by
 #    nginx here; a future wave could add static serving to the server and
-#    collapse this to a single service.
+#    collapse this to a single service. Plaintext HTTP (:8080) is demo-only,
+#    behind the `demo` profile (web-demo service below); the default stack
+#    publishes HTTPS only.
 # 2. Datasets (datasets/) are NOT in any image. The telemetry stream cache
 #    polls upstream sources at runtime and the disk-backed endpoints degrade
 #    gracefully when files are absent. NOTE: /api/health is LIVENESS-ONLY — it
@@ -22,7 +24,8 @@
 #    holding AARs, scenario packs, federated state, credentials and commercial
 #    accounts. redis (profile `full`) is ephemeral (restart wipes sessions),
 #    and in-memory journals/rooms are cleared by a server restart.
-# 4. The API is reachable ONLY through the nginx proxy (:8080/api/*). The
+# 4. The API is reachable ONLY through the nginx proxy (HTTPS :8443/api/* by
+#    default; plaintext :8080/api/* only under --profile demo). The
 #    server is not published on the host by default (A14/M1); GET /metrics is
 #    proxied by nginx only to loopback/private subnets (see deploy/nginx.conf).
 #
@@ -35,6 +38,9 @@
 #   # with optional redis-backed sessions:
 #   JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
 #     docker compose --profile full up
+#   App: https://localhost:8443 (self-signed dev cert — browser will warn)
+#   Demo (plaintext, demo-only, MUST NOT be exposed on a public network):
+#     docker compose --profile demo up
 #   App: http://localhost:8080   API health: http://localhost:8080/api/health
 # =============================================================================
 
@@ -68,8 +74,11 @@ services:
       # Required — compose refuses to start without it (fail fast instead of
       # letting privileged token issuance be silently disabled):
       TOKEN_REGISTRATION_SECRET: ${TOKEN_REGISTRATION_SECRET:?set TOKEN_REGISTRATION_SECRET (shell env or .env)}
-      # Browser origin is nginx on :8080; the server's CORS + Socket.IO
-      # origin allowlist must include it (production forbids '*').
+      # Browser origins for CORS + Socket.IO (production forbids '*').
+      # Default is http://localhost:8080 — the demo-profile (--profile demo)
+      # plaintext origin. For the default HTTPS-only deployment (host port
+      # 8443), set ALLOWED_ORIGINS=https://localhost:8443 (or the customer
+      # origin) or browser API/socket calls from that origin are refused.
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
       # SEC-05: this deployment runs the API behind the nginx proxy (one hop,
       # TRUST_PROXY_HOPS=1 default). The flag silences the direct-exposure
@@ -110,10 +119,9 @@ services:
         VITE_PILOT_CONTACT_EMAIL: "${VITE_PILOT_CONTACT_EMAIL:-}"
     image: orbitdeck-web:local
     ports:
-        - "8080:80"
-        # K7-03: TLS listener. Uses the self-signed dev certificate baked
-        # into the image, so the browser will warn. For a real deployment,
-        # mount your own chain and drop this mapping:
+        # K7-03: TLS listener (production default — HTTPS only). Uses the
+        # self-signed dev certificate baked into the image, so the browser
+        # will warn. For a real deployment, mount your own chain:
         #   volumes:
         #     - ./certs:/etc/nginx/certs:ro
         - "8443:443"
@@ -123,6 +131,21 @@ services:
       server:
         condition: service_healthy
     restart: unless-stopped
+
+  # Demo-only plaintext twin (K7-03): publishes :8080 -> nginx :80 with the
+  # self-signed/no-cert demo listener from deploy/nginx.conf. Opt-in only:
+  #   docker compose --profile demo up
+  # MUST NOT be exposed on a public/shared network. Profiles are
+  # service-level in Compose, so the plaintext mapping lives on this
+  # profile-gated `web-demo` service (extending `web`) rather than on `web`
+  # itself; `!override` replaces the inherited 8443:443 mapping so the two
+  # listeners never double-publish the same container.
+  web-demo:
+    extends:
+      service: web
+    profiles: ["demo"]
+    ports: !override
+      - "8080:80"
 
   # Optional: shared session store / Socket.IO adapter backend.
   # Start with `docker compose --profile full up` AND set

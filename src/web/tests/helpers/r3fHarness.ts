@@ -99,7 +99,7 @@ export interface R3FState {
 
 export interface R3FHarness {
   /** Every callback registered by `useFrame`, in registration order. */
-  frames: Array<(state: unknown, delta: number) => void>;
+  frames: Array<(state: unknown, delta: number) => unknown>;
   /** The shared, mutable renderer state handed to `useThree` and to frames. */
   state: R3FState;
   /** Drop all captured frame callbacks (call in `beforeEach`). */
@@ -214,6 +214,42 @@ export function makeR3FMock(
   h: R3FHarness,
   dreiNames: string[] = DEFAULT_DREI,
 ): Record<string, unknown> {
+  /**
+   * Frame-callback ownership: `useFrame(cb)` REPLACES any previous callback
+   * registered by the same component instance (React attaches `useFrame` to
+   * the component's fiber; a re-render re-registers the new closure for the
+   * SAME subscriber, never a second subscriber). Keyed by rendering instance
+   * via `React.useRef` slot + a WeakMap so a re-rendered subscriber replaces
+   * its own entry instead of appending — the previous append-only mock grew
+   * `h.frames` without bound across re-renders (every `root.update()` leak in
+   * the seam suite pushed one more closure) and contributed to worker OOM.
+   *
+   * Distinct component instances (e.g. `Satellite3DViewerR3F`'s three
+   * `useFrame` calls in three different components) append distinct entries;
+   * `reset()` clears all. Suites asserting `frames.length`/index semantics
+   * are unaffected: one mount still registers one entry per component.
+   *
+   * Caveat: the identity key is the hook's `useRef` cell, created per
+   * component instance by React itself, so it tracks instance identity
+   * exactly — no heuristic, no string tagging.
+   */
+  const frameByCell = new WeakMap<object, (s: unknown, d: number) => unknown>();
+  const useFrame = (cb: (s: unknown, d: number) => unknown) => {
+    // `useRef` gives each calling component instance a stable slot object —
+    // its identity IS the subscriber identity across re-renders.
+    const cell = React.useRef<{ cb: (s: unknown, d: number) => unknown } | null>(null);
+    const prev = frameByCell.get(cell);
+    if (prev) {
+      const idx = h.frames.indexOf(prev);
+      if (idx >= 0) h.frames[idx] = cb;
+      else h.frames.push(cb);
+    } else {
+      h.frames.push(cb);
+    }
+    frameByCell.set(cell, cb);
+    cell.current = { cb };
+    return null;
+  };
   const intrinsic = (name: string) => {
     const C = (props: Record<string, unknown>) =>
       React.createElement(name.toLowerCase(), {
@@ -253,10 +289,7 @@ export function makeR3FMock(
 
   return {
     // ---- @react-three/fiber ----
-    useFrame: (cb: (s: unknown, d: number) => void) => {
-      h.frames.push(cb);
-      return null;
-    },
+    useFrame,
     useThree: (selector?: (s: R3FState) => unknown) =>
       selector ? selector(h.state) : (h.state as unknown),
     useLoader: (_loader: unknown, _path: unknown) => ({}),

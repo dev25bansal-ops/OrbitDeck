@@ -109,6 +109,34 @@ describe('buildGroundTrackPolylinePoints — D-42 twin epoch anchoring', () => {
     expect(fallback).not.toBe(anchored);
   });
 
+  it('fallback path reads the clock ONCE — a 10s bucket straddle cannot shift the anchor', () => {
+    // The unregistered fallback derives baseTimeMs from the wall clock twice over:
+    // the anchor itself AND the 10s-bucket remainder. Pre-fix both were separate
+    // Date.now() reads, so a bucket boundary between them mixed epochs: the
+    // remainder came from the NEW bucket while the anchor was still the OLD one,
+    // shifting baseTimeMs by up to 10 s. The fix captures nowMs once; every
+    // logical instant in the fallback is that one read.
+    const state = orbitState({ missionTimeSeconds: MET_S, spacecraftModel: issModel() });
+    const BC = 1_700_000_000_000; // on a 10s boundary: BC % 10000 === 0
+    expect(BC % 10000).toBe(0);
+    // Sequencing mock: the two reads straddle the boundary — first BC−5000
+    // (previous 10s bucket), second BC+5000 (this one). The post-fix code reads
+    // once, so every use sees BC−5000; the old two-read code mixed a BC−5000
+    // anchor with a BC+5000 remainder and failed the equality below.
+    const reads = [BC - 5000, BC + 5000];
+    let readIndex = 0;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => reads[Math.min(readIndex++, reads.length - 1)]);
+    try {
+      const got = buildGroundTrackPolylinePoints(state, null);
+      expect(got).toBe(expectedPolyline((BC - 5000) + (MET_S * 1000 - ((BC - 5000) % 10000)), issModel()));
+      // Exactly one readout consumed the sequence; the equality also
+      // discriminates, because the old two-read code would mix the epochs.
+      expect(nowSpy.mock.calls.length).toBe(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('the no-TLE model path is epoch-free — identical with or without a twin', () => {
     const state = orbitState({
       spacecraftModel: { id: 'no-tle', name: 'No TLE Sat' } as unknown as SatelliteState['spacecraftModel'],

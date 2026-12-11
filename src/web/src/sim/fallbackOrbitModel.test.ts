@@ -152,7 +152,8 @@ describe('fallback orbit model: phase accumulator stays bounded over a long run'
     expect(Number.isFinite(s.longitudeDeg)).toBe(true);
   });
 
-  it('longitude stays inside [0, 360) however long the run', () => {
+  // 60 s explicit budget, same class as the sibling 20k-tick test above: measured 11.3 s saturated vs 2.9 s idle, over the 10 s global.
+  it('longitude stays inside [0, 360) however long the run', { timeout: 60_000 }, () => {
     twin.destroy();
     twin = mk();
     for (let i = 0; i < 20_000; i++) {

@@ -54,6 +54,16 @@ export interface PersistedAarBody {
   score?: number;
   reactionTimeSeconds?: number;
   hesitationCount?: number;
+  /**
+   * Evidence pack step 4 — per-step completion seconds and the real
+   * rejected-command count. SIGNED from evidence pack step 7 for
+   * `certificateHashV2` records (see PersistedAarBody.certificateHashV2
+   * below). Optional and omitted-when-absent, exactly like every field
+   * above: a record without them projects to the exact historical bytes, so
+   * every already-issued certificate hash stays verifiable.
+   */
+  stepCompletions?: { id: string; seconds: number }[];
+  rejectedCommands?: number;
   mistakes?: string[];
   seniorBaselineComparison?: AARRecord['seniorBaselineComparison'];
   telemetryLogCount?: number;
@@ -67,6 +77,48 @@ export interface PersistedAarBody {
    */
   certNumber?: string;
   successAssessment?: AARRecord['successAssessment'];
+  /**
+   * Mission-clock reading at completion (see `AARRecord.endMissionTimeSec`).
+   * STORE-ONLY: outside the canonical certificate hash (the `satellite.ts` doc
+   * pins the hash invariance), so copying it never moves a digest. Copied on
+   * the same present-and-defined rule: absent (campaign/historical records)
+   * => key omitted, byte-identical projection. The server schema is a
+   * `z.looseObject`, so it persists as a loose extra — which is what the
+   * `satellite.ts` doc always claimed; before this field existed the stamp
+   * was dropped here and the server never received it.
+   */
+  endMissionTimeSec?: number;
+  /**
+   * Evidence pack step 2 — profile / spacecraft / scenario-pack identity.
+   * SIGNED from evidence pack step 7 for `certificateHashV2` records (see
+   * below): the server schema now validates them strictly, so carrying them
+   * never changes a LEGACY digest, and a marker-bearing record signs them.
+   * Optional and omitted-when-absent, exactly like `certNumber` above: a
+   * record without them projects to the exact pre-change bytes.
+   */
+  profileId?: string;
+  profileSchemaVersion?: number;
+  spacecraftModelId?: string;
+  scenarioPackId?: string;
+  scenarioSourceHash?: string;
+  /**
+   * Evidence pack step 3 — the run's mission-journal snapshot, carried
+   * verbatim when the record has one. SIGNED from evidence pack step 7 for
+   * `certificateHashV2` records, over the redacted projection (see
+   * `AARRecord.journalSnapshot`). Optional and omitted-when-absent: a record
+   * with an empty journal (or built before this step) projects to the exact
+   * pre-change bytes. Its serialized size is budget-trimmed at projection
+   * (`services/journalSnapshot.ts`, 12,288 bytes max) so the POST body stays
+   * under the server's 16 kb limit.
+   */
+  journalSnapshot?: AARRecord['journalSnapshot'];
+  /**
+   * Evidence pack step 7 — opt-in marker minted by the AAR producers for NEW
+   * records (`true` only). When present, the server's canonicalization signs
+   * the step-2/3/4 fields above; historical records never carry it, so their
+   * digests are preserved. Optional and omitted-when-absent.
+   */
+  certificateHashV2?: boolean;
 }
 
 /**
@@ -115,6 +167,12 @@ export function toPersistedAarBody(record: AARRecord, id: string): PersistedAarB
   if (record.score !== undefined) body.score = record.score;
   if (record.reactionTimeSeconds !== undefined) body.reactionTimeSeconds = record.reactionTimeSeconds;
   if (record.hesitationCount !== undefined) body.hesitationCount = record.hesitationCount;
+  // Evidence pack step 4 timing/rejection fields, on the same
+  // present-and-defined rule: absent from the record => absent from the body,
+  // so a historical record projects to byte-identical output. Store-only —
+  // neither is hashed (see PersistedAarBody).
+  if (record.stepCompletions !== undefined) body.stepCompletions = record.stepCompletions;
+  if (record.rejectedCommands !== undefined) body.rejectedCommands = record.rejectedCommands;
   if (record.mistakes !== undefined) body.mistakes = record.mistakes;
   if (record.seniorBaselineComparison !== undefined) {
     body.seniorBaselineComparison = record.seniorBaselineComparison;
@@ -127,6 +185,31 @@ export function toPersistedAarBody(record: AARRecord, id: string): PersistedAarB
   // unchanged — every historical certificate hash stays verifiable.
   if (record.certNumber !== undefined) body.certNumber = record.certNumber;
   if (record.successAssessment !== undefined) body.successAssessment = record.successAssessment;
+  // Mission-clock completion stamp, on the same present-and-defined rule.
+  // Store-only and hash-neutral (see PersistedAarBody.endMissionTimeSec):
+  // absent from the record => absent from the body, so campaign and
+  // historical records project byte-identically.
+  if (record.endMissionTimeSec !== undefined) body.endMissionTimeSec = record.endMissionTimeSec;
+  // Evidence pack step 2 identity fields, on the same present-and-defined rule:
+  // absent from the record => absent from the body, so a historical record
+  // projects to byte-identical output and its certificate hash still verifies.
+  // Store-only — none of these is hashed (see PersistedAarBody).
+  if (record.profileId !== undefined) body.profileId = record.profileId;
+  if (record.profileSchemaVersion !== undefined) body.profileSchemaVersion = record.profileSchemaVersion;
+  if (record.spacecraftModelId !== undefined) body.spacecraftModelId = record.spacecraftModelId;
+  if (record.scenarioPackId !== undefined) body.scenarioPackId = record.scenarioPackId;
+  if (record.scenarioSourceHash !== undefined) body.scenarioSourceHash = record.scenarioSourceHash;
+  // Evidence pack step 3 journal snapshot, on the same present-and-defined
+  // rule: absent from the record => absent from the body, so a record with an
+  // empty journal (or from before this step) projects to byte-identical
+  // output. Carried verbatim — the byte-budget trim already happened at
+  // projection time (services/journalSnapshot.ts). Store-only.
+  if (record.journalSnapshot !== undefined) body.journalSnapshot = record.journalSnapshot;
+  // Evidence pack step 7 marker, on the same present-and-defined rule:
+  // absent from the record => absent from the body, so a historical record
+  // projects to byte-identical output. Road-to-signed: only `true` is ever
+  // minted by the producers; a stored record never gains it retroactively.
+  if (record.certificateHashV2 !== undefined) body.certificateHashV2 = record.certificateHashV2;
   return body;
 }
 

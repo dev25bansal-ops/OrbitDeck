@@ -329,11 +329,16 @@ describe('Satellite3DViewerR3F — keyboard dispatch is actually bound', () => {
     expect(screen.getByText('CAD wireframe', { exact: true, selector: 'strong' })).toBeTruthy();
   });
 
-  it('retains the hotspot action while docking the readings in the viewport plate', () => {
+  it('retains the hotspot action while grouping the readings in the bottom bar', () => {
     const onSelectComponent = vi.fn();
     render(<Satellite3DViewerR3F onSelectComponent={onSelectComponent} />);
     const pins = screen.getByRole('group', { name: 'Telemetry hotspot pins' });
-    expect(pins.closest('.od-imaging-plate')).not.toBeNull();
+    // Grouped in the footer bottom bar with the reaction wheels, not docked
+    // over the canvas plate (and not inside any `.od-imaging-plate`).
+    expect(pins.closest('footer')).not.toBeNull();
+    expect(pins.closest('.od-imaging-plate')).toBeNull();
+    const wheels = screen.getByRole('group', { name: 'Reaction wheels' });
+    expect(wheels.closest('footer')).not.toBeNull();
     fireEvent.click(within(pins).getByRole('button', { name: /RW-2 hotspot/ }));
     expect(onSelectComponent).toHaveBeenCalledWith('RW-2');
     fireEvent.click(screen.getByRole('button', { name: 'Toggle telemetry hotspot pins' }));
@@ -362,5 +367,89 @@ describe('Satellite3DViewerR3F — keyboard dispatch is actually bound', () => {
     await waitFor(() => expect(immersive.getAllByText('Unavailable in this browser')).toHaveLength(2));
     expect((immersive.getByRole('button', { name: 'Enter WebXR' }) as HTMLButtonElement).disabled).toBe(true);
     expect((immersive.getByRole('button', { name: 'Enter immersive VR' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('offers all three render-quality tiers and persists the pick', async () => {
+    render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+    const select = await screen.findByLabelText('Render quality tier') as HTMLSelectElement;
+    await waitFor(() => expect(select.disabled).toBe(false));
+    const options = Array.from(select.options).map((o) => o.textContent?.trim());
+    expect(options).toEqual(['Safe', 'Reduced', 'Full']);
+
+    fireEvent.change(select, { target: { value: 'reduced' } });
+    // The probe only ever resolves 0 or 2 — tier 1 must now be reachable
+    // from the UI, and the choice must persist for the next visit.
+    expect(select.value).toBe('reduced');
+    expect(window.localStorage.getItem('orbitdeck.quality')).toBe('reduced');
+    expect(screen.getByText(/Render quality: Reduced/)).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: 'safe' } });
+    expect(window.localStorage.getItem('orbitdeck.quality')).toBe('safe');
+    expect(screen.getByText(/Render quality: Safe/)).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: 'full' } });
+    expect(window.localStorage.getItem('orbitdeck.quality')).toBe('full');
+    expect(screen.getByText(/Render quality: Full/)).toBeTruthy();
+  });
+
+  it('honours a persisted tier on mount (localStorage read by the probe)', async () => {
+    window.localStorage.setItem('orbitdeck.quality', 'reduced');
+    render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+    const select = await screen.findByLabelText('Render quality tier') as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe('reduced'));
+    window.localStorage.removeItem('orbitdeck.quality');
+  });
+
+  // VR entry is gated to the Full quality tier (both the button and the
+  // handler, defense in depth). The mock XR store resolves enterVR to null,
+  // so reachability — not a live session — is the observable contract here.
+  it('disables VR off the Full tier even when immersive-vr is supported, and says why', async () => {
+    window.localStorage.removeItem('orbitdeck.quality');
+    Object.defineProperty(navigator, 'xr', {
+      value: { isSessionSupported: () => Promise.resolve(true) },
+      configurable: true,
+    });
+    try {
+      render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+      // Default jsdom probe resolves Full (hardware tier 2); drop explicitly
+      // to Reduced through the real selector, so the gate under test is the
+      // tier, not the probe default.
+      const select = await screen.findByLabelText('Render quality tier') as HTMLSelectElement;
+      await waitFor(() => expect(select.disabled).toBe(false));
+      fireEvent.change(select, { target: { value: 'reduced' } });
+      fireEvent.click(screen.getByText('Camera keys & XR'));
+      const immersive = within(screen.getByRole('group', { name: 'Immersive viewing' }));
+      const vr = immersive.getByRole('button', { name: 'Enter immersive VR' }) as HTMLButtonElement;
+      await waitFor(() => expect(vr.disabled).toBe(true));
+      expect(immersive.getByText('Requires Full quality tier')).toBeTruthy();
+      expect(vr.title).toBe('VR requires the Full render-quality tier');
+    } finally {
+      delete (navigator as Navigator & { xr?: unknown }).xr;
+      window.localStorage.removeItem('orbitdeck.quality');
+    }
+  });
+
+  it('enables VR on the Full tier when immersive-vr is supported', async () => {
+    window.localStorage.removeItem('orbitdeck.quality');
+    Object.defineProperty(navigator, 'xr', {
+      value: { isSessionSupported: () => Promise.resolve(true) },
+      configurable: true,
+    });
+    try {
+      render(<Satellite3DViewerR3F onSelectComponent={() => {}} />);
+      const select = await screen.findByLabelText('Render quality tier') as HTMLSelectElement;
+      // The tier resolves via the GPU probe after mount; wait for it before
+      // asserting reachability so the enabled state is the resolved one.
+      await waitFor(() => expect(select.disabled).toBe(false));
+      fireEvent.click(screen.getByText('Camera keys & XR'));
+      const immersive = within(screen.getByRole('group', { name: 'Immersive viewing' }));
+      const vr = immersive.getByRole('button', { name: 'Enter immersive VR' }) as HTMLButtonElement;
+      await waitFor(() => expect(vr.disabled).toBe(false));
+      expect(immersive.getByText('Support detected')).toBeTruthy();
+      expect(vr.title).toBe('View this 3D twin in immersive VR');
+    } finally {
+      delete (navigator as Navigator & { xr?: unknown }).xr;
+      window.localStorage.removeItem('orbitdeck.quality');
+    }
   });
 });

@@ -39,7 +39,7 @@
 import React from 'react';
 import { X, FileText } from 'lucide-react';
 import { PilotReport } from './PilotReport';
-import { DialogShell } from '../layout/ModalChrome';
+import { DialogHeader, DialogShell } from '../layout/ModalChrome';
 import '../aar/evidence-report.css';
 
 export interface PilotReportModalProps {
@@ -54,23 +54,28 @@ export const PilotReportModal: React.FC<PilotReportModalProps> = ({ onClose }) =
     backdropProps={{ 'data-testid': 'pilot-modal' }}
     surfaceProps={{ 'data-testid': 'pilot-modal-panel' }}
   >
-      <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 py-4 sm:px-7">
-        <div className="min-w-0 space-y-1">
-          <div className="evidence-kicker flex items-center gap-2"><FileText className="size-4" aria-hidden="true" /> Training evidence</div>
-          <h2 className="evidence-heading">
-            Pilot report <span className="block pt-1 text-sm font-medium text-mcc-dim">Stored run trajectory</span>
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close pilot report"
-          data-testid="pilot-modal-close"
-          className="od-icon-button shrink-0"
-        >
-          <X className="size-5" aria-hidden="true" />
-        </button>
-      </header>
+      <DialogHeader
+        paddingX="7"
+        title={(
+          <div className="min-w-0 space-y-1">
+            <div className="evidence-kicker flex items-center gap-2"><FileText className="size-4" aria-hidden="true" /> Training evidence</div>
+            <h2 className="evidence-heading">
+              Pilot report <span className="block pt-1 text-sm font-medium text-mcc-dim">Stored run trajectory</span>
+            </h2>
+          </div>
+        )}
+        actions={(
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close pilot report"
+            data-testid="pilot-modal-close"
+            className="od-icon-button shrink-0"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        )}
+      />
 
       {/* Body — the report is the whole content. It scrolls; the outer panel is
           height-capped, so a long history scrolls inside rather than growing the

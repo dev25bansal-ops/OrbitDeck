@@ -164,6 +164,76 @@ export const TOKEN_MINT_MAX = 120;
 export const TOKEN_MINT_WINDOW_MS = 10 * 60_000;
 export const tokenMintRateLimiter = new RateLimiter({ cap: TOKEN_MINT_MAX, windowMs: TOKEN_MINT_WINDOW_MS, maxKeys: 5000 });
 /**
+ * SEC audit #2: per-operatorId failure backoff for privileged token mints.
+ *
+ * Distinct errors / fast retries previously let an attacker enumerate
+ * operatorIds and brute-force credentials. This Map tracks consecutive
+ * auth failures per operatorId supplied in the (validated) mint body and
+ * delays each response by an exponential backoff: 100ms × 2^(n-1), capped
+ * at 5000ms. A successful mint clears the id; entries expire after a
+ * 15-minute window with no failures. The map is hard-capped at 5000 keys
+ * (oldest-first eviction) so attacker-rotated ids cannot grow it without
+ * bound.
+ *
+ * Deliberately NOT a RateLimiter instance: sec08LimiterPrune.test.ts pins
+ * the PRUNED_RATE_LIMITERS count at 15, and this is a latency mechanism,
+ * not a budget — a rejected request still burns its mint budget above.
+ * Entries are swept lazily on access; the 60s prune interval below owns
+ * the limiter sweep and does not need this map (its expiry is
+ * self-enforcing on read/write).
+ */
+export const AUTH_FAILURE_BACKOFF_BASE_MS = 100;
+export const AUTH_FAILURE_BACKOFF_CAP_MS = 5000;
+export const AUTH_FAILURE_BACKOFF_WINDOW_MS = 15 * 60_000;
+export const AUTH_FAILURE_BACKOFF_MAX_KEYS = 5000;
+
+interface AuthFailureEntry {
+  failures: number;
+  lastFailureAt: number;
+}
+
+const authFailureBackoff = new Map<string, AuthFailureEntry>();
+
+function pruneAuthFailureBackoff(now: number): void {
+  for (const [key, entry] of authFailureBackoff) {
+    if (now - entry.lastFailureAt > AUTH_FAILURE_BACKOFF_WINDOW_MS) {
+      authFailureBackoff.delete(key);
+    }
+  }
+  while (authFailureBackoff.size > AUTH_FAILURE_BACKOFF_MAX_KEYS) {
+    const oldest = authFailureBackoff.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    authFailureBackoff.delete(oldest);
+  }
+}
+
+/**
+ * Records one privileged-mint auth failure for `operatorId` and returns the
+ * backoff delay (ms) the caller must apply before answering. The response
+ * body stays generic — the delay itself is the only signal, and it is keyed
+ * on the ATTACKER-SUPPLIED id, so it throttles guessing against one name
+ * without leaking whether that name exists. Ids with no entry (or an
+ * expired one) start at the base delay.
+ */
+export function recordAuthFailure(operatorId: string, now: number = Date.now()): number {
+  pruneAuthFailureBackoff(now);
+  const prior = authFailureBackoff.get(operatorId);
+  const failures = prior && now - prior.lastFailureAt <= AUTH_FAILURE_BACKOFF_WINDOW_MS ? prior.failures + 1 : 1;
+  authFailureBackoff.set(operatorId, { failures, lastFailureAt: now });
+  pruneAuthFailureBackoff(now);
+  return Math.min(AUTH_FAILURE_BACKOFF_BASE_MS * 2 ** (failures - 1), AUTH_FAILURE_BACKOFF_CAP_MS);
+}
+
+/** Clears the failure history for `operatorId` after a successful mint. */
+export function clearAuthFailureBackoff(operatorId: string): void {
+  authFailureBackoff.delete(operatorId);
+}
+
+/** Test hook: drops every tracked id so suites start from a clean slate. */
+export function resetAuthFailureBackoffForTest(): void {
+  authFailureBackoff.clear();
+}
+/**
  * WAVE-4: `/api/ai/saraswati` had NO dedicated limiter — only the global
  * 120/min. It is already authenticated, and each SSE call holds a connection
  * open ~150 ms, so one client could hold 120 simultaneous calls and consume

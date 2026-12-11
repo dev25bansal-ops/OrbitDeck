@@ -46,8 +46,36 @@ Write-Host " OrbitDeck -> Sony Spatial Reality Display Digital Twin   " -Foregro
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
-$UnityExe = "D:\Unity\Editor\6000.6.5f1\Editor\Unity.exe"
 $BuiltExe = "$RepoRoot\unity-srd-viewer\Builds\OrbitDeckSRD.exe"
+
+# Unity editor: $env:UNITY_EDITOR_PATH wins; else search common install roots.
+$UnityExe = $null
+if ($env:UNITY_EDITOR_PATH) {
+    if (Test-Path $env:UNITY_EDITOR_PATH) {
+        $UnityExe = $env:UNITY_EDITOR_PATH
+    } else {
+        Write-Host "  [!] UNITY_EDITOR_PATH=$env:UNITY_EDITOR_PATH does not exist." -ForegroundColor Yellow
+    }
+}
+if (-not $UnityExe) {
+    $UnitySearchRoots = @(
+        "D:\Unity\Editor",
+        "C:\Program Files\Unity\Hub\Editor",
+        "C:\Program Files\Unity\Editor"
+    )
+    foreach ($root in $UnitySearchRoots) {
+        if (-not (Test-Path $root)) { continue }
+        $found = Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName "Editor\Unity.exe" } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+        if ($found) { $UnityExe = $found; break }
+    }
+}
+if (-not $UnityExe) {
+    Write-Host "  [!] Unity editor not found. Set UNITY_EDITOR_PATH to your Unity.exe (e.g. D:\Unity\Editor\6000.6.5f1\Editor\Unity.exe) or build the player and re-run without -OpenEditor." -ForegroundColor Yellow
+}
 
 # 1. Check Server
 Write-Host "`n[1/3] Checking OrbitDeck Gateway at $Server..." -ForegroundColor Yellow
@@ -101,11 +129,11 @@ Write-Host "    [0]               : Clear all injected anomalies`n" -ForegroundC
 if ((Test-Path $BuiltExe) -and (-not $OpenEditor)) {
     Write-Host "  Starting Standalone Player on Sony Display: $BuiltExe" -ForegroundColor Green
     Start-Process -FilePath $BuiltExe
-} elseif (Test-Path $UnityExe) {
-    Write-Host "  Opening project in Unity 6 Editor..." -ForegroundColor Green
+} elseif ($UnityExe -and (Test-Path $UnityExe)) {
+    Write-Host "  Opening project in Unity 6 Editor ($UnityExe)..." -ForegroundColor Green
     Start-Process -FilePath $UnityExe -ArgumentList "-projectPath `"$RepoRoot\unity-srd-viewer`""
 } else {
-    Write-Host "  [!] Neither built player nor Unity 6 found at expected paths." -ForegroundColor Red
+    Write-Host "  [!] Neither built player ($BuiltExe) nor a Unity editor found. Set UNITY_EDITOR_PATH or build the player first." -ForegroundColor Red
 }
 
 Write-Host "`nOrbitDeck Digital Twin is active!" -ForegroundColor Cyan

@@ -3,6 +3,7 @@ import {
   CampaignOrchestrator,
   Campaign,
   CampaignProgress,
+  campaignDiagnostics,
   reportCampaignFDIRTiming,
   takeCampaignFDIRTiming,
   clearCampaignFDIRTiming,
@@ -962,5 +963,536 @@ describe('CampaignOrchestrator D05 — sequencing, progress & callbacks (fake ti
     expect(progress.skipped).toHaveLength(1);
     expect(progress.skipped[0].scenarioId).toBe('SCN-NOPE');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// ── Evidence pack step 3: per-scenario journal slices ───────────────────────
+// The optional `getMissionEventJournal` provider (TwinFaultInjector) lets each
+// scenario's AAR carry its own slice of the console journal: `seq > baseline`,
+// baseline advanced inside buildAAR. No provider ⇒ field absent (existing
+// doubles stay green); a seq reset (journal cleared mid-campaign) recovers by
+// slicing the whole new journal.
+describe('CampaignOrchestrator journal snapshot slices (evidence pack step 3)', () => {
+  type JournalEvent = {
+    seq: number;
+    kind: 'inject' | 'clear' | 'command';
+    atMissionTimeSeconds: number;
+    wallClockMs: number;
+    label: string;
+    faultType?: string;
+    intensity?: number;
+    commandName?: string;
+  };
+  const ev = (seq: number, over: Partial<JournalEvent> = {}): JournalEvent => ({
+    seq,
+    kind: 'command',
+    atMissionTimeSeconds: seq * 10,
+    wallClockMs: 1_700_000_000_000 + seq * 1000,
+    label: 'ADCS_SWITCH_WHEEL_SPARE',
+    commandName: 'ADCS_SWITCH_WHEEL_SPARE',
+    ...over,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('provider absent ⇒ journalSnapshot key absent', () => {
+    const orch = new CampaignOrchestrator(makeTwin(), [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    // Key present-but-undefined: JSON.stringify drops it, so the persisted /
+    // hashed bytes are identical to a pre-step-3 record (the store-only
+    // omission doctrine — see twinStoreSuccessAssessment.test.ts).
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+  });
+
+  it('two scenarios ⇒ second slice excludes the first scenario’s events', () => {
+    const journal: JournalEvent[] = [ev(1), ev(2)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const first = orch.completeCurrentScenario();
+    expect(first!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2]);
+
+    journal.push(ev(3, { kind: 'inject', label: 'RW2_BEARING_DEGRADATION', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1 }));
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([3]);
+    expect(second!.journalSnapshot?.truncated).toBe(false);
+  });
+
+  it('seq-reset recovery: tail seq below baseline ⇒ slice = whole new journal', () => {
+    const journal: JournalEvent[] = [ev(10), ev(11), ev(12)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const first = orch.completeCurrentScenario();
+    expect(first!.journalSnapshot?.events.map((e) => e.seq)).toEqual([10, 11, 12]);
+
+    // Journal cleared + counter restarted (operator switch mid-campaign).
+    journal.length = 0;
+    journal.push(ev(1), ev(2));
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2]);
+  });
+
+  it('a1925c02 #1: hosting ⇒ no journal slice stamped (room labels never reach a standalone AAR)', () => {
+    const journal: JournalEvent[] = [ev(1)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      isHosting: () => true,
+      isFollowing: () => false,
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+  });
+
+  it('a1925c02 #1: following ⇒ no journal slice stamped', () => {
+    const journal: JournalEvent[] = [ev(1)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      isHosting: () => false,
+      isFollowing: () => true,
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario();
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+  });
+
+  it('a1925c02 #3: generation mismatch (reset + regrow past baseline) slices the whole journal', () => {
+    const journal: JournalEvent[] = [ev(10), ev(11), ev(12)];
+    let generation = 0;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      getMissionEventJournalGeneration: () => generation,
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const first = orch.completeCurrentScenario();
+    expect(first!.journalSnapshot?.events.map((e) => e.seq)).toEqual([10, 11, 12]);
+
+    // Journal reset (generation bumps, seq restarts) AND regrows past the old
+    // baseline (12) — the legacy tail-seq guard would NOT fire (20 > 12) and
+    // would silently truncate to events with seq > 12.
+    generation = 1;
+    journal.length = 0;
+    journal.push(ev(1), ev(2), ev(20));
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2, 20]);
+  });
+
+  it('a1925c02 #4: loadCampaign resets the journal baseline (new campaign first slice = whole journal)', () => {
+    const journal: JournalEvent[] = [ev(1), ev(2)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A'], { ats: ['T+00:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    const first = orch.completeCurrentScenario();
+    expect(first!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2]);
+
+    journal.push(ev(3));
+    orch.loadCampaign(makeCampaign(['SCN-B'], { ats: ['T+00:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    const second = orch.completeCurrentScenario();
+    // Baseline nulled by loadCampaign ⇒ whole journal, not just seq > 2.
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2, 3]);
+  });
+
+  it('a1925c02 #6 UPDATED (journal-snapshot residuals F3): loadCampaign seeds the baseline from the current-epoch tail — pre-campaign events are excluded from the first slice', () => {
+    // Supersedes the old #6 pin ("baseline null stamps the whole journal
+    // incl. pre-campaign events"). Its justification was unwired: the store
+    // clears the journal on scenario selection, but CampaignRunner never
+    // selects a scenario before loadCampaign, so a prior solo run's events
+    // (same mode epoch, still journaled) stamped into campaign scenario 1.
+    // New intended behavior: when the injector exposes the epoch-filtered
+    // journal (the production twinStore proxy does), loadCampaign seeds
+    // `journalBaselineSeq` from that journal's tail, so the first slice is
+    // `seq > seededBaseline` over the CURRENT epoch only. A bare injector
+    // without the epoch provider keeps the legacy null-baseline contract
+    // (whole full journal) — pinned by the tests above.
+    const journal: JournalEvent[] = [ev(7, { kind: 'inject', label: 'RW2_BEARING_DEGRADATION', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1 })];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      getMissionEventsForCurrentEpoch: () => [...journal],
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const aar = orch.completeCurrentScenario();
+    // seq 7 predates loadCampaign ⇒ seeded out; nothing journaled during
+    // the scenario ⇒ no snapshot stamped at all.
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+  });
+
+  it('journal-snapshot residuals F1 PIN: room-epoch event never slices into a post-exit solo campaign AAR (baseline pinned)', () => {
+    // Failing-first vs the pre-fix full-journal slice: scenario 1 completes
+    // solo (baseline pinned at seq 1), a room inject journals seq 2 under
+    // the room epoch (full journal keeps it; the current-epoch view after
+    // exit does not), then a solo seq 3 journals in the new epoch. The
+    // scenario-2 slice must be [3] — pre-fix it was [2, 3] (seq > baseline
+    // over the FULL journal), stamping the room event into a signed solo
+    // AAR. The hosting/following gate cannot save this: it only returns []
+    // WHILE in the room and does not advance the baseline.
+    const full: JournalEvent[] = [];
+    let epoch: JournalEvent[] = [];
+    let following = false;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...full],
+      getMissionEventsForCurrentEpoch: () => [...epoch],
+      isHosting: () => false,
+      isFollowing: () => following,
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    const e1 = ev(1);
+    full.push(e1);
+    epoch = [e1];
+    const first = orch.completeCurrentScenario();
+    expect(first!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1]);
+
+    // Follow a room: a remote inject journals seq 2 under the room epoch.
+    following = true;
+    full.push(ev(2, { kind: 'inject', label: '[Room] RW2_BEARING_DEGRADATION', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1 }));
+
+    // Stop following: the current epoch is the new solo epoch — its view
+    // holds only events journaled after exit.
+    following = false;
+    const e3 = ev(3, { kind: 'inject', label: 'BATTERY_CELL2_THERMAL_RUNAWAY', faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY', intensity: 1 });
+    full.push(e3);
+    epoch = [e3];
+
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([3]);
+  });
+
+  it('journal-snapshot residuals F1 PIN (baseline-null variant): epoch-filtered first slice excludes prior-epoch events', () => {
+    // Baseline still null at the first completion (journal empty at load),
+    // so the slice source decides everything: pre-fix the whole FULL
+    // journal [7, 8] stamped; post-fix the current-epoch view [8] only.
+    const full: JournalEvent[] = [];
+    let epoch: JournalEvent[] = [];
+    let following = false;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...full],
+      getMissionEventsForCurrentEpoch: () => [...epoch],
+      isHosting: () => false,
+      isFollowing: () => following,
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    following = true;
+    full.push(ev(7, { kind: 'inject', label: '[Room] RW2_BEARING_DEGRADATION', faultType: 'RW2_BEARING_DEGRADATION', intensity: 1 }));
+    following = false;
+    const e8 = ev(8, { kind: 'inject', label: 'BATTERY_CELL2_THERMAL_RUNAWAY', faultType: 'BATTERY_CELL2_THERMAL_RUNAWAY', intensity: 1 });
+    full.push(e8);
+    epoch = [e8];
+
+    const aar = orch.completeCurrentScenario();
+    expect(aar!.journalSnapshot?.events.map((e) => e.seq)).toEqual([8]);
+  });
+
+  it('residuals F3 PIN: a throwing epoch provider at load ⇒ loadCampaign does not throw, legacy null baseline (epoch provider inert at completion too)', () => {
+    // The F3 contract ("a throwing epoch provider must not block campaign
+    // load") covered only the provider CALL. This pin covers the call path
+    // itself — no throwing-provider pin existed for it before. The provider
+    // throws at load AND at completion (a disposed store stays disposed):
+    // load must not throw, and completion must still produce an AAR via the
+    // F1-guarded slice path (empty slice ⇒ no stamp). Red pre-fix: the
+    // load-throw (getter pin below) and the unguarded completion slice.
+    const journal: JournalEvent[] = [ev(7)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      getMissionEventsForCurrentEpoch: () => {
+        throw new Error('store disposed mid-load');
+      },
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+
+    expect(() => orch.loadCampaign(makeCampaign(['SCN-A']))).not.toThrow();
+
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+    expect(orch.getProgress()!.completed).toHaveLength(1);
+  });
+
+  it('residuals F3 PIN: a throwing epoch-getter at load ⇒ loadCampaign does not throw (property reads inside the try), legacy null baseline', () => {
+    // F3 read `twin.getMissionEventsForCurrentEpoch` / `getMissionEventJournal`
+    // BEFORE its try block, so an injector whose property GETTER throws
+    // (e.g. a disposed-store proxy) crashed loadCampaign despite the
+    // :853-855 contract comment. The pin must be red pre-fix (loadCampaign
+    // throws) and green post-fix (both reads live inside the try). The
+    // getter throws only on the FIRST read (the load-time one) and serves a
+    // healthy provider afterwards, so the null baseline is OBSERVABLE: the
+    // first slice is the whole current-epoch journal [7] — a seeded
+    // baseline would have filtered seq 7 out.
+    const journal: JournalEvent[] = [ev(7)];
+    let epochReads = 0;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+    } as unknown as SatelliteDigitalTwin;
+    Object.defineProperty(twin, 'getMissionEventsForCurrentEpoch', {
+      configurable: true,
+      get() {
+        epochReads += 1;
+        if (epochReads === 1) throw new Error('store disposed');
+        return () => [...journal];
+      },
+    });
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+
+    expect(() => orch.loadCampaign(makeCampaign(['SCN-A']))).not.toThrow();
+
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+    const aar = orch.completeCurrentScenario();
+    expect(aar).not.toBeNull();
+    expect(aar!.journalSnapshot?.events.map((e) => e.seq)).toEqual([7]);
+    expect(orch.getProgress()!.completed).toHaveLength(1);
+  });
+
+  it('residuals F1 PIN: a provider throwing at completion (store disposed mid-campaign) ⇒ no throw, empty slice, scenario still completes', () => {
+    // F1's slice IIFE called isHosting/isFollowing/the epoch + generation
+    // providers UNGUARDED, unlike F3's guarded load path. A provider that
+    // throws AFTER loadCampaign (store disposed mid-campaign) made buildAAR
+    // throw via completeCurrentScenario BEFORE progress.completed.push —
+    // the scenario never completed, no AAR was produced, the campaign was
+    // wedged. Post-fix the slice degrades to [] (legacy/no-stamp semantics)
+    // and completion proceeds. Red pre-fix: completeCurrentScenario throws.
+    const journal: JournalEvent[] = [ev(1), ev(2)];
+    let disposed = false;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => {
+        if (disposed) throw new Error('store disposed');
+        return [...journal];
+      },
+      getMissionEventsForCurrentEpoch: () => {
+        if (disposed) throw new Error('store disposed');
+        return [...journal];
+      },
+      isHosting: () => {
+        if (disposed) throw new Error('store disposed');
+        return false;
+      },
+      isFollowing: () => {
+        if (disposed) throw new Error('store disposed');
+        return false;
+      },
+      getMissionEventJournalGeneration: () => {
+        if (disposed) throw new Error('store disposed');
+        return 0;
+      },
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A')]);
+    orch.loadCampaign(makeCampaign(['SCN-A']));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    // The store is disposed AFTER load, BEFORE completion.
+    disposed = true;
+
+    let aar: AARRecord | null = null;
+    expect(() => {
+      aar = orch.completeCurrentScenario();
+    }).not.toThrow();
+    expect(aar).not.toBeNull();
+    // Empty slice ⇒ no snapshot key (legacy/no-stamp semantics).
+    expect(aar!.journalSnapshot).toBeUndefined();
+    expect(JSON.stringify(aar)).not.toContain('journalSnapshot');
+    // Completion proceeded past buildAAR: the push at :1218 ran.
+    const progress = orch.getProgress()!;
+    expect(progress.completed).toHaveLength(1);
+    expect(progress.completed[0].scenario.scenario_id).toBe('SCN-A');
+    expect(progress.completed[0].aar).toBe(aar);
+  });
+
+  it('slice/baseline residual (defect 1): generation provider healthy inside the slice IIFE but throwing on the baseline-advance read ⇒ scenario still completes, AAR pushed, baseline NOT advanced', () => {
+    // The baseline-advance block used to re-read getMissionEventJournalGeneration
+    // OUTSIDE the slice IIFE's try/catch. A provider that is healthy there but
+    // throws on the advance call (the production proxy twinStore.ts:370 cannot
+    // throw selectively — this pins the selective-throw contract instead)
+    // propagated out of buildAAR, so completeCurrentScenario never reached
+    // completed.push — the F1 wedge via a narrower trigger. Post-fix the
+    // wrap re-reads the generation FIRST inside its own try (before either
+    // baseline field moves); a throw there ⇒ neither field moves, the slice
+    // is dropped, and a diagnostic is recorded. Red pre-fix:
+    // completeCurrentScenario throws, no completed entry, no AAR.
+    // Baseline-NOT-advanced oracle: had the advance run, the baseline would sit
+    // at seq 2 and the second slice would be [3]; with the advance skipped the
+    // baseline stays null, so the second slice is the WHOLE journal [1, 2, 3].
+    let throwOnAdvanceRead = false;
+    const journal: JournalEvent[] = [ev(1), ev(2)];
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => [...journal],
+      getMissionEventJournalGeneration: () => {
+        if (throwOnAdvanceRead) throw new Error('store disposed on the advance read');
+        return 0;
+      },
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    // Healthy inside the IIFE read; throws only on the advance read.
+    throwOnAdvanceRead = true;
+
+    let first: AARRecord | null = null;
+    expect(() => {
+      first = orch.completeCurrentScenario();
+    }).not.toThrow();
+    expect(first).not.toBeNull();
+    // The advance-read throw dropped the slice (baseline moves atomically or
+    // not at all), so scenario A stamps nothing — its events remain for B.
+    expect(first!.journalSnapshot).toBeUndefined();
+    expect(orch.getProgress()!.completed).toHaveLength(1);
+    // The advance-read throw surfaces as a diagnostic, not silent loss.
+    expect(
+      campaignDiagnostics.some((d) => d.errors.some((e) => e.includes('journal generation read failed'))),
+    ).toBe(true);
+
+    // Provider healthy again; seq 3 journals during scenario B.
+    throwOnAdvanceRead = false;
+    journal.push(ev(3));
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    // Baseline never advanced past scenario A ⇒ whole journal stamps. [3]
+    // would mean the advance somehow ran (baseline pinned at seq 2).
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(orch.getProgress()!.completed).toHaveLength(2);
+  });
+
+  it('slice/baseline residual (defect 2): throwing epoch/journal provider at completion ⇒ completion proceeds AND a dropped-slice diagnostic is recorded', () => {
+    // The slice IIFE's catch degraded a transient provider throw to [] with NO
+    // signal: baseline unadvanced, so scenario N's events silently stamped
+    // into scenario N+1's AAR (cross-scenario misattribution). Post-fix the
+    // catch records a campaign diagnostic naming the dropped slice while
+    // KEEPING the [] degradation (scenario N stamps nothing; its events still
+    // fall through to N+1, now with a recorded reason). Red pre-fix: no such
+    // diagnostic entry exists to assert.
+    const journal: JournalEvent[] = [ev(1), ev(2)];
+    let disposed = false;
+    const twin = {
+      clearAllFaults: vi.fn(),
+      injectFault: vi.fn(),
+      getMissionEventJournal: () => {
+        if (disposed) throw new Error('store disposed');
+        return [...journal];
+      },
+      getMissionEventsForCurrentEpoch: () => {
+        if (disposed) throw new Error('store disposed');
+        return [...journal];
+      },
+    } as unknown as SatelliteDigitalTwin;
+    const orch = new CampaignOrchestrator(twin, [makeScenario('SCN-A'), makeScenario('SCN-B')]);
+    orch.loadCampaign(makeCampaign(['SCN-A', 'SCN-B'], { ats: ['T+00:00', 'T+01:00'] }));
+    orch.start();
+    vi.advanceTimersByTime(FIRST_SCENARIO_MS);
+
+    // Healthy provider at load (baseline seeded at seq 2); disposed before
+    // completion so ONLY the completion slice read throws.
+    disposed = true;
+
+    let first: AARRecord | null = null;
+    expect(() => {
+      first = orch.completeCurrentScenario();
+    }).not.toThrow();
+    expect(first).not.toBeNull();
+    // [] degradation kept: nothing stamps from scenario A.
+    expect(first!.journalSnapshot).toBeUndefined();
+    expect(orch.getProgress()!.completed).toHaveLength(1);
+    // ...but the drop is NOT silent anymore: a diagnostic names the slice.
+    expect(
+      campaignDiagnostics.some((d) => d.errors.some((e) => e.includes('journal slice read failed'))),
+    ).toBe(true);
+
+    // Provider healthy again; seq 3 journals during scenario B. The baseline
+    // stayed at the load seed (seq 2), so seq 3 still slices into B — the
+    // dropped slice's events fall through, now diagnosably.
+    disposed = false;
+    journal.push(ev(3));
+    vi.advanceTimersByTime(ONE_HOUR_GAP_MS);
+    const second = orch.completeCurrentScenario();
+    expect(second!.journalSnapshot?.events.map((e) => e.seq)).toEqual([3]);
   });
 });

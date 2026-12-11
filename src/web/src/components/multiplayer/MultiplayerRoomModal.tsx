@@ -48,7 +48,7 @@
  * same rule the rest of this file already follows for its chrome (K4-11, K4-45:
  * admit ignorance rather than show a definite state).
  */
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Check, Users, Wifi, WifiOff, MonitorPlay, Eye, LogOut, ShieldAlert, X } from 'lucide-react';
 import {
   configureRoomRole,
@@ -67,7 +67,11 @@ import {
 import { twinStore } from '../../state/twinStore';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
-import { getActiveFaultSelection } from '../../data/channelResolver';
+import {
+  getActiveFaultSelection,
+  getProfileRevision,
+  subscribeProfileChanged,
+} from '../../data/channelResolver';
 import { faultSelectionProblem } from '../../scenarios/faultRouting';
 import type { RoomSessionView } from '@shared/roomEvents';
 import { showToast } from '../../utils/toast';
@@ -113,6 +117,7 @@ const GATEWAY_ERROR_MESSAGES: Record<string, string> = {
   AUTH: 'Room authentication failed. Reconnect and try again.',
   CONNECT: 'Could not connect to the room gateway. Check the connection and try again.',
   UNAUTHENTICATED: 'You are not signed in for the room gateway. Reconnect and try again.',
+  UNAUTHORIZED: 'Your session token expired or was revoked. Reconnect with a fresh mission token and try again.',
   ROOM_NOT_FOUND: 'That room was not found. Check the room ID and try again.',
   NOT_FOUND: 'That room was not found. Check the room ID and try again.',
   ROOM_HAS_INSTRUCTOR: 'That room already has an instructor. Join as a trainee or observer, or ask the instructor to hand over the seat.',
@@ -265,6 +270,14 @@ export const MultiplayerRoomModal: React.FC<MultiplayerRoomModalProps> = ({ onCl
   // the default build's picker is unchanged. `injectRemote` re-checks the same
   // gate, so a stale post-activation selection is refused rather than emitted —
   // the picker is the discoverability half, the handler is the enforcement half.
+  //
+  // Subscribe to profile changes (the ConsoleLayout StripTile pattern): the
+  // bare render-time read below never re-ran when a profile settled under a
+  // mounted dialog, so the picker kept advertising the pre-profile fault set
+  // until some unrelated render happened. The revision subscription forces
+  // that re-render; the reconciler effect further down then also corrects a
+  // selection the newly-active profile excludes.
+  useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
   const activeFaultSelection = getActiveFaultSelection();
   const selectableFaults: readonly string[] = activeFaultSelection
     ? SUPPORTED_FAULT_TYPES.filter((f) => activeFaultSelection.enabled.includes(f))

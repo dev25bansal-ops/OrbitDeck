@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { SatelliteState } from '../../types/satellite';
 import {
   Terminal, Filter, CheckCircle2, AlertTriangle, X
@@ -20,7 +20,21 @@ import { THRESHOLDS } from '../../sim/physicsEngine';
 // exports only its component. They were also re-exported here at first, which
 // re-triggers `react(only-export-components)` rather than silencing it — the
 // two suites now import them from their real home.
-import { crc16Ccitt, nextSequenceCount } from './ccsdsFrameRules';
+import { crc16Ccitt, formatApid, nextSequenceCount, PACKET_CONSTRAINT_LABEL, PAYLOAD_ILLUSTRATIVE_NOTE, UNSUPPORTED_SCOPE_NOTE } from './ccsdsFrameRules';
+// G2: the APID map comes from the active profile's `packets:` block when one
+// is declared; otherwise the bundled `DEFAULT_PACKET_TABLE` below is used
+// byte-identically (absence of a profile IS the default, D3 pattern).
+import {
+  getActivePacketTable,
+  getProfileRevision,
+  subscribeProfileChanged,
+} from '../../data/channelResolver';
+import type { ProfilePacketApid, ProfilePacketTable } from '../../data/spacecraftProfile';
+// G2 residual (drift): the generated user-data octet count is DEFINED in
+// spacecraftProfile.ts alongside the ancillaryOctets validator bound — this
+// modal imports that one constant and never restates the literal, so the
+// bound and the frames cannot drift apart.
+import { GENERATED_USER_DATA_OCTETS } from '../../data/spacecraftProfile';
 
 // An unreadable telemetry value is not a zero and must not be rendered or styled as healthy.
 const formatFinite = (value: number | null | undefined, digits: number): string =>
@@ -30,15 +44,70 @@ const isFiniteDisplayValue = (value: unknown): boolean =>
   typeof value === 'string' && value !== '—' && Number.isFinite(Number(value));
 
 // Hoisted (module-scope) — previously rebuilt inside every 400 ms tick.
-const APIDS = [
-  { apid: 0x101, name: 'ADCS_ATTITUDE_ESTIMATION', sub: 'ADCS' as const },
-  { apid: 0x102, name: 'ADCS_WHEEL_TELEMETRY', sub: 'ADCS' as const },
-  { apid: 0x201, name: 'EPS_BUS_VOLTAGE_CURRENT', sub: 'EPS' as const },
-  { apid: 0x202, name: 'EPS_BATTERY_CELL_MATRIX', sub: 'EPS' as const },
-  { apid: 0x301, name: 'THERMAL_NODAL_STATUS', sub: 'THERMAL' as const },
-  { apid: 0x401, name: 'RF_DOWNLINK_BER_SNR', sub: 'COMMS' as const },
-  { apid: 0x501, name: 'PROPULSION_PRESSURE_RCS', sub: 'PROP' as const },
-] as const;
+//
+// G2: the former hardcoded 7-entry `APIDS` const is now the bundled
+// `DEFAULT_PACKET_TABLE`, typed as a `ProfilePacketTable` and gaining the
+// `type`/`secondaryHeader` fields every entry carries. All seven are
+// telemetry with a 6-octet time-code secondary header — exactly today's
+// emission — so with no profile `packets:` block the fallback is
+// byte-identical. `sub` is the inspector-local telemetry-verdict arm (which
+// twin signal, if any, backs the anomaly gate); it is NOT part of the
+// profile schema.
+const DEFAULT_PACKET_TABLE: ProfilePacketTable = {
+  apids: [
+    { name: 'ADCS_ATTITUDE_ESTIMATION', apid: '0x101', apidValue: 0x101, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'ADCS_WHEEL_TELEMETRY', apid: '0x102', apidValue: 0x102, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'EPS_BUS_VOLTAGE_CURRENT', apid: '0x201', apidValue: 0x201, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'EPS_BATTERY_CELL_MATRIX', apid: '0x202', apidValue: 0x202, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'THERMAL_NODAL_STATUS', apid: '0x301', apidValue: 0x301, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'RF_DOWNLINK_BER_SNR', apid: '0x401', apidValue: 0x401, type: 'telemetry', secondaryHeader: 'timecode' },
+    { name: 'PROPULSION_PRESSURE_RCS', apid: '0x501', apidValue: 0x501, type: 'telemetry', secondaryHeader: 'timecode' },
+  ],
+};
+
+/**
+ * The inspector-local verdict arm for a BUNDLED packet entry. Identity, not
+ * name: only the actual `DEFAULT_PACKET_TABLE` entry objects borrow a twin
+ * gate. A profile-declared entry is a different object even when it reuses a
+ * bundled name/APID, so it matches no arm and is honestly unverified
+ * (`hasAnomaly === null`, subsystem PAYLOAD) rather than borrowing another
+ * packet's gate. The `Map`/`Set` pair is also prototype-safe: a profile
+ * packet named `constructor` or `__proto__` cannot resolve through
+ * `Object.prototype` to a non-arm value (the pre-fix plain-object lookup
+ * returned the `Object` constructor / prototype object for such names,
+ * which then crashed the detail panel as an invalid React child).
+ */
+const BUNDLED_PACKET_VERDICT_ARM: ReadonlyMap<string, 'ADCS' | 'EPS' | 'THERMAL' | 'COMMS' | 'PROP'> = new Map([
+  ['ADCS_ATTITUDE_ESTIMATION', 'ADCS'],
+  ['ADCS_WHEEL_TELEMETRY', 'ADCS'],
+  ['EPS_BUS_VOLTAGE_CURRENT', 'EPS'],
+  ['EPS_BATTERY_CELL_MATRIX', 'EPS'],
+  ['THERMAL_NODAL_STATUS', 'THERMAL'],
+  ['RF_DOWNLINK_BER_SNR', 'COMMS'],
+  ['PROPULSION_PRESSURE_RCS', 'PROP'],
+]);
+
+const BUNDLED_PACKET_ENTRIES: ReadonlySet<ProfilePacketApid> = new Set(DEFAULT_PACKET_TABLE.apids);
+
+/** Verdict arm for a resolved entry; non-bundled (profile-declared) entries are unverified. */
+const verdictArmFor = (entry: ProfilePacketApid): 'ADCS' | 'EPS' | 'THERMAL' | 'COMMS' | 'PAYLOAD' | 'PROP' =>
+  BUNDLED_PACKET_ENTRIES.has(entry) ? (BUNDLED_PACKET_VERDICT_ARM.get(entry.name) ?? 'PAYLOAD') : 'PAYLOAD';
+
+/**
+ * Ingest cadence: one generated packet per tick (see the interval below).
+ * GENERATED_USER_DATA_OCTETS is imported from spacecraftProfile.ts — the
+ * single definition the ancillaryOctets validator bound also reads.
+ */
+const INGEST_TICK_MS = 400;
+
+/**
+ * Secondary-header octet count for a resolved entry, per policy (timecode 6
+ * and/or `ancillaryOctets`). THE one expression of this arithmetic: the tick
+ * generator's secHdrLen derives from it alone.
+ */
+const secondaryHeaderOctetsForEntry = (entry: ProfilePacketApid): number =>
+  (entry.secondaryHeader === 'timecode' || entry.secondaryHeader === 'both' ? 6 : 0) +
+  (entry.secondaryHeader === 'ancillary' || entry.secondaryHeader === 'both' ? (entry.ancillaryOctets ?? 0) : 0);
 
 const packBcd = (value: number): number => {
   if (!Number.isInteger(value) || value < 0 || value > 99) {
@@ -73,7 +142,7 @@ interface PacketRowProps {
 }
 
 const PacketRow = React.memo(({ pkt, isSelected, onSelect, tabIndex, onMove, index }: PacketRowProps) => (
-  <tr key={pkt.packetId} tabIndex={tabIndex} data-packet-id={pkt.packetId} aria-label={`Inspect packet ${pkt.apidName}, APID 0x${pkt.apid.toString(16).toUpperCase()}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}${isSelected ? ', selected' : ''}`}
+  <tr key={pkt.packetId} tabIndex={tabIndex} data-packet-id={pkt.packetId} aria-label={`Inspect packet ${pkt.apidName}, APID ${formatApid(pkt.apid)}, sequence ${pkt.sequenceCount}${pkt.hasAnomaly ? ', anomaly' : ''}${pkt.crcPassed ? '' : ', CRC failed'}${isSelected ? ', selected' : ''}`}
     onClick={() => onSelect(pkt)}
     onKeyDown={(e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(pkt); }
@@ -82,7 +151,7 @@ const PacketRow = React.memo(({ pkt, isSelected, onSelect, tabIndex, onMove, ind
     }}
     className={`cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent ${isSelected ? 'bg-mcc-info/15 text-mcc-text' : 'text-mcc-dim hover:bg-mcc-panel2'}`}>
     <td className={`border-l-2 px-2 py-2.5 font-mono tabular-nums whitespace-nowrap text-mcc-text ${isSelected ? 'border-mcc-info' : 'border-transparent'}`}>{pkt.timestamp}</td>
-    <td className="px-2 py-2.5 font-mono tabular-nums text-mcc-text whitespace-nowrap">0x{pkt.apid.toString(16).toUpperCase()}</td>
+    <td className="px-2 py-2.5 font-mono tabular-nums text-mcc-text whitespace-nowrap">{formatApid(pkt.apid)}</td>
     <td className="px-2 py-2.5 [overflow-wrap:anywhere] font-mono text-xs text-mcc-dim">{pkt.apidName}</td>
     <td className="px-2 py-2.5 font-mono tabular-nums whitespace-nowrap">#{pkt.sequenceCount}</td>
     <td className="px-2 py-2.5 whitespace-nowrap">
@@ -100,6 +169,10 @@ interface CCSDSPacket {
   apid: number;
   apidName: string;
   subsystem: 'ADCS' | 'EPS' | 'THERMAL' | 'COMMS' | 'PAYLOAD' | 'PROP';
+  /** G2: packet type bit of the resolved table entry (telemetry 0 / telecommand 1). */
+  packetType: 'telemetry' | 'telecommand';
+  /** G2: secondary-header policy of the resolved table entry. */
+  secondaryHeader: ProfilePacketApid['secondaryHeader'];
   sequenceCount: number;
   packetLength: number;
   hexDump: string;
@@ -130,6 +203,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
   const seqCountersRef = useRef<Map<number, number>>(new Map());
   const pktCounterRef = useRef(0);
   const lastFrameRef = useRef<string>('');
+  // frameNonce is bumped on every accepted (non-duplicate) tick — see the
+  // setFrameNonce call where the frameKey duplicate check gates it — but the
+  // counter itself is never read anywhere in this component (no dependency,
+  // render, or effect consumes it). Retained as-is; removing dead state is a
+  // code change, out of scope for a comment pass.
   const [frameNonce, setFrameNonce] = useState(0);
 
   // C-2 fix: interval must not depend on `state` — parent re-renders 10Hz (fresh identity),
@@ -142,6 +220,17 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
     stateRef.current = state;
   });
 
+  // G2: subscribe to profile changes so the packet table (and its filter
+  // options) follow a mid-session profile swap. The resolved table is read
+  // through a ref inside the tick too, so the interval never depends on it
+  // (same C-2 discipline as `stateRef` above). The revision is captured
+  // (not discarded) so the reconcile effect below can key on it.
+  const profileRevision = useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
+  const packetTableRef = useRef<ProfilePacketTable>(getActivePacketTable() ?? DEFAULT_PACKET_TABLE);
+  useLayoutEffect(() => {
+    packetTableRef.current = getActivePacketTable() ?? DEFAULT_PACKET_TABLE;
+  });
+
   // Generates synthetic CCSDS Space Packet Protocol (SPP) frames from selected live-state fields.
   useEffect(() => {
     if (isPaused) return;
@@ -151,36 +240,40 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       const timeStr = now.toISOString().slice(11, 23);
       const state = stateRef.current;
 
-      const chosen = APIDS[Math.floor(Math.random() * APIDS.length)];
+      const resolvedTable = packetTableRef.current;
+      const chosen = resolvedTable.apids[Math.floor(Math.random() * resolvedTable.apids.length)];
+      const sub = verdictArmFor(chosen);
       const rw2 = state.reactionWheels.find(w => w.id === 2);
       const cell2 = state.battery.cells.find((c) => c.id === 2);
-      const telemetryVerified = chosen.sub === 'ADCS'
+      const telemetryVerified = sub === 'ADCS'
         ? Boolean(rw2) &&
           [
             state.attitude.ratesDegS[0], state.attitude.ratesDegS[1],
             rw2?.currentDrawAmps, rw2?.temperatureC,
           ].every((value) => typeof value === 'number' && Number.isFinite(value))
-        : chosen.sub === 'EPS'
+        : sub === 'EPS'
           ? cell2 !== undefined &&
             [state.battery.busVoltageV, cell2.temperatureC, state.battery.stateOfChargePct]
               .every((value) => typeof value === 'number' && Number.isFinite(value))
           : false;
       const hasAnomaly = !telemetryVerified
         ? null
-        : chosen.sub === 'ADCS'
+        : sub === 'ADCS'
           ? isRw2Fault(rw2)
-          : chosen.sub === 'EPS'
+          : sub === 'EPS'
             ? isFodBatteryWarning(cell2!.temperatureC)
             : null;
 
-      // Construct CCSDS primary header (6 bytes) + secondary header (6 bytes time) + payload — I15: real framing
+      // Construct CCSDS primary header (6 bytes) + secondary header (policy-driven, G2) + payload — I15: real framing
       const version = 0; // 3 bits
-      const type = 0; // 0 = TM
-      const secHdrFlag = 1; // secondary header present
-      const apid = chosen.apid & 0x7FF; // 11 bits
-      const packetIdField = ((version & 0x7) << 13) | ((type & 0x1) << 12) | ((secHdrFlag & 0x1) << 11) | apid;
+      const typeBit = chosen.type === 'telecommand' ? 1 : 0; // G2: type bit from the resolved entry
+      const hasTimecode = chosen.secondaryHeader === 'timecode' || chosen.secondaryHeader === 'both';
+      const hasAncillary = chosen.secondaryHeader === 'ancillary' || chosen.secondaryHeader === 'both';
+      const secHdrFlag = chosen.secondaryHeader === 'none' ? 0 : 1; // G2: policy-driven secondary-header flag
+      const apid = chosen.apidValue & 0x7FF; // 11 bits
+      const packetIdField = ((version & 0x7) << 13) | ((typeBit & 0x1) << 12) | ((secHdrFlag & 0x1) << 11) | apid;
       const seqFlags = 3; // 3 = unsegmented
-      const seqCount = nextSequenceCount(seqCountersRef.current, chosen.apid); // FEAT-13: monotonic per-APID counter (was Math.random)
+      const seqCount = nextSequenceCount(seqCountersRef.current, chosen.apidValue); // FEAT-13: monotonic per-APID counter (was Math.random)
       const seqField = ((seqFlags & 0x3) << 14) | seqCount;
       // W59 (CCS-LEN): CCSDS 133.0-B-2 §4.1.4 defines the Packet Data Length field as the
       // number of octets in the packet DATA field, minus one — and for a TM frame that
@@ -198,8 +291,12 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       // two numbers on screen contradicted each other.
       //
       // Correct value: (secondary header 6 + user data) - 1 = 19.
-      const userDataLen = 14;
-      const secHdrLen = 6;
+      // G2: the secondary-header length is now policy-driven per entry —
+      // `(timecode ? 6 : 0) + (ancillary ? ancillaryOctets : 0)`. For the
+      // bundled default (timecode, no ancillary) this is still exactly 6,
+      // so `pktLen` stays 19 and the fallback frame stays 28 octets.
+      const userDataLen = GENERATED_USER_DATA_OCTETS;
+      const secHdrLen = secondaryHeaderOctetsForEntry(chosen);
       const crcLen = 2;
       const pktLen = secHdrLen + userDataLen - 1;
       // The octets actually emitted, so the declared field and the rendered "Packet Length"
@@ -230,14 +327,32 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       // here is provably in range (hours ≤ 23, minutes/seconds ≤ 59, ms ≤ 999), so a throw would be a
       // genuine invariant break, not a data condition.
       // Match the UTC timestamp shown in the packet table, regardless of browser zone.
-      const timeBytes = [
-        packBcd(now.getUTCHours()),
-        packBcd(now.getUTCMinutes()),
-        packBcd(now.getUTCSeconds()),
-        (now.getMilliseconds() >> 8) & 0xFF,
-        now.getMilliseconds() & 0xFF,
-        0x00,
-      ];
+      // G2: the time code is emitted only when the entry's policy carries one
+      // (timecode|both); `none`/`ancillary` entries emit no time octets. The
+      // ancillary octets (when the policy carries them) follow the time code
+      // as illustrative filler — no layout machinery, same honesty as the
+      // user-data filler below.
+      const timeBytes: number[] = hasTimecode
+        ? [
+            packBcd(now.getUTCHours()),
+            packBcd(now.getUTCMinutes()),
+            packBcd(now.getUTCSeconds()),
+            (now.getMilliseconds() >> 8) & 0xFF,
+            now.getMilliseconds() & 0xFF,
+            0x00,
+          ]
+        : [];
+      const ancillaryBytes: number[] = [];
+      if (hasAncillary) {
+        for (let i = 0; i < (chosen.ancillaryOctets ?? 0); i++) {
+          ancillaryBytes.push(Math.floor(Math.random() * 256));
+        }
+      }
+      // G1 (payload honesty): the user-data octets below are random filler and the
+      // engineering values are read separately from twin state — decoded hex will
+      // NOT yield the displayed values. That is stated in-product
+      // (PAYLOAD_ILLUSTRATIVE_NOTE below) rather than hidden. A profile-declared
+      // encoder is the G2-scale follow-up; ccsdsFrameRules.ts has no layout machinery.
       const payloadBytes: number[] = [];
       for (let i = 0; i < userDataLen; i++) {
         payloadBytes.push(Math.floor(Math.random() * 256));
@@ -246,7 +361,13 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       if (hasAnomaly && payloadBytes.length >= 2) {
         payloadBytes[0] = Math.min(255, payloadBytes[0] | 0xF0);
       }
-      const frameBytes = [...headerBytes, ...timeBytes, ...payloadBytes];
+      // G0: these last two octets are an ILLUSTRATIVE trailer, not a frame check.
+      // An SPP packet has no frame check field; the FECF belongs to the TM/TC
+      // transfer frame (132.0/232.0), which this surface does not model. The
+      // value is still a genuine CRC-16-CCITT over the packet octets, and the
+      // 2% corruption roll below still exercises the CRC FAIL verdict honestly
+      // as a trailer-integrity check — but it must not be read as FECF validation.
+      const frameBytes = [...headerBytes, ...timeBytes, ...ancillaryBytes, ...payloadBytes];
       const crc = crc16Ccitt(frameBytes);
       let crcBytes = [(crc >> 8) & 0xFF, crc & 0xFF];
       // Simulate 2% corrupted frames for HIL testing (flips a bit in CRC)
@@ -266,9 +387,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
       const newPkt: CCSDSPacket = {
         packetId: `PKT-${(++pktCounterRef.current).toString().padStart(6, '0')}`,
         timestamp: timeStr,
-        apid: chosen.apid,
+        apid: chosen.apidValue,
         apidName: chosen.name,
-        subsystem: chosen.sub,
+        subsystem: sub,
+        packetType: chosen.type,
+        secondaryHeader: chosen.secondaryHeader,
         sequenceCount: seqCount,
         // W59 (CCS-LEN): the TOTAL octets on the wire (primary header + secondary header
         // + user data + frame CRC). `allBytes.length` computed the same number, but as a
@@ -281,22 +404,66 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
         hexDump: hexBytes.join(' '),
         crcHex,
         crcPassed,
-        parsedValues: { ...buildParsedValues(state, rw2), subsystem: chosen.sub },
+        parsedValues: { ...buildParsedValues(state, rw2), subsystem: sub },
         hasAnomaly,
         telemetryVerified,
 
       };
 
       // Bail out of state churn when the generated frame bytes are identical to the last tick.
-      const frameKey = hexBytes.join(' ') + '|' + chosen.apid + '|' + seqCount;
+      const frameKey = hexBytes.join(' ') + '|' + chosen.apidValue + '|' + seqCount;
       if (frameKey === lastFrameRef.current) return;
       lastFrameRef.current = frameKey;
+      // frameNonce bump: written here on every accepted tick, never read (see the
+      // declaration comment above).
       setFrameNonce(n => n + 1);
       setPackets(prev => [newPkt, ...prev.slice(0, 40)]);
-    }, 400);
+    }, INGEST_TICK_MS);
 
     return () => clearInterval(interval);
   }, [isPaused]);
+
+  // G2: the resolved APID table — the active profile's `packets:` block, or
+  // the bundled default when none is declared. Re-derived per render off the
+  // profile revision subscription above; both the generator (via
+  // `packetTableRef`) and the filter options read this one source.
+  const resolvedTable = getActivePacketTable() ?? DEFAULT_PACKET_TABLE;
+
+  // G2 honesty (screen-wide): the Scope line and the unsupported-scope note
+  // must describe the RESOLVED table, not the bundled default. Once any
+  // entry is a telecommand, "Telemetry packets only" and "TC packets not
+  // represented" claims are false everywhere on screen — header, scope
+  // note and the detail suffix alike — so both global labels are derived
+  // from the table contents here (modal-local; the shared constants in
+  // ccsdsFrameRules.ts stay the bundled-default wording and their pins).
+  const hasTelecommandInTable = resolvedTable.apids.some((entry) => entry.type === 'telecommand');
+  const packetConstraintLabel = hasTelecommandInTable
+    ? 'Telemetry and telecommand packets (types 0/1) · unsegmented only (flags 11)'
+    : PACKET_CONSTRAINT_LABEL;
+  const unsupportedScopeNote = hasTelecommandInTable
+    ? 'Not represented: TM/TC transfer frames (CCSDS 132.0/232.0), SDLS (355.0), USLP (732.1), segmented packets.'
+    : UNSUPPORTED_SCOPE_NOTE;
+
+  // Selection reconciliation on a mid-session profile swap: the revision
+  // bump re-renders this modal with a new resolved table, but `selectedApid`,
+  // `packets` and `activePacket` are component state from the OLD table —
+  // left alone, the filter select goes blank (its value names no option)
+  // and packets generated under the old table's policies keep showing as
+  // if they belonged to the new spacecraft. On a revision change, reset a
+  // filter APID the new table does not carry back to 'ALL' and drop the
+  // stale stream/selection; the tick refills from the new table next tick.
+  // The ref guard makes the mount pass a no-op (revision already current).
+  const lastReconciledRevisionRef = useRef(profileRevision);
+  useEffect(() => {
+    if (lastReconciledRevisionRef.current === profileRevision) return;
+    lastReconciledRevisionRef.current = profileRevision;
+    const nextTable = getActivePacketTable() ?? DEFAULT_PACKET_TABLE;
+    if (selectedApid !== 'ALL' && !nextTable.apids.some((entry) => entry.apidValue === selectedApid)) {
+      setSelectedApid('ALL');
+    }
+    setActivePacket(null);
+    setPackets([]);
+  }, [profileRevision, selectedApid]);
 
   const filteredPackets = useMemo(() => {
     if (selectedApid === 'ALL') return packets;
@@ -336,8 +503,8 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
   return (
     <ErrorBoundary fallback={
       <ModalErrorPanel
-        title="CCSDS Packet Inspector Unavailable"
-        message="CCSDS decoder state error. Telemetry + 3D viewer are still active."
+        title="CCSDS SPP Packet Visualiser Unavailable"
+        message="SPP packet visualiser state error. Telemetry + 3D viewer are still active."
         onClose={onClose}
       />
     }>
@@ -345,12 +512,12 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
           <header className="od-dialog-header flex shrink-0 items-start justify-between gap-3 px-4 sm:px-6 py-4">
             <div className="min-w-0">
               <p className="flex items-center gap-2 font-medium text-mcc-dim">
-                <Terminal className="size-4 shrink-0" aria-hidden="true" /> Synthetic TM Stream
+                <Terminal className="size-4 shrink-0" aria-hidden="true" /> Synthetic SPP packets
               </p>
-              <h2 className="mt-1 text-xl sm:text-2xl font-semibold leading-tight text-mcc-text">CCSDS 133.0-B-2 Space Packet Protocol (SPP) Telemetry Stream Inspector</h2>
-              <p className="mt-1 text-mcc-dim">CCSDS 133.0-B-2 Space Packet Protocol · state fields are illustrative, not decoded from payload bytes.</p>
+              <h2 className="mt-1 text-xl sm:text-2xl font-semibold leading-tight text-mcc-text">CCSDS Space Packet Protocol (SPP) packet visualiser</h2>
+              <p className="mt-1 text-mcc-dim">Visualises synthetic CCSDS 133.0-B-2 Space Packets only — not TM/TC transfer frames. State fields are illustrative, not decoded from payload bytes.</p>
             </div>
-            <button type="button" onClick={onClose} aria-label="Close CCSDS packet inspector" className="od-icon-button shrink-0">
+            <button type="button" onClick={onClose} aria-label="Close CCSDS packet visualiser" className="od-icon-button shrink-0">
               <X className="size-5" aria-hidden="true" />
             </button>
           </header>
@@ -374,13 +541,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                   className="mcc-inset text-mcc-text min-h-9 w-full min-w-0 px-3 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mcc-accent"
                 >
                   <option value="ALL">All APIDs (Multi-Channel Ingest)</option>
-                  <option value={0x101}>0x101 - ADCS Attitude Rates</option>
-                  <option value={0x102}>0x102 - ADCS Reaction Wheels</option>
-                  <option value={0x201}>0x201 - EPS Bus PDU Status</option>
-                  <option value={0x202}>0x202 - EPS Battery Matrix</option>
-                  <option value={0x301}>0x301 - Thermal Nodal Network</option>
-                  <option value={0x401}>0x401 - S-Band RF Link Telemetry</option>
-                  <option value={0x501}>0x501 - Propulsion Cold-Gas RCS</option>
+                  {resolvedTable.apids.map((entry) => (
+                    <option key={entry.apidValue} value={entry.apidValue}>
+                      {formatApid(entry.apidValue)} - {entry.name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <button
@@ -400,10 +565,11 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                     <span className={isPaused ? 'text-mcc-caution' : 'text-mcc-dim'}>{isPaused ? 'Paused' : 'Running'}</span>
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-mcc-dim">
-                    <span>Decoded Packets: <strong className="font-mono tabular-nums text-mcc-text">{packets.length}</strong></span>
-                    <span>Data Rate: <strong className="font-semibold text-mcc-text">Synthetic frame rate: 560 bps</strong></span>
-                    <span>Framing: <strong className="font-semibold text-mcc-text">CCSDS TM/SPP only</strong></span>
+                    <span>Generated Packets: <strong className="font-mono tabular-nums text-mcc-text">{packets.length}</strong></span>
+                    <span>Data rate (latest packet): <strong className="font-semibold text-mcc-text">{displayPacket ? `Synthetic frame rate: ${Math.round(displayPacket.packetLength * 8 * 1000 / INGEST_TICK_MS)} bps` : '— no packets yet'}</strong></span>
+                    <span>Scope: <strong className="font-semibold text-mcc-text">SPP packets only — {packetConstraintLabel}</strong></span>
                   </div>
+                  <p className="text-mcc-dim">{unsupportedScopeNote}</p>
                 </div>
                 <div ref={tableScrollRef} role="region" aria-label="CCSDS packet table" tabIndex={0} className="min-w-0 max-h-[min(36dvh,18rem)] lg:max-h-none lg:flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-accent">
                   <table className="min-w-[29rem] w-full table-fixed text-left">
@@ -441,7 +607,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                     {/* Packet Metadata */}
                     <div className="mcc-inset p-4 space-y-3">
                       <div>
-                        <p className="font-mono text-xs text-mcc-dim">APID: 0x{displayPacket.apid.toString(16).toUpperCase()}</p>
+                        <p className="font-mono text-xs text-mcc-dim">APID: {formatApid(displayPacket.apid)}</p>
                         <h3 className="mt-1 font-mono font-semibold text-mcc-text text-[13px] [overflow-wrap:anywhere]">{displayPacket.apidName}</h3>
                       </div>
                       <div className="grid grid-cols-1 gap-2 text-mcc-dim border-t border-mcc-line pt-3">
@@ -450,24 +616,29 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                         {/* W59 (CCS-LEN): the label names WHICH length. §4.1.4's packet data length is
                             19; this column is the 28 octets on the wire. Two different numbers for
                             two different things, and the old label gave no way to tell them apart. */}
+                        <div>Packet Type: <strong className="text-mcc-text">{displayPacket.packetType === 'telecommand' ? 'Telecommand (1)' : 'Telemetry (0)'}{displayPacket.packetType === 'telecommand' ? ' — SPP packet only; no TC transfer frame (CLTU) modelled' : hasTelecommandInTable ? ' — SPP packet only; telecommand packets also in this table' : ' — fixed; TC packets not represented'}</strong></div>
+                        <div>Segmentation: <strong className="text-mcc-text">Unsegmented (grouping flags 11) — fixed; segmented packets not represented</strong></div>
                         <div>Frame Length: <strong className="font-mono tabular-nums text-mcc-text">{displayPacket.packetLength} Bytes</strong>
-                          <span className="block text-mcc-dim font-normal">(incl. 6-octet primary header + 2-octet frame CRC)</span>
+                          <span className="block text-mcc-dim font-normal">(incl. 6-octet primary header + 2-octet illustrative trailer — not a frame check)</span>
                         </div>
-                        <div>CRC-16 (x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1): <strong className={displayPacket.crcPassed ? 'text-mcc-nominal font-mono font-semibold' : 'text-mcc-critical font-mono font-semibold'}>{displayPacket.crcHex} ({displayPacket.crcPassed ? 'PASSED' : 'FAILED'})</strong></div>
+                        <div>Illustrative trailer CRC-16 (x<sup>16</sup>+x<sup>12</sup>+x<sup>5</sup>+1; no FECF in an SPP packet): <strong className={displayPacket.crcPassed ? 'text-mcc-nominal font-mono font-semibold' : 'text-mcc-critical font-mono font-semibold'}>{displayPacket.crcHex} ({displayPacket.crcPassed ? 'PASSED' : 'FAILED'})</strong></div>
                       </div>
                     </div>
 
-                    {/* Hex Byte Dump */}
+                    {/* Hex Byte Dump — G0/G1: named packet bytes, not frame bytes; the
+                        payload portion is random filler (see PAYLOAD_ILLUSTRATIVE_NOTE). */}
                     <div className="space-y-1.5">
-                      <h3 className="font-semibold text-mcc-text text-base">Frame bytes <span className="font-normal text-[13px] text-mcc-dim">(hex)</span></h3>
+                      <h3 className="font-semibold text-mcc-text text-base">Packet bytes <span className="font-normal text-[13px] text-mcc-dim">(hex)</span></h3>
                       <div className="mcc-inset p-3 font-mono text-xs tabular-nums text-mcc-text leading-relaxed">
                         {displayPacket.hexDump}
                       </div>
+                      <p className="text-mcc-dim">{PAYLOAD_ILLUSTRATIVE_NOTE}</p>
                     </div>
 
-                    {/* Calibrated Engineering Units */}
+                    {/* Calibrated Engineering Units — G1: these are twin-state values,
+                        not a decoding of the hex above; the payload is illustrative. */}
                     <div className="space-y-1.5">
-                      <h3 className="font-semibold text-mcc-text text-base">Engineering telemetry</h3>
+                      <h3 className="font-semibold text-mcc-text text-base">Engineering telemetry <span className="font-normal text-[13px] text-mcc-dim">(twin state — not decoded from payload bytes)</span></h3>
                       <div className="mcc-inset px-3.5 divide-y divide-mcc-line text-mcc-dim [&>div]:py-2">
                         <div className="flex justify-between gap-2">RW-2 Current Draw: <strong className={`font-mono tabular-nums font-semibold ${
               displayPacket.telemetryVerified && isFiniteDisplayValue(displayPacket.parsedValues.rw2CurrentA) &&
@@ -509,7 +680,7 @@ export const CCSDSPacketInspectorModal: React.FC<CCSDSPacketInspectorModalProps>
                   </>
                 ) : (
                   <div className="mcc-inset p-4 text-mcc-dim">
-                    Select a telemetry packet to inspect binary framing
+                    Select a packet to inspect its packet bytes
                   </div>
                 )}
               </section>

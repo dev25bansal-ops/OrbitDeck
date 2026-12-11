@@ -31,7 +31,7 @@ import { FDIRScenario, SatelliteState, AlarmItem, AARRecord, SpacecraftModel, DE
 import type { MissionEvent } from '../sim/branchSimulator';
 import { TelemetrySnapshot } from '../types/replay';
 import { TelemetryRingBuffer } from '../utils/telemetryRingBuffer';
-import { resolveScenarioFault } from '../scenarios/faultRouting';
+import { faultSelectionProblem, resolveScenarioFault } from '../scenarios/faultRouting';
 // Hardening iter-3 (2026-12-10): the 'console' AAR formula is single-sourced in
 // scenarios/scoring.ts (A11 MINOR-8). This store previously inlined a copy that
 // was arithmetically identical EXCEPT it lacked scoring.ts's non-finite guard:
@@ -76,6 +76,14 @@ import { TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 // ADV-03: spoken alarm callouts — the watcher diffs fresh alarm lists; the
 // service owns capability/mute/once-only semantics.
 import { voiceIO } from '../services/voiceIOService';
+import {
+  getActiveProfile,
+  getActiveSpacecraftModel,
+  subscribeProfileChanged,
+} from '../data/channelResolver';
+import { sha256HexOfSource } from '../services/scenarioSourceHash';
+import { snapshotMissionJournal } from '../services/journalSnapshot';
+import { SPACECRAFT_MODELS } from '../sim/spacecraftModels';
 
 const HISTORY_SAMPLE_EVERY_N_TICKS = 10; // 1 Hz presentation history
 const HISTORY_CAP = 120; // H-2 fix: bounded presentation history
@@ -97,6 +105,20 @@ export interface TwinSnapshot {
   isLive: boolean;
   /** Replay seek index into `history`. */
   playbackIndex: number;
+  /**
+   * Run generation (MCC clock/strip review, item 1): bumped at the seams
+   * that start a NEW RUN — `handleSelectSpacecraft` and
+   * `handleSelectScenario` (and `handleRestartScenario`, which routes
+   * through the latter) — the same seams that commit `{ history: [] }` and
+   * reset the mission journal. A same-vehicle scenario restart keeps the
+   * spacecraft id AND does not rewind `missionTimeSeconds`, so neither the
+   * dashboard strip's rewind rule nor its identity rule can see it; this
+   * counter is the dedicated, unambiguous signal consumers (the telemetry
+   * strip) key their run-local state on. Carried over `commit`'s spread
+   * like every other snapshot field; replay seeks (`overrideHistory`) do
+   * NOT bump it — a seek is not a new run.
+   */
+  runGeneration: number;
 }
 
 type Listener = (snap: TwinSnapshot) => void;
@@ -140,6 +162,38 @@ class TwinStore {
      * assertions never compiled and the RBAC claim was untested.
      */
     getActiveFaults: () => ReadonlyArray<{ type: string; intensity: number }>;
+    /**
+     * Evidence pack step 3: the console's mission-event journal (ADV-01),
+     * oldest-first — a shallow copy (`getMissionEventJournal()`). The campaign
+     * orchestrator slices it by `seq` baseline per scenario; consumers must
+     * treat the events as read-only (the copy is shallow).
+     */
+    getMissionEventJournal: () => readonly MissionEvent[];
+    /**
+     * Evidence pack step 3 gate (a1925c02 #1/#2): room-mode probes for the
+     * campaign producer. The orchestrator stamps `[]` while hosting/following
+     * so `[Room]` actor labels never reach a signed standalone AAR.
+     */
+    isHosting: () => boolean;
+    isFollowing: () => boolean;
+    /**
+     * Journal generation (a1925c02 #3): bumps on every journal reset (the
+     * `‏missionEvents = []` sites). The campaign slice compares it against the
+     * generation its baseline was taken under; a mismatch slices the WHOLE
+     * journal instead of a stale `seq > baseline` subset.
+     */
+    getMissionEventJournalGeneration: () => number;
+    /**
+     * Epoch-aligned journal slice (a1925c02 #2): only events journaled in the
+     * CURRENT mode epoch — mode transitions (start/stop hosting/following)
+     * bump the epoch, and events from a prior epoch are never stamped.
+     * Used by the console producer; the campaign producer slices this view
+     * conjoined with its seq baseline when the injector exposes it
+     * (journal-snapshot residuals F1 — the proxy above already delegates
+     * here, so no wiring change was needed), falling back to the full
+     * journal through `getMissionEventJournal()` for bare injectors.
+     */
+    getMissionEventsForCurrentEpoch: () => readonly MissionEvent[];
   };
 
   private snap: TwinSnapshot;
@@ -194,6 +248,24 @@ class TwinStore {
    *  twin's fault state at any history frame from it. Bounded to avoid
    *  unbounded growth over multi-hour sessions. */
   private missionEvents: MissionEvent[] = [];
+  /**
+   * a1925c02 #2: parallel mode-epoch tag per journal event (index-aligned with
+   * `missionEvents`; sliced together on cap eviction/reset). The epoch bumps on
+   * every hosting/following transition (start/stop), so events journaled under
+   * a prior room mode are identifiable and excludable at stamp time — no
+   * MissionEvent type change. Element `i` is the epoch `missionEvents[i]` was
+   * journaled under.
+   */
+  private missionEventEpochs: number[] = [];
+  /** Current mode epoch; bumped by every hosting/following transition. */
+  private missionEpoch = 0;
+  /**
+   * a1925c02 #3: journal generation — bumped on every journal RESET (the
+   * `missionEvents = []` sites), never on append. A consumer holding a `seq`
+   * baseline from an older generation (the campaign slice) detects a
+   * reset-and-regrow by generation mismatch instead of guessing from seqs.
+   */
+  private missionEventGeneration = 0;
   // ── ENH-07: multiplayer room state ───────────────────────────────────────
   /** True while THIS console streams mirrors to the room (host seat). */
   private hosting = false;
@@ -202,6 +274,52 @@ class TwinStore {
   private lastMirrorTimestampMs = -Infinity;
   /** Teardown for the room listeners (single room connection per tab). */
   private unsubscribeRoom: (() => void) | null = null;
+
+  // ── G1 profile spacecraft model (BOOT-SETTLE policy) ─────────────────────
+  /**
+   * True once the OPERATOR has explicitly chosen a vehicle through
+   * `handleSelectSpacecraft` (the header picker, the sample drill, or the
+   * `twin.setSpacecraftModel` compat proxy — all route through that one
+   * function). From then on a profile activation must NEVER swap the vehicle
+   * under them: the profile settles the spacecraft at boot only, before the
+   * user has expressed a choice. Set exclusively on the manual path; the
+   * profile-driven swap below calls `transport.setSpacecraftModel` DIRECTLY
+   * (not `handleSelectSpacecraft`) so it does not trip this flag and a later
+   * profile change before any manual pick can still settle the vehicle.
+   */
+  private userSelectedModel = false;
+  /** Teardown for the profile-change subscription bound in the constructor. */
+  private unsubscribeProfile: (() => void) | null = null;
+  /**
+   * The id of the profile model this store has already settled onto (or the
+   * bundled default it seeded with). Guards against re-swapping when the
+   * profile re-publishes or `setActiveProfile` fires for an unrelated reason.
+   */
+  private settledProfileModelId: string | null = SPACECRAFT_MODELS[0]!.id;
+
+  /**
+   * BOOT-SETTLE: adopt the active profile's spacecraft model — but only until
+   * the operator picks a vehicle themselves, and only once per distinct
+   * profile model. The swap goes through `transport.setSpacecraftModel`
+   * DIRECTLY (the plain-data model is the only thing that crosses the worker
+   * boundary; the profile holding closures never does) rather than
+   * `handleSelectSpacecraft`, so the manual-pick flag stays clear and the
+   * store's journal/AAR reset semantics for an OPERATOR switch are not
+   * replayed for a boot-time settle. The snapshot stream delivers the fresh
+   * nominal state within a tick (main-thread transports synchronously).
+   */
+  private settleProfileSpacecraft = (): void => {
+    if (this.userSelectedModel) return;
+    const model = getActiveSpacecraftModel();
+    if (!model) return;
+    if (model.id === this.settledProfileModelId) return;
+    if (model.id === this.lastState.spacecraftModel.id) {
+      this.settledProfileModelId = model.id;
+      return;
+    }
+    this.settledProfileModelId = model.id;
+    this.transport.setSpacecraftModel(model);
+  };
 
   private bindSnapshotStream = (): void => {
     this.unsubscribeSnapshots = this.transport.onSnapshot(({ state, alarms, missionStartMs }) => {
@@ -229,6 +347,7 @@ class TwinStore {
       history: [],
       isLive: true,
       playbackIndex: 0,
+      runGeneration: 0,
     };
     this.lastState = this.snap.state;
 
@@ -245,6 +364,11 @@ class TwinStore {
       setSpacecraftModel: (m) => this.handleSelectSpacecraft(m),
       getAlarms: () => this.snap.alarms,
       getActiveFaults: () => [...this.activeFaultLedger].map(([type, intensity]) => ({ type, intensity })),
+      getMissionEventJournal: () => this.getMissionEventJournal(),
+      isHosting: () => this.isHosting(),
+      isFollowing: () => this.isFollowing(),
+      getMissionEventJournalGeneration: () => this.getMissionEventJournalGeneration(),
+      getMissionEventsForCurrentEpoch: () => this.getMissionEventsForCurrentEpoch(),
     };
 
     // ENH-04: layer instructor-authored server packs over the bundled library at
@@ -267,6 +391,18 @@ class TwinStore {
     // ENH-07: room listeners are subscribed ONCE at boot (fire-and-forget —
     // nothing touches the socket until a room modal connects/joins).
     this.unsubscribeRoom = this.bindRoomListeners();
+
+    // G1 boot-settle: the profile fetch settles AFTER first paint (main.tsx
+    // ProfileGate), so the twin boots on the bundled default vehicle. When a
+    // profile carrying a `spacecraft:` block activates, adopt its model —
+    // ONCE, and only while the operator has not picked a vehicle themselves
+    // (see `userSelectedModel`). A failed load activates no profile (null),
+    // so `settleProfileSpacecraft` no-ops and the bundled vehicle stays.
+    this.unsubscribeProfile = subscribeProfileChanged(this.settleProfileSpacecraft);
+    // A profile may already be active before this singleton was constructed
+    // (HMR / a test activating one first): settle immediately rather than
+    // waiting for the next publish.
+    this.settleProfileSpacecraft();
   }
 
   /**
@@ -422,6 +558,9 @@ class TwinStore {
     if (this.hosting) return;
     this.hosting = true;
     this.following = false;
+    // a1925c02 #2: mode transition bumps the epoch — solo events journaled
+    // before entering the room are a different epoch and are never stamped.
+    this.bumpMissionEpoch();
     // Session-state listener is registered by the room modal; mirrors use the
     // subscription core so each push also carries the current snapshot.
     const mirrorPush: Listener = (snap: TwinSnapshot): void => {
@@ -452,6 +591,9 @@ class TwinStore {
   stopHosting = (): void => {
     const wasHosting = this.hosting;
     this.hosting = false;
+    // a1925c02 #2: leaving host mode is a mode transition — room-epoch events
+    // journaled while hosting must not be stamped by a later solo completion.
+    if (wasHosting) this.bumpMissionEpoch();
     this.clearMirror();
     if (wasHosting) {
       const roomId = getJoinedRoomId();
@@ -466,11 +608,18 @@ class TwinStore {
     this.stopHosting();
     this.lastMirrorTimestampMs = -Infinity;
     this.following = true;
+    // a1925c02 #2: mode transition bumps the epoch (startHosting's implicit
+    // stop already bumped once if we were hosting; this tags the follow epoch).
+    this.bumpMissionEpoch();
   };
 
   /** Disable FOLLOW mode: back to local physics. */
   stopFollowing = (): void => {
+    const wasFollowing = this.following;
     this.following = false;
+    // a1925c02 #2: leaving follow mode is a mode transition — `[Room]`-labelled
+    // events from the follow epoch must not reach a later solo AAR.
+    if (wasFollowing) this.bumpMissionEpoch();
     this.lastMirrorTimestampMs = -Infinity;
   };
   isFollowing = (): boolean => this.following;
@@ -667,6 +816,7 @@ class TwinStore {
     this.transport.stopTicker();
     this.unsubscribeSnapshots();
     this.unsubscribeRoom?.();
+    this.unsubscribeProfile?.();
     this.disarmStartupFault();
     this.disarmScenarioFault();
     this.transport.dispose();
@@ -692,6 +842,11 @@ class TwinStore {
     // in the constructor, so the unsubscribe above left multiplayer mirrors,
     // host commands and remote effects silently dead after a remount.
     this.unsubscribeRoom = this.bindRoomListeners();
+    // Same StrictMode hole for the G1 profile surface: rebind the boot-settle
+    // subscription (dispose unsubscribed it above), then settle against
+    // whatever profile is active now.
+    this.unsubscribeProfile = subscribeProfileChanged(this.settleProfileSpacecraft);
+    this.settleProfileSpacecraft();
   };
 
   // ── ADV-01: mission-event journal ───────────────────────────────────────
@@ -717,8 +872,11 @@ class TwinStore {
           : partial.faultType ?? kind),
     };
     this.missionEvents.push(ev);
+    this.missionEventEpochs.push(this.missionEpoch);
     if (this.missionEvents.length > MISSION_EVENTS_CAP) {
-      this.missionEvents = this.missionEvents.slice(this.missionEvents.length - MISSION_EVENTS_CAP);
+      const excess = this.missionEvents.length - MISSION_EVENTS_CAP;
+      this.missionEvents = this.missionEvents.slice(excess);
+      this.missionEventEpochs = this.missionEventEpochs.slice(excess);
     }
   }
 
@@ -739,11 +897,60 @@ class TwinStore {
    * MISSION_EVENTS_CAP = 5000), on a path only the debrief polls at 1 Hz.
    */
   getMissionEventJournal = (): readonly MissionEvent[] => [...this.missionEvents];
+
+  /**
+   * a1925c02 #3: current journal generation. Bumps on every journal reset;
+   * a changed generation means any `seq` baseline from before the reset is
+   * meaningless (the counter restarted at 0 and may have regrown past it).
+   */
+  getMissionEventJournalGeneration = (): number => this.missionEventGeneration;
+
+  /**
+   * a1925c02 #2: journal events journaled in the CURRENT mode epoch only.
+   * The console producer stamps this slice, so a run that followed a room and
+   * then completed solo (or vice versa) never stamps cross-mode events.
+   */
+  getMissionEventsForCurrentEpoch = (): readonly MissionEvent[] =>
+    this.missionEvents.filter((_, i) => this.missionEventEpochs[i] === this.missionEpoch);
+
+  /** a1925c02 #2: bump the mode epoch — subsequent events tag the new epoch. */
+  private bumpMissionEpoch = (): void => {
+    this.missionEpoch++;
+  };
+
+  /**
+   * a1925c02 #2/#3: the single journal-reset seam. Clears events + epoch tags
+   * together (they are index-aligned) and bumps the generation so a baseline
+   * taken under the old generation is detectably stale.
+   */
+  private resetMissionJournal = (): void => {
+    this.missionEvents = [];
+    this.missionEventEpochs = [];
+    this.missionEventSeq = 0;
+    this.missionEventGeneration++;
+  };
   /** ADV-01: fork-frame picker source (1 Hz presentation history). */
   getHistory = (): TelemetrySnapshot[] => this.snap.history;
 
+  /**
+   * Run generation (see `TwinSnapshot.runGeneration`): the current new-run
+   * counter. Bumps only at `handleSelectSpacecraft` /
+   * `handleSelectScenario` — the seams that reset `history`/journal. The
+   * bump lives in `commit`'s patch (see the call sites) so the incremented
+   * value rides the SAME snapshot the history-clear rides: a subscriber
+   * can never observe a cleared history under the old generation, nor a
+   * new generation over the old run's history.
+   */
+  getRunGeneration = (): number => this.snap.runGeneration;
+
   // ── scenario / lifecycle actions ──────────────────────────────────────────
   handleSelectSpacecraft = (model: SpacecraftModel): void => {
+    // G1 boot-settle seam: EVERY manual vehicle choice (header picker, the
+    // sample drill in App.tsx, and the `twin.setSpacecraftModel` compat
+    // proxy — all funnel through here) retires the profile's boot-time
+    // authority. After this line, a profile change can never swap the
+    // vehicle under the operator.
+    this.userSelectedModel = true;
     this.disarmScenarioFault();
     this.transport.setSpacecraftModel(model);
     // setSpacecraftModel resets the engine to fresh nominals, so every fault it held
@@ -752,8 +959,7 @@ class TwinStore {
     this.ringBuffer.clear();
     // ADV-01: new spacecraft = new mission context; the journal is the old
     // run's timeline and must not seed the new run's counterfactuals.
-    this.missionEvents = [];
-    this.missionEventSeq = 0;
+    this.resetMissionJournal();
     // W59-D: new mission context, too — the AAR record. The debrief and the
     // Qualification Certificate are BOTH data-driven on `aarRecord !== null`
     // (layout/modalRegistry.tsx), so without this a spacecraft swap — the
@@ -771,7 +977,12 @@ class TwinStore {
     // The reset snapshot (fresh nominal state) arrives within one tick; until
     // then keep the last known state rather than fabricating fields.
     this.tickCounter = 0;
-    this.commit({ alarms: [], history: [] });
+    // Run generation: a spacecraft pick is a new run (see the snapshot
+    // field doc) — bumped in the same commit that clears history, and
+    // deliberately NOT guarded by "model actually changed": a
+    // same-vehicle reselect resets the engine to fresh nominals (this
+    // function's contract on every call), so it is a fresh run too.
+    this.commit({ alarms: [], history: [], runGeneration: this.snap.runGeneration + 1 });
     this.notifyScenario();
   };
 
@@ -834,9 +1045,19 @@ class TwinStore {
       // this mirror — a scenario switch used to leave phantom faults behind.
       this.transport.clearAllFaults();
       this.activeFaultLedger.clear();
-    this.missionEvents = [];
-    this.missionEventSeq = 0;
-    this.commit({ history: [] });
+    this.resetMissionJournal();
+    // Ring too (re-review MEDIUM): the journal+history clears above retire the
+    // branch-source state, but the 10 Hz ring — the evidence bundle's source
+    // when it wins the span pick (`pickTelemetryCsvSource`) — survived, and
+    // the bundle bound is upper-only (`time <= endMissionTimeSec`), so the
+    // PREVIOUS run's frames passed it as the new run's evidence with no
+    // manifest signal. Mirrors `handleSelectSpacecraft`'s ring clear.
+    this.ringBuffer.clear();
+    // Run generation: a scenario (re)select starts a new run — including
+    // the same-vehicle restart, which keeps the id and does not rewind
+    // missionTimeSeconds, so consumers need this counter to see it (see
+    // the snapshot field doc). Same commit as the history clear above.
+    this.commit({ history: [], runGeneration: this.snap.runGeneration + 1 });
     // ADV-03: scenario restart = new run; re-enable spoken alarms (stable
     // fault-alarm ids would otherwise suppress the restarted run entirely).
     voiceIO.resetSpokenAlarms();
@@ -904,9 +1125,30 @@ class TwinStore {
   };
 
   injectFault = (fault: string, intensity: number, params?: InjectParams): void => {
-    this.transport.injectFault(fault, intensity, params ?? {});
-    this.activeFaultLedger.set(fault, intensity);
-    this.journalEvent('inject', { faultType: fault, intensity, injectParams: params ?? {}, label: fault });
+    // G2 D1-enforcement (docs/g2-fault-contribution-spec.md:176-180): consult the
+    // ACTIVE PROFILE's selection before ANY mutation — every non-scenario entry
+    // point (instructor deck, boot fault, multiplayer host receiver, campaign
+    // orchestrator) funnels through here, so this is the single chokepoint. A
+    // refusal is not a mutation: no transport call, no ledger write, no journal
+    // event (same doctrine as the scenario-path refusal at handleSelectScenario).
+    const problem = faultSelectionProblem(fault);
+    if (problem) {
+      showToast(problem.message, 'warning');
+      return;
+    }
+    // faultSelectionProblem normalized (via normalizeFaultType) to decide
+    // admission, but the engine keys its fault state — and matches effects,
+    // alarm ids and recovery tails — by CANONICAL name only (no
+    // normalizeFaultType anywhere under src/web/src/sim), so forwarding the
+    // raw alias here would record an admitted injection the engine silently
+    // no-ops. Canonicalize at this chokepoint exactly as the scenario path
+    // does (faultRouting.ts resolveScenarioFault: authored =
+    // normalizeFaultType(...)). Unknown faults normalize to null and forward
+    // raw, preserving the unknown-passthrough semantics byte-for-byte.
+    const effectiveFault = normalizeFaultType(fault) ?? fault;
+    this.transport.injectFault(effectiveFault, intensity, params ?? {});
+    this.activeFaultLedger.set(effectiveFault, intensity);
+    this.journalEvent('inject', { faultType: effectiveFault, intensity, injectParams: params ?? {}, label: effectiveFault });
   };
 
   clearAllFaults = (): void => {
@@ -1182,15 +1424,50 @@ class TwinStore {
     const record: AARRecord = {
       scenarioId: this.activeScenario.id,
       scenarioTitle: this.activeScenario.title,
+      // Evidence pack step 2 (store-only, never hashed): stamp the profile and
+      // scenario-pack identity that produced this run. `undefined` keeps the
+      // key out entirely — the bundled default profile nulls `getActiveProfile()`
+      // and a bundled-library scenario carries no packId/source, so a default
+      // run's record is byte-identical to a pre-step-2 one. The flown model is
+      // the one on the state this record was built from (`s`), not a fresh read.
+      profileId: getActiveProfile()?.id,
+      profileSchemaVersion: getActiveProfile()?.schemaVersion,
+      spacecraftModelId: s.spacecraftModel.id,
+      scenarioPackId: this.activeScenario.packId,
+      scenarioSourceHash: this.activeScenario.customYamlSource
+        ? sha256HexOfSource(this.activeScenario.customYamlSource)
+        : undefined,
       startTime: Date.now() - elapsed * 1000,
       endTime: Date.now(),
       durationSeconds: elapsed,
+      // Mission-clock stamp at completion (see AARRecord.endMissionTimeSec):
+      // the evidence bundle bounds its CSV — keyed by missionTimeSeconds —
+      // by THIS value, never by the wall-clock `elapsed` above. Same `s`
+      // the rest of the record is built from; ALWAYS present on this path
+      // (lastState is a live engine state), `undefined` only if it were
+      // ever non-finite, in which case the modal bundles unbounded and the
+      // manifest says so. Store-only: outside the certificate hash.
+      endMissionTimeSec: Number.isFinite(s.missionTimeSeconds) ? s.missionTimeSeconds : undefined,
       status,
       score,
       reactionTimeSeconds: timing?.stepCompletions[0] ?? elapsed,
       stepsCompleted: stepsDone,
       totalSteps,
-      hesitationCount: rejected,
+      // Evidence pack step 4 (store-only, never hashed): per-step measured
+      // seconds with their scenario ids, reconstructed from the numeric
+      // timing array by position. The `step-N` fallback keeps an id-bearing
+      // entry for a scenario whose steps carry no ids; the array is
+      // `undefined` only when the caller supplied no timings at all, which
+      // keeps the key out of the stored bytes entirely.
+      stepCompletions: timing?.stepCompletions ? timing.stepCompletions.map((seconds, i) => ({
+        id: this.activeScenario.steps[i]?.id ?? `step-${i + 1}`,
+        seconds,
+      })) : undefined,
+      // Machine-unmeasured: hesitation is a human-panel measurement and this
+      // path has no human panel, so it carries 0 — NOT the rejected-command
+      // count it previously held. The real count rides on `rejectedCommands`.
+      hesitationCount: 0,
+      rejectedCommands: rejected,
       mistakes: rejected > 0 ? [`${rejected} telecommand${rejected > 1 ? 's' : ''} rejected during procedure`] : [],
       // The certificate number is minted HERE, at completion, and carried on the
       // record that is persisted — the same format the modal renders
@@ -1216,6 +1493,27 @@ class TwinStore {
       // Present only when the pack stated criteria we could evaluate; `undefined`
       // keeps the key out of the canonical JSON entirely (see the note above).
       successAssessment: assessment ? canonicalAssessment(assessment) : undefined,
+      // Evidence pack step 3 (store-only, never hashed): this run's mission
+      // journal as a persisted snapshot. The journal is cleared per run
+      // (handleSelectScenario / handleSelectSpacecraft), so the whole buffer
+      // IS this run's slice. HOSTING/FOLLOWING gate: in a multiplayer room the
+      // server's RoomJournal is the authoritative record — a local copy would
+      // diverge from it, and a follower's local labels leak other seats' actor
+      // names — so no local snapshot is stamped there (`undefined` omits the
+      // key, byte-identical to a pre-step-3 record).
+      // a1925c02 #2: the completion-time gate alone is not enough — follow,
+      // leave, then complete solo used to stamp the mixed journal. The stamp
+      // now reads only CURRENT-EPOCH events (mode transitions bump the epoch),
+      // so a prior room epoch's `[Room]` events are excluded even solo.
+      journalSnapshot:
+        !this.hosting && !this.following
+          ? snapshotMissionJournal(this.getMissionEventsForCurrentEpoch())
+          : undefined,
+      // Evidence pack step 7: opt NEW records into the marker-gated extended
+      // signing set (step-2 identity + step-4 timings + redacted journal).
+      // Historical records never gain the marker, so their issued digests are
+      // preserved forever — the marker is minted here, at completion, only.
+      certificateHashV2: true,
     };
     this.setAarRecord(record);
     // Persist to the server's durable store. Before this, the record lived only
@@ -1261,6 +1559,31 @@ class TwinStore {
    *  is in flight or when no record has been produced. Read by the AAR and
    *  certificate surfaces so a reviewer can cite the stored record's id. */
   getLastAarPersist = (): PersistAarResult | null => this.lastAarPersist;
+
+  /** The current AAR-record generation (bumped by every `setAarRecord`). A
+   *  persist path that runs outside `handleScenarioComplete` (the campaign
+   *  runner) reads it AFTER its record is set and hands it to
+   *  `recordLastAarPersist` on resolution, so a late result for a superseded
+   *  record is dropped instead of shown against the newer run. */
+  getAarGeneration = (): number => this.aarGeneration;
+
+  /** Record an EXTERNALLY-produced persist outcome (the campaign runner's
+   *  `persistAar(aar)`), so `getLastAarPersist()` reflects campaign records in
+   *  the SAME shape the console path writes above: the runner's POST is the
+   *  only durable write, and discarding its result left the certificate's
+   *  signed-export gate refusing campaign records as "not stored". Generation-
+   *  guarded like the console path — a result landing after a newer record was
+   *  set (which bumps `aarGeneration`) is dropped, never shown against the new
+   *  run; `setAarRecord` also cleared the shown outcome, so this sets it fresh.
+   *  Returns whether the outcome was recorded (`true`) or dropped as stale
+   *  (`false`), so the caller can attribute its log line honestly — an
+   *  unconditional "[AAR] stored <id>" would name run N's id against run N+1. */
+  recordLastAarPersist = (result: PersistAarResult, generation: number): boolean => {
+    if (generation !== this.aarGeneration) return false;
+    this.lastAarPersist = result;
+    this.notify(this.aarListeners, 'AAR');
+    return true;
+  };
 }
 
 export const twinStore = new TwinStore();

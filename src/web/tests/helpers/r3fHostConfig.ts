@@ -265,6 +265,15 @@ const reorderBefore = (
 /**
  * Objects built by this module, so a suite can assert on disposal. R3F disposes
  * what it created; these are created here instead, so ownership is explicit.
+ *
+ * Scoped PER `SceneRoot` (handed out as `SceneRoot.builtObjects`), NOT module
+ * global: a module-level log grew without bound across every mount in a worker
+ * (each suite mount appended hundreds of three objects that nothing ever
+ * released, and the only clear path was a manual `clearBuiltObjects()` no suite
+ * called), contributing to worker OOM. Per-root scoping means the log dies with
+ * the root. The former module-global `builtObjects()`/`clearBuiltObjects()`
+ * exports had no callers anywhere in the repo (verified by grep) and were
+ * removed with the global.
  */
 export interface BuiltObject {
   /**
@@ -276,13 +285,9 @@ export interface BuiltObject {
   dispose?: () => void;
 }
 
-const BUILD_LOG: BuiltObject[] = [];
-
-export const builtObjects = (): readonly BuiltObject[] => BUILD_LOG;
-export const clearBuiltObjects = (): void => { BUILD_LOG.length = 0; };
-
 /**
- * Log an object built by this module and hand it straight back.
+ * Log an object built by this module into its owning root's `built` array and
+ * hand it straight back.
  *
  * Typed on `THREE.Object3D` — the actual content type — rather than on
  * `BuiltObject`. `Object3D` declares `dispose?()` as optional and shares no
@@ -291,8 +296,8 @@ export const clearBuiltObjects = (): void => { BUILD_LOG.length = 0; };
  * builds. The cast is the one place the lossy widening happens, and it is
  * lossless in practice: `Object3D.dispose` already has the signature asserted here.
  */
-const track = <T extends THREE.Object3D>(obj: T): T => {
-  BUILD_LOG.push(obj as unknown as BuiltObject);
+const track = <T extends THREE.Object3D>(obj: T, sink: BuiltObject[]): T => {
+  sink.push(obj as unknown as BuiltObject);
   return obj;
 };
 
@@ -391,9 +396,13 @@ export async function getSceneHostFactory(): Promise<SceneHostFactory> {
  */
 export interface SceneHostConfigOptions {
   created?: THREE.Object3D[];
+  /** Per-root built-objects log (see `BuiltObject`): `createSceneRoot` passes
+   *  its `SceneRoot.builtObjects` array so the log is scoped to that root. */
+  built?: BuiltObject[];
 }
 export function buildSceneHostConfig(options: SceneHostConfigOptions = {}): Record<string, unknown> {
   const created = options.created;
+  const built = options.built;
   return {
     supportsMutation: true,
     isPrimaryRenderer: true,
@@ -600,7 +609,7 @@ export function buildSceneHostConfig(options: SceneHostConfigOptions = {}): Reco
           count,
         );
         applySceneProps(mesh, props);
-        track(mesh);
+        if (built) track(mesh, built);
         created?.push(mesh);
         return mesh;
       }
@@ -608,7 +617,7 @@ export function buildSceneHostConfig(options: SceneHostConfigOptions = {}): Reco
       if (!C) throw new Error(`r3fHostConfig: unknown host element <${name}>`);
       const instance = new C();
       applySceneProps(instance, props);
-      track(instance);
+      if (built) track(instance, built);
       created?.push(instance);
       return instance;
     },
@@ -700,6 +709,10 @@ export interface SceneRoot {
    *  order (bottom-up: children complete before their parent). Cleared on each
    *  `mount`. */
   readonly created: THREE.Object3D[];
+  /** Every object this root's host config built, for disposal assertions.
+   *  Scoped to this root (not a module-global log): it is cleared with
+   *  `created` on each `mount` and dies with the root. */
+  readonly builtObjects: readonly BuiltObject[];
 }
 
 export async function createSceneRoot(): Promise<SceneRoot> {
@@ -708,7 +721,8 @@ export async function createSceneRoot(): Promise<SceneRoot> {
   // record into it. The array is the same object handed out on `SceneRoot`, so
   // a suite reading `root.created` sees live creation-order data, not a copy.
   const created: THREE.Object3D[] = [];
-  const rec = factory(buildSceneHostConfig({ created }));
+  const builtObjects: BuiltObject[] = [];
+  const rec = factory(buildSceneHostConfig({ created, built: builtObjects }));
   if (!isReconciler(rec)) {
     throw new Error(
       'r3fHostConfig: the bundled react-reconciler factory refused a second call — it ' +
@@ -730,8 +744,10 @@ export async function createSceneRoot(): Promise<SceneRoot> {
   return {
     rootObject,
     created,
+    builtObjects,
     mount: (element) => {
       created.length = 0;
+      builtObjects.length = 0;
       commit(element);
     },
     update: (element) => commit(element),

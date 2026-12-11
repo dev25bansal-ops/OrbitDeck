@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Telemetry dictionary based on XTCE 1.2 (ParameterTypeSet/ParameterSet subset; no containers, encodings, or calibrators). Not represented: containers (ContainerSet) and packet layout, DataEncoding (size/byte-order/signedness), calibrators, DefaultValue from nominalValue. ValidRange is the channel plot domain, not a warranted physical range. Extractor and provenance are sidecar-only and are not in this XML. -->
+<SpaceSystem name="example-cubesat">
+  <TelemetryMetaData>
+    <ParameterTypeSet>
+      <FloatType name="ttc-snrType">
+        <UnitType>dB</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="25"/>
+        </ValidRange>
+        <LowAlarm name="ttc-snr-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>8</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <LowAlarm name="ttc-snr-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="eps-batt-t2Type">
+        <UnitType>Cel</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-20" maxInclusive="60"/>
+        </ValidRange>
+        <HighAlarm name="eps-batt-t2-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>40</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t2-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>0</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="eps-batt-t2-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>55</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t2-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-10</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="comms-txType">
+        <UnitType>dBm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="15" maxInclusive="40"/>
+        </ValidRange>
+        <HighAlarm name="comms-tx-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>35</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="comms-tx-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>25</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="comms-tx-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>38</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="comms-tx-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>20</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="adcs-mag-xType">
+        <UnitType>nT</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-60000" maxInclusive="60000"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="adcs-gyro-biasType">
+        <UnitType>deg/hr</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-5" maxInclusive="5"/>
+        </ValidRange>
+        <HighAlarm name="adcs-gyro-bias-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>1</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="adcs-gyro-bias-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-1</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="sci-det-countsType">
+        <UnitType>cps</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="5000"/>
+        </ValidRange>
+        <HighAlarm name="sci-det-counts-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>4000</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="sci-det-counts-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>200</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+    </ParameterTypeSet>
+    <ParameterSet>
+      <Parameter name="ttc-snr" description="DOWNLINK Eb/N0">
+        <ParameterTypeRef>ttc-snrType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-batt-t2" description="BATT-2 CELL TEMP">
+        <ParameterTypeRef>eps-batt-t2Type</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="comms-tx" description="S-BAND TX POWER">
+        <ParameterTypeRef>comms-txType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="adcs-mag-x" description="MAG X BODY FIELD">
+        <ParameterTypeRef>adcs-mag-xType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="adcs-gyro-bias" description="GYRO BIAS X">
+        <ParameterTypeRef>adcs-gyro-biasType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="sci-det-counts" description="PARTICLE DETECTOR COUNTS">
+        <ParameterTypeRef>sci-det-countsType</ParameterTypeRef>
+      </Parameter>
+    </ParameterSet>
+  </TelemetryMetaData>
+</SpaceSystem>

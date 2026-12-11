@@ -300,7 +300,20 @@ describe('ARCH-02 — TS↔C++ twin parity harness', () => {
     const tsHash = fnv1a64(flat);
     const tsHex = hashToHex(tsHash);
 
-    const rebaseline = process.env.ORBITDECK_REBASELINE_G6 === '1';
+    const rebaselineRequested = process.env.ORBITDECK_REBASELINE_G6 === '1';
+    // CI tightening: a rebaseline request is never effective in CI (GitHub
+    // Actions sets CI=true). Silently rewriting the committed golden from a
+    // workflow env would let a TS regression re-baseline its own reference
+    // and pass forever. In CI the request is refused loudly and the golden
+    // assertion below runs normally; locally the escape hatch is unchanged.
+    const rebaseline = rebaselineRequested && !process.env.CI;
+    if (rebaselineRequested && process.env.CI) {
+      console.warn(
+        '[ARCH-02] ORBITDECK_REBASELINE_REFUSED_IN_CI ORBITDECK_REBASELINE_G6=1 is not ' +
+          'effective when CI is set: parity_golden_ts.txt will NOT be rewritten and the ' +
+          'committed-golden assertion runs normally.',
+      );
+    }
     const existingTsHash = readTsGoldenHash();
 
     // ── Guarded re-baseline — this file must NEVER silently rewrite the

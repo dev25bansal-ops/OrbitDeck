@@ -153,7 +153,7 @@ export async function getFastCsvTotalRows(filePath: string): Promise<number> {
 // in parseCsvLine that produced `row[k]=k` pairs.
 export async function streamCsvFile(
   filePath: string,
-  opts: { maxRows?: number; signal?: AbortSignal } = {},
+  opts: { maxRows?: number; signal?: AbortSignal; filter?: (row: Record<string, string>) => boolean; skip?: number } = {},
 ): Promise<{ headers: string[]; rows: Record<string, string>[]; totalRows: number } | null> {
   if (!fs.existsSync(filePath)) return null;
   const maxRows = opts.maxRows ?? 1024;
@@ -177,6 +177,13 @@ export async function streamCsvFile(
   const rows: Record<string, string>[] = [];
   let headers: string[] = [];
   let totalRows = 0;
+  // F3-mirror filtered page (census fix): when `filter` is supplied the walk
+  // applies the predicate HOP-by-record BEFORE the maxRows cap — `totalRows`
+  // counts MATCHING rows only, the first `skip` matches are walked past, and
+  // materialisation stops at `maxRows` MATCHES (not raw rows). With no filter
+  // the walk is byte-identical to the historical slice behaviour.
+  const skip = Math.max(0, Math.floor(opts.skip ?? 0));
+  let matchedSeen = 0;
   return await new Promise((resolve) => {
     let settled = false;
     const done = (res: { headers: string[]; rows: Record<string, string>[]; totalRows: number } | null) => {
@@ -201,6 +208,21 @@ export async function streamCsvFile(
       const vals = record as string[];
       if (headers.length === 0) {
         headers = vals.map((h) => h.replace(/^"|"$/g, ''));
+        return;
+      }
+      if (opts.filter) {
+        const probe: Record<string, string> = {};
+        for (let i = 0; i < headers.length; i++) {
+          probe[headers[i]] = (vals[i] ?? '').replace(/^"|"$/g, '');
+        }
+        if (!opts.filter(probe)) return;
+        totalRows++;
+        matchedSeen++;
+        if (matchedSeen <= skip) return;
+        // Materialise up to maxRows matches; past the page the walk still
+        // continues to EOF so `totalRows` counts every match (no early
+        // destroy on this path — the count IS the contract).
+        if (rows.length < maxRows) rows.push(probe);
         return;
       }
       totalRows++;
@@ -296,6 +318,29 @@ export async function getTelemanomSlice(): Promise<OpssatCacheEntry | null> {
   if (!data) return null;
   telemanomCache = { headers: data.headers, rows: data.rows, totalRows: data.totalRows, mtimeMs, fetchedAt: Date.now() };
   return telemanomCache;
+}
+
+// F3-mirror filtered pages (census fix). The cached slices above cap RAW rows
+// BEFORE the `?channel=` / `?spacecraft=` filter, so a filter matching only
+// past the cap returned an empty page with totalRows 0. Filtered requests
+// bypass the slice and walk the file with the predicate applied hop-by-record
+// (persistence.ts listAars S2): skip `offset` MATCHING rows, collect `limit`
+// MATCHING rows, and count every match for `totalRows`. The unfiltered
+// cached-slice fast path is untouched.
+export async function getOpssatFilteredPage(
+  channel: string, offset: number, limit: number,
+): Promise<{ headers: string[]; rows: Record<string, string>[]; totalRows: number } | null> {
+  return streamCsvFile(OPS_SAT_CSV, {
+    maxRows: limit, skip: offset, filter: (row) => row.channel === channel,
+  });
+}
+
+export async function getTelemanomFilteredPage(
+  spacecraft: string, offset: number, limit: number,
+): Promise<{ headers: string[]; rows: Record<string, string>[]; totalRows: number } | null> {
+  return streamCsvFile(TELEMANOM_CSV, {
+    maxRows: limit, skip: offset, filter: (row) => row.spacecraft === spacecraft,
+  });
 }
 
 // D-23: the ESA-ADB zip listings were two readdirSync calls per datasets
@@ -857,6 +902,23 @@ app.get('/api/telemetry/opssat', async (req, res) => {
   const limit = Math.min(200, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 50));
   const channel = qStr(req.query.channel);
 
+  // Filtered requests walk the file with the predicate (F3-mirror): the
+  // cached slice's raw-row cap must not precede the filter that determines
+  // page membership. Unfiltered requests keep the cached-slice fast path
+  // exactly (SRV-M11: offsets beyond the slice return an empty page with the
+  // true total — the pinned slice contract).
+  if (channel) {
+    const filtered = await getOpssatFilteredPage(channel, offset, limit);
+    if (!filtered) return res.status(503).json({ error: 'OPS-SAT dataset not available on server' });
+    return res.json({
+      source: 'ESA OPS-SAT On-Orbit Telemetry (Zenodo DOI: 10.5281/zenodo.15108715)',
+      license: 'CC-BY-4.0',
+      pagination: { offset, limit, returned: filtered.rows.length, totalRows: filtered.totalRows },
+      headers: filtered.headers,
+      rows: filtered.rows,
+    });
+  }
+
   // SRV-M11 fix: serve the cached maxRows slice (re-streamed only when the
   // file's mtime changes or the TTL lapses) instead of re-parsing per request.
   const data = await getOpssatSlice();
@@ -867,16 +929,13 @@ app.get('/api/telemetry/opssat', async (req, res) => {
   // message, so drop the path rather than gate the whole read-only route.
   if (!data) return res.status(503).json({ error: 'OPS-SAT dataset not available on server' });
 
-  // Apply channel filter then slice the requested page
-  let rows = data.rows;
-  if (channel) rows = rows.filter((r) => r.channel === channel);
-  // SRV-M11 fix: the unfiltered total is the true row count of the whole CSV
-  // (streamCsvFile counts to EOF), not the length of the cached 5000-row slice.
-  // Offsets beyond the slice still return an empty page, but the reported
-  // total no longer lies about how much data exists. With a channel filter we
-  // can only count within the cached slice, so rows.length stays honest there.
-  const totalRows = channel ? rows.length : data.totalRows;
-  const page = rows.slice(offset, offset + limit);
+  // Unfiltered tail (channel already handled above): the unfiltered total
+  // is the true row count of the whole CSV (streamCsvFile counts to EOF),
+  // not the length of the cached 5000-row slice. Offsets beyond the slice
+  // still return an empty page, but the reported total no longer lies about
+  // how much data exists.
+  const totalRows = data.totalRows;
+  const page = data.rows.slice(offset, offset + limit);
 
   res.json({
     source: 'ESA OPS-SAT On-Orbit Telemetry (Zenodo DOI: 10.5281/zenodo.15108715)',
@@ -900,17 +959,32 @@ app.get('/api/telemetry/nasa-telemanom', async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(qStr(req.query.limit) ?? '') || 20));
   const spacecraft = qStr(req.query.spacecraft);
 
+  // Filtered requests walk the file with the predicate (F3-mirror) — see the
+  // opssat route above. Unfiltered requests keep the cached-slice path.
+  if (spacecraft) {
+    const filtered = await getTelemanomFilteredPage(spacecraft, offset, limit);
+    if (!filtered) return res.status(503).json({ error: 'NASA Telemanom dataset not available' });
+    return res.json({
+      source: 'NASA JPL SMAP/MSL Telemanom (Hundman et al., KDD 2018)',
+      license: 'Apache-2.0 (Caltech/JPL)',
+      pagination: { offset, limit, returned: filtered.rows.length, totalRows: filtered.totalRows },
+      headers: filtered.headers,
+      rows: filtered.rows.map((r) => ({
+        ...r,
+        anomaly_sequences: safeParseSequence(r.anomaly_sequences),
+      })),
+    });
+  }
+
   const data = await getTelemanomSlice();
   if (!data) return res.status(503).json({ error: 'NASA Telemanom dataset not available' });
 
-  let rows = data.rows;
-  if (spacecraft) rows = rows.filter((r) => r.spacecraft === spacecraft);
-  const page = rows.slice(offset, offset + limit);
+  const page = data.rows.slice(offset, offset + limit);
 
   res.json({
     source: 'NASA JPL SMAP/MSL Telemanom (Hundman et al., KDD 2018)',
     license: 'Apache-2.0 (Caltech/JPL)',
-    pagination: { offset, limit, returned: page.length, totalRows: rows.length },
+    pagination: { offset, limit, returned: page.length, totalRows: data.rows.length },
     headers: data.headers,
     rows: page.map((r) => ({
       ...r,

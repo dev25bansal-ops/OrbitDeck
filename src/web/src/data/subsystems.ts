@@ -21,6 +21,14 @@
  * - Channels are listed by the ids `channelCatalog.ts` publishes. A profile may
  *   re-label or darken a channel, but the id is the stable key, so grouping
  *   survives a customer's `?profile=` override.
+ * - PROFILE ROSTER (G1, catalog-enumeration scoping §3-T2): this curated list
+ *   is the DEFAULT roster. Under an active spacecraft profile a compact
+ *   surface intersects it with the active catalog (SubsystemStrip does this):
+ *   a subsystem with no declared channels is OMITTED — absence means the
+ *   spacecraft has no such subsystem, not a NO DATA claim — while a present
+ *   subsystem grades only its declared channels, dark ones included. The
+ *   witness falls back to the first telemetered owned channel when the
+ *   shipped witness is not in the catalog. The taxonomy itself never changes.
  */
 import { getChannel, isChannelTelemetered } from './channelResolver';
 

@@ -37,6 +37,8 @@ import { computePasses } from '../../utils/passLut';
 import { deriveTrackSamples } from '../../utils/mccTrack';
 import { GROUND_STATIONS } from '../../data/groundStations';
 import { getChannel, getPanelExtractor } from '../../data/channelResolver';
+import { SUBSYSTEMS } from '../../data/subsystems';
+import { TREND_CHANNEL_IDS } from '../../state/trendRecorder';
 import { getRecording } from '../../state/recordingStore';
 import { CONSOLE_POSITIONS, getConsolePosition } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
@@ -155,8 +157,80 @@ export function buildPanelChannels(
               range: ch.range,
               limits: ch.limits,
               nominalValue: ch.nominalValue,
+              // Conditional spread, never `provenance: ch.provenance`: the
+              // no-key-when-absent invariant (g1SpacecraftProfile.test.ts:366)
+              // keeps every shipped bundled def byte-identical.
+              ...(ch.provenance ? { provenance: ch.provenance } : {}),
             },
           ]
         : [];
     });
+}
+
+/**
+ * T4: profile-only channel ids — active catalog ids no shipped FLOOR already
+ * renders, in catalog order.
+ *
+ * The docked consoles curate a FIXED roster (`consolePositions`), the compact
+ * subsystem strip owns the `SUBSYSTEMS.channels` taxonomy, and the trend
+ * recorder records `TREND_CHANNEL_IDS`. A spacecraft profile may declare ids
+ * none of those floors ever plot — under T3's curated ∩ profile derivation
+ * such an id was silently INVISIBLE on the FLIGHT console even though the
+ * profile deliberately declared it. This derivation names exactly that
+ * remainder:
+ *
+ *   profileOnly(catalog) = catalog ids
+ *     − (union of CONSOLE_POSITIONS channelIds
+ *        ∪ SUBSYSTEMS.channels ∪ TREND_CHANNEL_IDS)
+ *
+ * taken in CATALOG (profile-declaration) order via a Set. It is a pure
+ * function of the def list the caller passes (`getChannelCatalog()` at the
+ * call site, so a profile swap re-derives it); the exclusion floors are the
+ * three shipped static rosters, read at call time. "Profile-only" is a
+ * DERIVED remainder here, not a schema field — a `subsystem:`-style field on
+ * the profile def was explicitly deferred (design §4), so nothing in this
+ * module invents one.
+ *
+ * INVARIANTS (pinned in panelSampling.test.ts):
+ * - Bundled catalog → []: the 35-id catalog is exactly the roster union plus
+ *   floors over ids already in it, so no id survives the subtraction.
+ * - `default.yaml` → []: it compiles to the same 35 ids.
+ * - `example-cubesat.yaml` → ['adcs-mag-x', 'adcs-gyro-bias', 'sci-det-counts']:
+ *   its three telemetered ids (ttc-snr, eps-batt-t2, comms-tx) are curated
+ *   (ttc-snr is a CROSS-PANEL duplicate — TTC LINK BUDGET and COMMS
+ *   TRANSPONDER/RF — and the union deduplicates it), leaving only the three
+ *   dark profile-only declarations, in declaration order.
+ *
+ * Alias and dark ids alike SURVIVE: a profile-only id whose `extractor:` names
+ * a shipped extractor (an alias — e.g. id `plt-tx`, extractor `comms-tx`) is
+ * included and plots live through the unchanged `StripTile` live/dead split;
+ * a dark id (no extractor) is included and renders its honest NO DATA stub.
+ * The derivation itself NEVER filters on telemetered-ness.
+ *
+ * Contract: DETERMINISTIC + TOTAL, like the rest of this module — no store
+ * subscription, no mutation of its inputs (the floors are rebuilt per call),
+ * [] for an empty catalog, and duplicate catalog ids (which the profile
+ * compiler already rejects) are emitted once, in first-seen order.
+ */
+export function deriveProfileOnlyChannelIds(
+  catalog: readonly { readonly id: string }[],
+): string[] {
+  const excluded = new Set<string>();
+  for (const pos of CONSOLE_POSITIONS) {
+    for (const panel of pos.panels) {
+      for (const id of panel.channelIds ?? []) excluded.add(id);
+    }
+  }
+  for (const sub of SUBSYSTEMS) {
+    for (const id of sub.channels) excluded.add(id);
+  }
+  for (const id of TREND_CHANNEL_IDS) excluded.add(id);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const def of catalog) {
+    if (excluded.has(def.id) || seen.has(def.id)) continue;
+    seen.add(def.id);
+    out.push(def.id);
+  }
+  return out;
 }

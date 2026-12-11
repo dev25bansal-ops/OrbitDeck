@@ -24,7 +24,12 @@ import type { ConsolePosition, ConsolePositionId, PanelKind } from './consolePos
 import { CONSOLE_POSITIONS } from './consolePositions';
 import type { StripChannel } from './StackedStripPanel';
 import { parseTelemetryCsv } from '../../data/telemetryRecording';
+import { setActiveProfile } from '../../data/channelResolver';
+import { compileSpacecraftProfile } from '../../data/spacecraftProfile';
 import { clearRecording, loadRecording } from '../../state/recordingStore';
+import { useModalStore } from '../../state/modalStore';
+import { ModalLayer } from '../layout/ModalLayer';
+import { getModalDef, type ModalCtx } from '../layout/modalRegistry';
 import { ConsoleLayout } from './ConsoleLayout';
 
 // ── fake domain shapes (only the fields ConsoleLayout actually reads) ───────
@@ -77,7 +82,10 @@ interface TwinState {
   altitudeKm: number;
   latitudeDeg: number;
   longitudeDeg: number;
-  spacecraftModel: { id: string };
+  // Optional so the F2 cold-twin case can set it undefined — the production
+  // store CAN commit a frame before the model exists (ConsoleLayout.tsx:408
+  // reads `state.spacecraftModel?.id` for exactly that).
+  spacecraftModel?: { id: string };
 }
 
 interface TwinSnapshot {
@@ -131,7 +139,10 @@ const h = vi.hoisted(() => ({
       altitudeKm: 550,
       latitudeDeg: 12.5,
       longitudeDeg: -77.25,
-      spacecraftModel: { id: 'test-bus' },
+      // Widened `| undefined` so the F2 cold-twin cases can drive the real
+      // ConsoleLayout with a model-less frame (the store commits one before
+      // the model attaches; ConsoleLayout.tsx:408 reads `?.id`).
+      spacecraftModel: { id: 'test-bus' } as { id: string } | undefined,
     },
     history: [] as Frame[],
     alarms: [] as { id: string; severity: string; acknowledged: boolean; cleared: boolean }[],
@@ -247,6 +258,10 @@ vi.mock('./StackedStripPanel', () => ({
       data-channels={props.channels.map((ch) => ch.id).join(',')}
       data-points={props.channels.map((ch) => ch.samples.length).join(',')}
       data-units={props.channels.map((ch) => ch.unit).join(',')}
+      data-provenances={props.channels.map((ch) => ch.provenance ?? '').join(',')}
+      data-provenance-keys={props.channels
+        .map((ch) => (Object.prototype.hasOwnProperty.call(ch, 'provenance') ? 'key' : 'nokey'))
+        .join(',')}
       aria-label={`${props.subsystem} engineering strips`}
     />
   ),
@@ -338,9 +353,13 @@ vi.mock('../spaceweather/SpaceWeatherHUDModal', () => ({
     onClose?: () => void;
   }) => (
     <div data-testid="panel-wx-modal" data-state-ts={String(props.state?.timestamp)}>
-      <button type="button" data-testid="wx-close" onClick={props.onClose}>
-        CLOSE
-      </button>
+      <div className="od-dialog-backdrop fixed inset-0 z-50">
+        <div className="od-dialog-surface">
+          <button type="button" data-testid="wx-close" onClick={props.onClose}>
+            CLOSE
+          </button>
+        </div>
+      </div>
     </div>
   ),
 }));
@@ -461,6 +480,10 @@ const settleLazyTiles = async (): Promise<void> => {
 };
 
 beforeEach(() => {
+  // The modal store is REAL (not mocked): the space-weather tile now opens
+  // the registered `spaceweather` def through it. Reset between cases so a
+  // flag set by one case can never leak an open dialog into the next.
+  useModalStore.setState({ open: {}, debriefForkTimeSec: undefined });
   h.clock = { ...COUNTDOWN };
   h.snap = {
     state: {
@@ -493,10 +516,16 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useModalStore.setState({ open: {}, debriefForkTimeSec: undefined });
+  vi.unstubAllEnvs();
   // The recording store is a module-level source shared with panelSampling's
   // suit; a case that loads one must never leak into the next (same reset the
   // shipped recording suites do in their own afterEach).
   clearRecording();
+  // Same discipline for the active spacecraft profile (channelResolver
+  // singleton): the profile-active cases below set it mid-render, and every
+  // other case in this file pins no-profile (bundled catalog) behaviour.
+  setActiveProfile(null);
 });
 
 // ── tests ───────────────────────────────────────────────────────────────────
@@ -723,6 +752,373 @@ describe('ConsoleLayout · strip banks from the 1 Hz history', () => {
   });
 });
 
+// ── G1 profile-active strips: curated ∩ profile derivation ───────────────────
+//
+// The suites above pin no-profile (bundled catalog) behaviour byte-for-byte.
+// Under an active spacecraft profile (channelResolver.setActiveProfile),
+// StripTile resolves each curated id through getChannel, so the profile's
+// channel set defines the tile: curated ids the profile does not declare
+// drop silently (the profile IS the spacecraft definition), and a panel
+// whose whole curation is absent renders the explicit empty state — header
+// plus "No channels for this position in the active spacecraft profile" —
+// instead of a bare empty div indistinguishable from a rendering failure.
+// Present-but-dark channels (declared, no extractor) keep the NO DATA stub.
+// The deferred "PROFILE CHANNELS" strip for profile-only ids (adcs-mag-x
+// etc.) is out of scope here.
+
+describe('ConsoleLayout · strips under an active spacecraft profile', () => {
+  const EMPTY_LINE = 'No channels for this position in the active spacecraft profile';
+  const emptyRegionLabel = (title: string): string =>
+    `${title} engineering strips — no channels for this position in the active spacecraft profile`;
+
+  /**
+   * The shipped example profile's channel set, compiled through the real
+   * parser — the same six declarations `tests/unit/exampleCubesatProfile.test.ts`
+   * pins against the YAML file. Compiled from an inline document here because
+   * this suite is co-located with the component (fs reads + the yaml parser
+   * belong to the tests/unit suite, not the jsdom component suite): ttc-snr,
+   * eps-batt-t2, comms-tx telemetered (re-labelled); adcs-mag-x,
+   * adcs-gyro-bias, sci-det-counts dark.
+   */
+  const compileExampleProfile = () => {
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'example-cubesat',
+      name: 'Example 3U CubeSat (fictional)',
+      channels: [
+        { id: 'ttc-snr', title: 'DOWNLINK Eb/N0', unit: 'dB', range: { min: 0, max: 25 }, limits: { redlineLow: 5, warnLow: 8 }, nominalValue: 15, extractor: 'ttc-snr' },
+        { id: 'eps-batt-t2', title: 'BATT-2 CELL TEMP', unit: '°C', range: { min: -20, max: 60 }, limits: { redlineLow: -10, warnLow: 0, warnHigh: 40, redlineHigh: 55 }, nominalValue: 18, extractor: 'eps-batt-t2' },
+        { id: 'comms-tx', title: 'S-BAND TX POWER', unit: 'dBm', range: { min: 15, max: 40 }, limits: { redlineLow: 20, warnLow: 25, warnHigh: 35, redlineHigh: 38 }, nominalValue: 30, extractor: 'comms-tx' },
+        { id: 'adcs-mag-x', title: 'MAG X BODY FIELD', unit: 'nT', range: { min: -60000, max: 60000 }, nominalValue: 0 },
+        { id: 'adcs-gyro-bias', title: 'GYRO BIAS X', unit: 'deg/hr', range: { min: -5, max: 5 }, nominalValue: 0, limits: { warnLow: -1, warnHigh: 1 } },
+        { id: 'sci-det-counts', title: 'PARTICLE DETECTOR COUNTS', unit: 'cps', range: { min: 0, max: 5000 }, nominalValue: 1200, limits: { warnLow: 200, warnHigh: 4000 } },
+      ],
+      faults: {
+        enabled: ['RW2_BEARING_DEGRADATION', 'BATTERY_CELL2_THERMAL_RUNAWAY', 'COMMS_LINK_LOSS'],
+        defaults: { COMMS_LINK_LOSS: 1.2 },
+      },
+    });
+    expect(
+      result.problems,
+      `example-profile fixture must compile cleanly, got: ${JSON.stringify(result.problems)}`,
+    ).toEqual([]);
+    if (!result.profile) throw new Error('example-profile fixture rejected');
+    return result.profile;
+  };
+
+  it('FLIGHT: BUS INTEGRITY SUMMARY (flt-*) has empty intersection and says so explicitly', async () => {
+    setActiveProfile(compileExampleProfile());
+    render(<ConsoleLayout position="FLIGHT" />);
+
+    const empty = screen.getByTestId('strip-empty-BUS INTEGRITY SUMMARY');
+    expect(empty.textContent).toBe(EMPTY_LINE);
+    // The tile header survives: a named region, not a bare div.
+    expect(tileByLabel(emptyRegionLabel('BUS INTEGRITY SUMMARY'))).not.toBeNull();
+    // No live bank — the flt-* curation is absent from this profile, so BUS
+    // INTEGRITY SUMMARY plots nothing live (T4 pin rewrite: this first
+    // assertion survives verbatim; only the stub assertion below changed).
+    expect(screen.queryAllByTestId('panel-strip')).toHaveLength(0);
+    // T4 PIN REWRITE (deliberate): previously this asserted
+    // `queryByTestId(/^strip-nodata-/)` was null — the absent curated ids
+    // dropped silently and no stubs existed anywhere on FLIGHT. FLIGHT now
+    // ALSO docks the synthetic PROFILE CHANNELS tile LAST (design: one
+    // derived strip through the unchanged StripTile), carrying exactly the
+    // three profile-only ids this profile declares and no floor renders
+    // (adcs-mag-x, adcs-gyro-bias, sci-det-counts) — all dark, so each is an
+    // honest NO DATA stub under the T4 stub-region name, with the
+    // "3 ch · No downlink" header. The BUS INTEGRITY empty state above is
+    // unchanged; what changed is only that profile-only ids are no longer
+    // invisible.
+    const profileRegion = tileByLabel(stubRegionLabel('PROFILE CHANNELS', 3));
+    expect(profileRegion?.getAttribute('aria-label')).toBe(
+      'PROFILE CHANNELS engineering strips — 3 channels not telemetered',
+    );
+    expect(profileRegion?.textContent ?? '').toContain('3 ch · No downlink');
+    expect(profileRegion?.textContent ?? '').toContain('PROFILE CHANNELS');
+    for (const id of ['adcs-mag-x', 'adcs-gyro-bias', 'sci-det-counts']) {
+      expect(screen.getByTestId(`strip-nodata-${id}`)).not.toBeNull();
+    }
+    expect(screen.getAllByTestId(/^strip-nodata-/)).toHaveLength(3);
+    // Region names stay unique (K3R-49): neither live bank exists here, and
+    // the empty + profile-stub regions carry distinct names.
+    const names = screen
+      .getAllByRole('region')
+      .map((el) => el.getAttribute('aria-label'))
+      .filter((n): n is string => n !== null);
+    expect(new Set(names).size).toBe(names.length);
+    await settleLazyTiles();
+  });
+
+  it('EPS: SOLAR GENERATION is empty under the profile while POWER & BATTERY plots eps-batt-t2; absent ids omit silently', () => {
+    setActiveProfile(compileExampleProfile());
+    pushHistory([frame(1_000, FULL_STATE), frame(2_000, FULL_STATE)]);
+    render(<ConsoleLayout position="EPS" />);
+
+    expect(screen.getByTestId('strip-empty-SOLAR GENERATION').textContent).toBe(EMPTY_LINE);
+    expect(screen.queryByTestId('strip-empty-POWER & BATTERY')).toBeNull();
+    expect(screen.getAllByTestId(/^strip-empty-/)).toHaveLength(1);
+
+    // The one curated id the profile declares telemetered plots normally —
+    // under the profile's own re-labelled def (extractor identity is pinned
+    // by tests/unit/exampleCubesatProfile.test.ts).
+    const banks = screen.getAllByTestId('panel-strip');
+    expect(banks).toHaveLength(1);
+    const [power] = banks as [HTMLElement];
+    expect(power.getAttribute('data-subsystem')).toBe('POWER & BATTERY');
+    expect(power.getAttribute('data-channels')).toBe('eps-batt-t2');
+    expect(power.getAttribute('data-points')).toBe('2');
+    expect(power.getAttribute('data-units')).toBe('°C');
+
+    // Individual absences are silent omission (profile IS the definition):
+    // no NO DATA stubs for eps-bus-v / eps-soc / eps-load-i / eps-batt-t.
+    expect(screen.queryByTestId(/^strip-nodata-/)).toBeNull();
+  });
+
+  it('GNC: ADCS ATTITUDE and REACTION WHEEL CLUSTER both render the explicit empty line', () => {
+    setActiveProfile(compileExampleProfile());
+    render(<ConsoleLayout position="GNC" />);
+
+    expect(screen.getByTestId('strip-empty-ADCS ATTITUDE').textContent).toBe(EMPTY_LINE);
+    expect(screen.getByTestId('strip-empty-REACTION WHEEL CLUSTER').textContent).toBe(EMPTY_LINE);
+    expect(screen.getAllByTestId(/^strip-empty-/)).toHaveLength(2);
+    expect(screen.queryAllByTestId('panel-strip')).toHaveLength(0);
+  });
+
+  it('SCIENCE: PAYLOAD HEALTH renders the explicit empty line (its sci-* curation is absent, not dark)', async () => {
+    setActiveProfile(compileExampleProfile());
+    render(<ConsoleLayout position="SCIENCE" />);
+
+    expect(screen.getByTestId('strip-empty-PAYLOAD HEALTH').textContent).toBe(EMPTY_LINE);
+    expect(tileByLabel(emptyRegionLabel('PAYLOAD HEALTH'))).not.toBeNull();
+    expect(screen.queryByTestId(/^strip-nodata-/)).toBeNull();
+    await settleLazyTiles();
+  });
+
+  it('a present-but-dark channel stays a NO DATA stub — only wholesale absence is the empty line', () => {
+    // A profile declaring ONLY eps-soc, dark (no extractor key): the curated
+    // POWER & BATTERY panel intersects at exactly that one present-but-dark
+    // channel, so it must keep the stub path — NOT the empty state, which
+    // would claim the position has no channels at all.
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'dark-soc-probe',
+      name: 'Dark SoC probe',
+      channels: [
+        { id: 'eps-soc', title: 'BATTERY SoC (bench rig offline)', unit: '%', range: { min: 0, max: 100 } },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('dark-soc probe fixture rejected');
+    setActiveProfile(result.profile);
+    pushHistory([frame(1_000, FULL_STATE)]);
+    render(<ConsoleLayout position="EPS" />);
+
+    expect(screen.getByTestId('strip-nodata-eps-soc').textContent).toContain('not telemetered');
+    const bank = tileByLabel(stubRegionLabel('POWER & BATTERY', 1));
+    expect(bank?.textContent ?? '').toContain('1 ch · No downlink');
+    expect(screen.queryByTestId('strip-empty-POWER & BATTERY')).toBeNull();
+    // The wholly-absent neighbour panel still gets the explicit empty line.
+    expect(screen.getByTestId('strip-empty-SOLAR GENERATION').textContent).toBe(EMPTY_LINE);
+    expect(screen.queryByTestId('panel-strip')).toBeNull();
+  });
+
+  it('re-renders on profile activation after mount, and restores the bundled bank when the profile clears', () => {
+    // Boot renders with the bundled catalog and swaps the profile in when the
+    // fetch settles (main.tsx ProfileGate). StripTile's revision subscription
+    // must carry that swap into the tiles: no remount, no stale defs.
+    pushHistory([frame(1_000, FULL_STATE)]);
+    const { unmount } = render(<ConsoleLayout position="EPS" />);
+    const [bundled] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(bundled.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc,eps-load-i,eps-batt-t,eps-batt-t2');
+    expect(screen.queryByTestId(/^strip-empty-/)).toBeNull();
+
+    act(() => {
+      setActiveProfile(compileExampleProfile());
+    });
+    expect(screen.getByTestId('strip-empty-SOLAR GENERATION').textContent).toBe(EMPTY_LINE);
+    const [profiled] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(profiled.getAttribute('data-channels')).toBe('eps-batt-t2');
+
+    act(() => {
+      setActiveProfile(null);
+    });
+    const [restored] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(restored.getAttribute('data-channels')).toBe('eps-bus-v,eps-soc,eps-load-i,eps-batt-t,eps-batt-t2');
+    expect(screen.queryByTestId(/^strip-empty-/)).toBeNull();
+    unmount();
+  });
+
+  // ── T4: the synthetic PROFILE CHANNELS tile (FLIGHT only, docked LAST) ──────
+  //
+  // Design: `profileOnly = activeCatalog − union(CONSOLE_POSITIONS channelIds
+  // ∪ SUBSYSTEMS.channels ∪ TREND_CHANNEL_IDS)` in profile order (pure helper
+  // `panelSampling.deriveProfileOnlyChannelIds`, pinned in panelSampling.test).
+  // When non-empty it docks LAST on FLIGHT as ONE synthetic
+  // `{kind:'strip', title:'PROFILE CHANNELS'}` through the unchanged StripTile:
+  // telemetered (alias) ids plot live, dark ids keep NO DATA stubs, and a
+  // loaded recording promotes a recorded profile-only column. It is NOT in
+  // the static roster, so the bundled/default catalogs (remainder []) dock
+  // nothing extra, and non-FLIGHT positions never gain the tile.
+
+  it('T4 mixed alias+dark: a telemetered alias plots LIVE in PROFILE CHANNELS and is not duplicated in BUS INTEGRITY', () => {
+    // plt-tx aliases the shipped comms-tx extractor; sci-det-counts stays
+    // dark. The curated flt-* ids are absent from this profile, so BUS
+    // INTEGRITY keeps its T3 explicit empty line — the alias must appear
+    // ONLY under PROFILE CHANNELS, never folded into the BUS bank.
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'alias-dark-probe',
+      name: 'Alias + dark probe',
+      channels: [
+        { id: 'plt-tx', title: 'PAYLOAD TX PRIME', unit: 'dBm', range: { min: 15, max: 40 }, nominalValue: 30, extractor: 'comms-tx' },
+        { id: 'sci-det-counts', title: 'PARTICLE DETECTOR COUNTS', unit: 'cps', range: { min: 0, max: 5000 }, nominalValue: 1200 },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('alias+dark fixture rejected');
+    setActiveProfile(result.profile);
+    pushHistory([frame(1_000, FULL_STATE), frame(2_000, FULL_STATE)]);
+    render(<ConsoleLayout position="FLIGHT" />);
+
+    expect(screen.getByTestId('strip-empty-BUS INTEGRITY SUMMARY')).not.toBeNull();
+    const banks = screen.getAllByTestId('panel-strip');
+    expect(banks).toHaveLength(1);
+    const [profileBank] = banks as [HTMLElement];
+    expect(profileBank.getAttribute('data-subsystem')).toBe('PROFILE CHANNELS');
+    expect(profileBank.getAttribute('data-channels')).toBe('plt-tx');
+    expect(profileBank.getAttribute('data-points')).toBe('2');
+    expect(profileBank.getAttribute('data-units')).toBe('dBm');
+    // The dark remainder rides the same tile's qualified stub region (K3R-49
+    // distinct names), with NO "No downlink" header on a mixed bank.
+    const stubRegion = tileByLabel(stubRegionLabel('PROFILE CHANNELS', 1));
+    expect(stubRegion?.getAttribute('aria-label')).toBe(
+      'PROFILE CHANNELS engineering strips — 1 channel not telemetered',
+    );
+    expect(stubRegion?.textContent ?? '').not.toMatch(/no downlink/i);
+    expect(screen.getByTestId('strip-nodata-sci-det-counts')).not.toBeNull();
+    // No duplication: the alias id lives in exactly one bank on the console
+    // (live here — never a stub, never folded into BUS INTEGRITY).
+    expect(screen.queryByTestId('strip-nodata-plt-tx')).toBeNull();
+    const names = screen
+      .getAllByRole('region')
+      .map((el) => el.getAttribute('aria-label'))
+      .filter((n): n is string => n !== null);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('T4: non-FLIGHT positions dock no PROFILE CHANNELS tile even when profile-only ids exist', () => {
+    setActiveProfile(compileExampleProfile());
+    pushHistory([frame(1_000, FULL_STATE)]);
+    render(<ConsoleLayout position="EPS" />);
+
+    expect(screen.queryByTestId('strip-nodata-adcs-mag-x')).toBeNull();
+    expect(screen.queryByTestId('strip-nodata-adcs-gyro-bias')).toBeNull();
+    expect(screen.queryByTestId('strip-nodata-sci-det-counts')).toBeNull();
+    expect(tileByLabel(stubRegionLabel('PROFILE CHANNELS', 3))).toBeNull();
+    // EPS itself is unchanged by T4: SOLAR GENERATION empty line, POWER &
+    // BATTERY live on eps-batt-t2 only.
+    expect(screen.getByTestId('strip-empty-SOLAR GENERATION')).not.toBeNull();
+    const [power] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(power.getAttribute('data-subsystem')).toBe('POWER & BATTERY');
+    expect(power.getAttribute('data-channels')).toBe('eps-batt-t2');
+  });
+
+  it('T4: the PROFILE CHANNELS tile appears/disappears when the profile swaps after mount', () => {
+    // Boot = bundled catalog (remainder []): no synthetic tile. The profile
+    // fetch settling (main.tsx ProfileGate) must dock it via the parent's
+    // profile-revision subscription — no remount. Clearing the profile must
+    // remove it again.
+    render(<ConsoleLayout position="FLIGHT" />);
+    expect(screen.queryByTestId('strip-nodata-adcs-mag-x')).toBeNull();
+    expect(tileByLabel(stubRegionLabel('PROFILE CHANNELS', 3))).toBeNull();
+
+    act(() => {
+      setActiveProfile(compileExampleProfile());
+    });
+    expect(screen.getByTestId('strip-nodata-adcs-mag-x')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-adcs-gyro-bias')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-sci-det-counts')).not.toBeNull();
+    expect(tileByLabel(stubRegionLabel('PROFILE CHANNELS', 3))?.textContent ?? '').toContain(
+      '3 ch · No downlink',
+    );
+
+    act(() => {
+      setActiveProfile(null);
+    });
+    expect(screen.queryByTestId('strip-nodata-adcs-mag-x')).toBeNull();
+    expect(tileByLabel(stubRegionLabel('PROFILE CHANNELS', 3))).toBeNull();
+    // Back on the bundled catalog the curated BUS INTEGRITY bank is whole
+    // again (dark only because this case pushed no history).
+    expect(screen.getByTestId('strip-nodata-flt-health')).not.toBeNull();
+  });
+
+  it('an estimated-provenance profile channel threads provenance to the strip bank; bundled stays key-less', () => {
+    // End-to-end of the docked threading: a profile re-declares the curated
+    // flt-alt with provenance 'estimated' (extractor unchanged — metadata
+    // never routes). StripTile builds the live StripChannel via the
+    // conditional spread, so the bank carries provenance 'estimated' as an
+    // OWN key; on the bundled catalog (no active profile) the same bank
+    // carries no key at all — the no-key-when-absent invariant
+    // (g1SpacecraftProfile.test.ts:366) that keeps bundled rendering
+    // byte-identical (no badge node in StripChart). The mock stands in for
+    // StackedStripPanel/StripChart; the badge itself is pinned in
+    // StripChart.test.tsx.
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'provenance-probe',
+      name: 'Provenance probe',
+      channels: [
+        { id: 'flt-alt', title: 'ALT ESTIMATE', unit: 'km', range: { min: 0, max: 1000 }, extractor: 'flt-alt', provenance: 'estimated' },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('provenance-probe fixture rejected');
+    setActiveProfile(result.profile);
+    pushHistory([frame(1_000, FULL_STATE), frame(2_000, FULL_STATE)]);
+    render(<ConsoleLayout position="FLIGHT" />);
+    // flt-alt is BUS INTEGRITY SUMMARY's only intersection with this
+    // profile (the other curated flt-* ids are absent → silent omission),
+    // and it plots live: the bank carries the declared provenance.
+    const [bank] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(bank.getAttribute('data-channels')).toBe('flt-alt');
+    expect(bank.getAttribute('data-provenances')).toBe('estimated');
+    expect(bank.getAttribute('data-provenance-keys')).toBe('key');
+  });
+
+  it('bundled catalog: live strip channels carry no provenance key (byte-identical default)', () => {
+    pushHistory([frame(1_000, FULL_STATE)]);
+    render(<ConsoleLayout position="FLIGHT" />);
+    const [bank] = screen.getAllByTestId('panel-strip') as [HTMLElement];
+    expect(bank.getAttribute('data-provenances')).toBe(',,,');
+    expect(bank.getAttribute('data-provenance-keys')).toBe('nokey,nokey,nokey,nokey');
+  });
+
+  it('T4 recording promotion: a recorded profile-only column plots live through PROFILE CHANNELS', () => {
+    // Same fixture shape as the MCC F4 safety net below (`:919-925`-era
+    // RECORDED_CSV): a CSV column the recording carries promotes its stub to
+    // a live strip — here for the DARK profile-only id adcs-mag-x, which has
+    // no twin extractor at all. The recording WINS (samplesForChannel G3
+    // branch), so the twin's frames are irrelevant; the other two
+    // profile-only ids stay honest stubs.
+    setActiveProfile(compileExampleProfile());
+    const parsed = parseTelemetryCsv('time,adcs-mag-x\n0,12000\n1,12100\n2,12200\n');
+    if (!parsed.ok) throw new Error(`fixture rejected: ${JSON.stringify(parsed.errors)}`);
+    loadRecording(parsed.recording);
+    render(<ConsoleLayout position="FLIGHT" />);
+
+    const banks = screen.getAllByTestId('panel-strip');
+    expect(banks).toHaveLength(1);
+    const [profileBank] = banks as [HTMLElement];
+    expect(profileBank.getAttribute('data-subsystem')).toBe('PROFILE CHANNELS');
+    expect(profileBank.getAttribute('data-channels')).toBe('adcs-mag-x');
+    expect(profileBank.getAttribute('data-points')).toBe('3');
+    expect(profileBank.getAttribute('data-units')).toBe('nT');
+    expect(screen.queryByTestId('strip-nodata-adcs-mag-x')).toBeNull();
+    expect(screen.getByTestId('strip-nodata-adcs-gyro-bias')).not.toBeNull();
+    expect(screen.getByTestId('strip-nodata-sci-det-counts')).not.toBeNull();
+  });
+});
+
 // ── MCC F4: one sampling fold, not two ─────────────────────────────────────
 //
 // THE DEFECT. `ConsoleLayout.StripTile` and `panelSampling.samplesForChannel`
@@ -829,12 +1225,12 @@ describe('ConsoleLayout · mission clock tiles', () => {
   it('tells the operator how to start when stopped, and not when running', () => {
     h.clock = { ...IN_FLIGHT }; // running: false
     const { unmount } = render(<ConsoleLayout position="GNC" />);
-    expect(screen.getByText(/BEGIN COUNTDOWN/i)).toBeTruthy();
+    expect(screen.getByText(/Begin countdown/i)).toBeTruthy();
     unmount();
 
     h.clock = { ...COUNTDOWN }; // running: true
     render(<ConsoleLayout position="GNC" />);
-    expect(screen.queryByText(/BEGIN COUNTDOWN/i)).toBeNull();
+    expect(screen.queryByText(/Begin countdown/i)).toBeNull();
   });
 });
 
@@ -852,6 +1248,13 @@ describe('ConsoleLayout · map tile', () => {
 
     const wall = screen.getByTestId('panel-map');
     expect(wall.getAttribute('data-track')).toBe('3');
+    // Container-query audit: the wall's height responds to the CONSOLE (the
+    // @container at ConsoleLayout:582) width via @sm:, not the viewport via
+    // sm: — a tile-internal rule gated on viewport width tallens a narrow
+    // tile on a wide window and keeps a wide floating tile short.
+    const wallBox = wall.parentElement;
+    expect(wallBox?.classList.contains('@sm:h-72')).toBe(true);
+    expect(wallBox?.classList.contains('sm:h-72')).toBe(false);
     expect(wall.getAttribute('data-alt')).toBe('0');
     expect(wall.getAttribute('data-sclat')).toBe('12.5');
     expect(wall.getAttribute('data-sclon')).toBe('-77.25');
@@ -905,24 +1308,232 @@ describe('ConsoleLayout · map tile', () => {
 
 describe('ConsoleLayout · space-weather tile', () => {
   it('keeps the HUD modal unmounted until the dock button opens it, and closes on request', async () => {
-    const { container } = render(<ConsoleLayout position="COMMS" />);
+    // The tile no longer mounts the HUD itself: it flips the registered
+    // `spaceweather` store flag and <ModalLayer> (mounted here as App does)
+    // renders the def. Until the click the flag is unset and no HUD exists.
+    renderConsoleWithLayer('COMMS');
     expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
-    expect(container.textContent ?? '').not.toContain('Loading space weather hud');
+    expect(useModalStore.getState().open.spaceweather).toBeUndefined();
 
     fireEvent.click(screen.getByTestId('spacewx-open-btn'));
-    // The lazy modal chunk is still in flight → the tile's own Suspense stub.
-    expect(container.textContent ?? '').toContain('Loading space weather hud');
 
     const modal = (await screen.findByTestId('panel-wx-modal')) as HTMLElement;
-    const dialog = screen.getByRole('dialog', { name: 'Space weather and orbital environment' });
-    expect(dialog.contains(modal)).toBe(true);
-    // The modal mount subscribes to the live twin state (10 Hz while open).
+    expect(useModalStore.getState().open.spaceweather).toBe(true);
+    // Same content/props as the old local mount: ctx.state is the live twin
+    // state the HUD reads (the registry def renders <SpaceWeatherHUDModal
+    // state={ctx.state} onClose={close} />).
     expect(modal.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
 
     fireEvent.click(screen.getByTestId('wx-close'));
     await waitFor(() => {
       expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
     });
+    expect(useModalStore.getState().open.spaceweather).toBeUndefined();
+  });
+});
+
+// ── Space-weather tile → registered modal (single registry mount) ───────────
+//
+// The docked tile used to mount its own unregistered <Modal> from local
+// useState (old ConsoleLayout SpaceWxMount): no onClose, so ModalLayer's
+// Escape chain never saw it and Modal's backdrop dismissal was inert, and
+// opening Tools→Space Weather stacked a SECOND aria-modal dialog with the
+// same title. The tile now flips the `spaceweather` store flag and the
+// ONE registry mount (modalRegistry def → ModalSlot → Modal with onClose)
+// renders the HUD — the same door MissionHeader / the Tools menu use.
+//
+// Pre-fix trace (why pins (b)/(c) were red by construction): the old mount
+// rendered <Modal title="Space weather and orbital environment"> with NO
+// onClose prop. Modal.tsx gates backdrop dismissal on onCloseRef.current
+// (null ⇒ mousedown/mouseup handlers return early), and ModalLayer's
+// Escape dispatcher only closes REGISTERED defs visible via the store —
+// the local useState flag was invisible to it. So Escape and backdrop
+// click both did nothing, and only the body's own CLOSE button worked.
+// No stash/copy red-run was done: the task forbids stash/copy games with
+// live foreign edits, and the pre-fix code citation above is sufficient
+// falsification. These pins mount the REAL ModalLayer + ModalSlot +
+// Modal (only the HUD leaf is mocked, above) beside the console, exactly
+// as App composes them (App.tsx:520).
+
+/** Minimal ModalCtx for the registry layer — only the fields the
+ *  spaceweather def path touches (`state` for the HUD, the record gates). */
+const makeModalCtx = (): ModalCtx =>
+  ({
+    state: h.snap.state,
+    aarRecord: null,
+    setAarRecord: vi.fn(),
+    clearAarRecord: vi.fn(),
+  }) as unknown as ModalCtx;
+
+const renderConsoleWithLayer = (position: ConsolePositionId) =>
+  render(
+    <>
+      <ConsoleLayout position={position} />
+      <ModalLayer ctx={makeModalCtx()} />
+    </>,
+  );
+
+const ariaModalCount = (): number =>
+  document.querySelectorAll('[aria-modal="true"]').length;
+
+describe('ConsoleLayout · space-weather tile opens the REGISTERED modal', () => {
+  it('(a) tile click opens exactly one dialog — the registered spaceweather def', async () => {
+    renderConsoleWithLayer('COMMS');
+    expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
+    expect(ariaModalCount()).toBe(0);
+
+    fireEvent.click(screen.getByTestId('spacewx-open-btn'));
+
+    // Exactly one aria-modal dialog, and it is the registry's: the store
+    // flag is set (the tile flipped it) and the def's title is the name.
+    await waitFor(() => {
+      expect(useModalStore.getState().open.spaceweather).toBe(true);
+      expect(screen.queryByTestId('panel-wx-modal')).not.toBeNull();
+    });
+    expect(ariaModalCount()).toBe(1);
+    const dialog = screen.getByRole('dialog', { name: getModalDef('spaceweather').title });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    const modal = screen.getByTestId('panel-wx-modal') as HTMLElement;
+    expect(dialog.contains(modal)).toBe(true);
+    // Same content/props as the old local mount: ctx.state is the live
+    // twin state the HUD reads.
+    expect(modal.getAttribute('data-state-ts')).toBe(String(h.snap.state.timestamp));
+  });
+
+  it('(b) Escape closes it through ModalLayer (red pre-fix: unregistered, no onClose)', async () => {
+    renderConsoleWithLayer('COMMS');
+    fireEvent.click(screen.getByTestId('spacewx-open-btn'));
+    await screen.findByTestId('panel-wx-modal');
+    expect(ariaModalCount()).toBe(1);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
+    });
+    expect(ariaModalCount()).toBe(0);
+    expect(useModalStore.getState().open.spaceweather).toBeUndefined();
+  });
+
+  it('(c) backdrop click closes it through Modal onClose (red pre-fix: onClose omitted)', async () => {
+    renderConsoleWithLayer('COMMS');
+    fireEvent.click(screen.getByTestId('spacewx-open-btn'));
+    await screen.findByTestId('panel-wx-modal');
+    expect(ariaModalCount()).toBe(1);
+
+    // Modal dismissal requires press AND release on the same
+    // `.od-dialog-backdrop` root (Modal.tsx) — the mocked HUD renders
+    // that root, mirroring the real DialogShell body.
+    const backdrop = document.querySelector('.od-dialog-backdrop') as HTMLElement;
+    expect(backdrop).not.toBeNull();
+    fireEvent.mouseDown(backdrop);
+    fireEvent.mouseUp(backdrop);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('panel-wx-modal')).toBeNull();
+    });
+    expect(ariaModalCount()).toBe(0);
+    expect(useModalStore.getState().open.spaceweather).toBeUndefined();
+  });
+
+  it('opening again via the Tools door cannot stack a second dialog', async () => {
+    renderConsoleWithLayer('COMMS');
+    fireEvent.click(screen.getByTestId('spacewx-open-btn'));
+    await screen.findByTestId('panel-wx-modal');
+    expect(ariaModalCount()).toBe(1);
+
+    // The registered door (what Tools → Space Weather flips) while the
+    // tile's dialog is already up: the same def/store flag, so still one.
+    act(() => {
+      useModalStore.getState().openModal('spaceweather');
+    });
+    // Give React a tick to (not) mount anything new.
+    await settleLazyTiles();
+    expect(ariaModalCount()).toBe(1);
+    expect(screen.getAllByTestId('panel-wx-modal')).toHaveLength(1);
+  });
+});
+
+// ── F2 cold twin (no spacecraftModel yet) ─────────────────────────────────────
+//
+// Mirror of MissionTimeline.component.test.tsx:135-153. The FLIGHT roster's
+// map tile (MapTile) keys its track memo on the model id INSIDE the
+// dependency array (ConsoleLayout.tsx:408) — an unguarded read there throws
+// BEFORE deriveTrackSamples can reach its honest no-track face, taking the
+// whole console down. The sibling mccReactHygiene F2 scan pins that absence
+// textually; this mounts it BEHAVIOURALLY, which is what makes that scan
+// assert replace-candidate. The cold case runs through the REAL ConsoleLayout
+// (full mount, FLIGHT): every tile still docks, the map tile receives the
+// cold frame's raw reading (altitudeKm undefined reaching the wall and
+// computePasses, F1-style), and with an empty history the strip banks keep
+// their honest NO DOWNLINK face (the harness's existing empty-history
+// convention) — nothing invents a track or a model.
+
+describe('ConsoleLayout · F2 cold twin (no spacecraftModel yet)', () => {
+  it('SCAN SELF-TEST: the fixture really is cold (a non-null model would pass vacuously)', () => {
+    const cold: Partial<TwinState> = {
+      timestamp: 1_700_000_000_000,
+      missionTimeSeconds: 0,
+      altitudeKm: undefined,
+      spacecraftModel: undefined,
+    };
+    expect(cold).not.toHaveProperty('latitudeDeg');
+    expect(cold.spacecraftModel).toBeUndefined();
+  });
+
+  it('REGRESSION GUARD: rendering FLIGHT with an undefined spacecraftModel does not throw and docks the honest cold face', async () => {
+    // Cold twin: no spacecraftModel, no altitude, mission time 0, empty
+    // history — the frame the store can commit before the model is attached.
+    h.snap.state = {
+      timestamp: 1_700_000_000_000,
+      missionTimeSeconds: 0,
+      altitudeKm: undefined as unknown as number,
+      latitudeDeg: 0,
+      longitudeDeg: 0,
+      spacecraftModel: undefined,
+    };
+    pushHistory([]);
+    let renderError: unknown = null;
+    try {
+      render(<ConsoleLayout position="FLIGHT" />);
+    } catch (e) {
+      renderError = e;
+    }
+    expect(
+      renderError,
+      'F2: ConsoleLayout threw on a COLD twin frame (`state.spacecraftModel` is undefined). The read sits in the MapTile memo DEPENDENCY ARRAY (ConsoleLayout.tsx:408), so it throws before deriveTrackSamples can reach its honest no-track face — the whole FLIGHT console disappears. Fix: `[memoKey, state.spacecraftModel?.id]`, matching MccWorkspace.tsx:119 and panelRegistry.ts:154.',
+    ).toBeNull();
+
+    // The console itself and the clock/alarm tiles dock…
+    expect(screen.queryByTestId('console-FLIGHT')).not.toBeNull();
+    expect(screen.queryByTestId('big-clock-primary')).not.toBeNull();
+    expect(screen.queryByTestId('panel-alarms')).not.toBeNull();
+    // …the map tile still docks and receives the cold frame's RAW reading —
+    // altitude undefined reaches the wall (no invented 550), and the mocked
+    // deriveTrackSamples still yields its 3 samples so the tile proves it
+    // rendered THROUGH the memo rather than bailing out early.
+    const wall = screen.getByTestId('panel-map');
+    expect(wall.getAttribute('data-track')).toBe('3');
+    expect(wall.getAttribute('data-alt')).toBe('undefined');
+    expect(h.passOptions).toEqual({ altitudeKm: undefined });
+    // Empty history → the FLIGHT strip bank (BUS INTEGRITY SUMMARY) keeps its
+    // honest not-telemetered face: header + "No downlink" count, no live bank.
+    const bank = tileByLabel(stubRegionLabel('BUS INTEGRITY SUMMARY', 4));
+    expect(bank?.textContent ?? '').toContain('4 ch · No downlink');
+    expect(bank?.textContent ?? '').toContain('BUS INTEGRITY SUMMARY');
+    expect(screen.queryByTestId('panel-strip')).toBeNull();
+    await settleLazyTiles();
+  });
+
+  it('a WARM twin with a real model still renders the map tile (guards the fix against over-correcting to "always undefined")', async () => {
+    // beforeEach already restored the warm default (spacecraftModel test-bus,
+    // altitudeKm 550) — assert the control mounts with a real model.
+    expect(h.snap.state.spacecraftModel?.id).toBe('test-bus');
+    render(<ConsoleLayout position="FLIGHT" />);
+    const wall = screen.getByTestId('panel-map');
+    expect(wall.getAttribute('data-track')).toBe('3');
+    expect(wall.getAttribute('data-alt')).toBe('550');
+    await settleLazyTiles();
   });
 });
 
@@ -959,5 +1570,57 @@ describe('ConsoleLayout · lazy dashboard / checklist tiles', () => {
     fireEvent.click(screen.getByTestId('fdir-restart'));
     expect(h.calls.completeScenario).toBe(1);
     expect(h.calls.restartScenario).toBe(1);
+  });
+});
+
+// ── React-19 pilot: dev-only Profiler around strip tiles ────────────────────
+// The strip case wraps StripTile in <Profiler> only when
+// import.meta.env.DEV (the vitest default is true), so the callback logs
+// `profiler-render strip:<title>` via console.debug per commit. Production
+// builds (DEV=false) mount the bare tile — stubbing DEV false across the
+// render makes the same EPS console emit nothing, while the strip bank
+// itself still docks. console.debug is spied (not mocked away), so the
+// callback's own DEV guard is what's under test.
+describe('ConsoleLayout · dev-only strip Profiler (React-19 pilot)', () => {
+  it('logs profiler-render for a strip tile in a dev build', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    try {
+      pushHistory([frame(1_000, FULL_STATE)]);
+      vi.stubEnv('DEV', true);
+      render(<ConsoleLayout position="EPS" />);
+
+      expect(screen.getAllByTestId('panel-strip')).toHaveLength(2);
+      const stripLogs = debug.mock.calls.filter(
+        (call) => typeof call[0] === 'string' && call[0].startsWith('profiler-render strip:'),
+      );
+      expect(stripLogs.length).toBeGreaterThan(0);
+      const [message, payload] = stripLogs[0] as [
+        string,
+        { id: string; phase: string; actualDuration: number; baseDuration: number },
+      ];
+      expect(message).toMatch(/^profiler-render strip:/);
+      expect(payload.id).toMatch(/^strip:/);
+      expect(typeof payload.actualDuration).toBe('number');
+      expect(typeof payload.baseDuration).toBe('number');
+    } finally {
+      debug.mockRestore();
+    }
+  });
+
+  it('emits no profiler-render for the same console in a non-dev build, and the strips still dock', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    try {
+      pushHistory([frame(1_000, FULL_STATE)]);
+      vi.stubEnv('DEV', false);
+      render(<ConsoleLayout position="EPS" />);
+
+      expect(screen.getAllByTestId('panel-strip')).toHaveLength(2);
+      const stripLogs = debug.mock.calls.filter(
+        (call) => typeof call[0] === 'string' && call[0].startsWith('profiler-render strip:'),
+      );
+      expect(stripLogs).toEqual([]);
+    } finally {
+      debug.mockRestore();
+    }
   });
 });

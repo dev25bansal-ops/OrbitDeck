@@ -21,7 +21,7 @@ test('a visitor runs the bundled reaction-wheel drill from the homepage without 
 
   const debrief = page.getByRole('heading', { name: 'After-action review', exact: false });
   await expect(debrief).toBeVisible({ timeout: 10_000 });
-  const report = page.getByRole('dialog', { name: 'After-Action Review (AAR) Debrief' });
+  const report = page.getByRole('dialog', { name: 'After-action review' });
   const scores = report.locator('dl > div').filter({ hasText: 'Operator Readiness Score' });
   await expect(scores.locator('dd')).toHaveText(/\d+(?:\.\d+)?\s*\/\s*100/);
   await expect(report.locator('dl > div').filter({ hasText: 'Checklist steps' }).locator('dd')).toHaveText('4/4');
@@ -29,7 +29,7 @@ test('a visitor runs the bundled reaction-wheel drill from the homepage without 
   await expect(page.getByText(/RW-4 Commanded Active|Momentum compensation/i).first()).toBeVisible();
 
   await report.getByRole('button', { name: 'View Official Certificate' }).click();
-  const certificate = page.getByRole('dialog', { name: 'Certificate of FDIR Operational Competency' });
+  const certificate = page.getByRole('dialog', { name: 'Qualification record' });
   // A visible box can still be buried behind the report; it must receive pointer events.
   await certificate.getByRole('button', { name: 'Close qualification certificate' }).click({ trial: true, timeout: 5_000 });
   await expect(certificate.getByText('Signed export requires a stored run and gateway signing keys.', { exact: false })).toBeVisible();

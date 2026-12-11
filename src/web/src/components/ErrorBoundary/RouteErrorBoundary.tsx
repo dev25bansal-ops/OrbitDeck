@@ -1,5 +1,7 @@
 import React from 'react';
-import { TriangleAlert } from 'lucide-react';
+// Shared dialog error chrome (ModalChrome). Imported here, never edited: the
+// owner of that module adds any slot this boundary needs (see below).
+import { ModalErrorPanel } from '../layout/ModalChrome';
 
 interface Props {
   children: React.ReactNode;
@@ -75,46 +77,48 @@ export class RouteErrorBoundary extends React.Component<Props, State> {
       if (this.props.fallback) return this.props.fallback;
       const { brief, dialogTitle, routeName } = this.props;
       const needsReload = this.state.retryCount >= MAX_RETRIES;
-      const panel = (
-        <div
-          role="alert"
-          data-route-error={routeName}
-          className={dialogTitle
-            ? 'od-dialog-surface flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col overflow-y-auto sm:max-h-[calc(100dvh-3rem)]'
-            : `m-4 min-w-0 rounded-lg border ${brief ? 'border-brief-line bg-brief-sheet text-brief-ink' : 'border-mcc-line bg-mcc-panel text-mcc-text'}`}
+      // Migrated onto the shared ModalErrorPanel chrome. The panel's slot
+      // contract now carries everything this boundary needs, so the old
+      // wrapper div and sidecar disclosure are gone:
+      //  - children slot      → the technical-details disclosure renders
+      //    inside the panel body (pre-migration tint restored per family);
+      //  - surfaceProps       → `data-route-error` (the stable machine
+      //    contract pinned by errorBoundary.test.tsx) sits on the
+      //    role="alert" surface itself again;
+      //  - retryLabel         → 'Retry this section', or 'Reload console'
+      //    once the retry cap is spent (the pre-migration copy);
+      //  - variant='brief'    → /landing + /adopt get the light-paper
+      //    treatment back (brief-sheet/line/ink, brief-mark primary);
+      //  - size='xl' in dialog mode → max-w-xl, the pre-migration width.
+      // Non-dialog presentation stays the panel's full-viewport centred
+      // surface (deliberate decision recorded in ModalChrome's JSDoc);
+      // dialog mode keeps it too — the boundary already sits inside
+      // <Modal>'s trap (ModalSlot), so the panel's backdrop nests inside
+      // the dialog, same as the pre-migration hand-rolled backdrop did,
+      // and the host surface owns any overflow scrolling.
+      return (
+        <ModalErrorPanel
+          title={dialogTitle ? `Could not open: ${dialogTitle}` : 'This section could not load'}
+          message={needsReload
+            ? 'This section still could not load. Reloading restarts the console and clears any in-memory telemetry or after-action record.'
+            : 'The error is isolated to this section. Other views and any in-memory telemetry or after-action record are unaffected.'}
+          onClose={this.handleDismiss}
+          onRetry={this.handleRetry}
+          retryLabel={needsReload ? 'Reload console' : 'Retry this section'}
+          variant={brief ? 'brief' : 'console'}
+          size={dialogTitle ? 'xl' : 'md'}
+          surfaceProps={{ 'data-route-error': routeName }}
         >
-          <div className={`flex items-center gap-3 px-4 py-3 sm:px-5 ${dialogTitle ? 'od-dialog-header' : brief ? 'border-b border-brief-line' : 'border-b border-mcc-line'}`}>
-            <TriangleAlert className={`size-5 shrink-0 ${brief ? 'text-brief-mark' : 'text-mcc-caution'}`} aria-hidden="true" />
-            <h2 className="min-w-0 break-words text-base font-semibold">
-              {dialogTitle ? `Could not open: ${dialogTitle}` : 'This section could not load'}
-            </h2>
-          </div>
-          <div className="space-y-3 px-4 py-4 sm:px-5">
-            <p className={`max-w-prose text-sm leading-relaxed ${brief ? 'text-brief-muted' : 'text-mcc-dim'}`}>
-              {needsReload
-                ? 'This section still could not load. Reloading restarts the console and clears any in-memory telemetry or after-action record.'
-                : 'The error is isolated to this section. Other views and any in-memory telemetry or after-action record are unaffected.'}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={this.handleRetry} className={brief ? 'od-public-button od-public-primary' : 'od-control od-control-primary'}>
-                {needsReload ? 'Reload console' : 'Retry this section'}
-              </button>
-              <button type="button" onClick={this.handleDismiss} className={brief ? 'od-public-button' : 'od-control'}>
-                Dismiss
-              </button>
-            </div>
-            {this.state.error && (
-              <details className={`rounded-md px-3 py-2 text-[13px] ${brief ? 'bg-brief-tint text-brief-muted' : 'bg-mcc-void text-mcc-dim'}`}>
-                <summary tabIndex={0} className="w-fit cursor-pointer font-semibold">Technical details</summary>
-                <pre className="mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs">{this.state.error.message}</pre>
-              </details>
-            )}
-          </div>
-        </div>
+          {this.state.error && (
+            <details
+              className={`rounded-md px-3 py-2 text-[13px] ${brief ? 'bg-brief-tint text-brief-muted' : 'bg-mcc-void text-mcc-dim'}`}
+            >
+              <summary tabIndex={0} className="w-fit cursor-pointer font-semibold">Technical details</summary>
+              <pre className="mt-2 max-h-28 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs">{this.state.error.message}</pre>
+            </details>
+          )}
+        </ModalErrorPanel>
       );
-      return dialogTitle ? (
-        <div className="od-dialog-backdrop fixed inset-0 z-50 grid place-items-center p-4 sm:p-6">{panel}</div>
-      ) : panel;
     }
     return this.props.children;
   }

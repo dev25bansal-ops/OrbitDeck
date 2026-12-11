@@ -159,16 +159,28 @@ jobs:
       - name: Unit tests (vitest run, + JSON reporter)
         run: npm run test:json
 
-      # D-14: coverage thresholds exist in vite.config.ts (lines 68 /
-      # branches 58) but were never evaluated. Run them for real; keep the
+      # D-14: coverage thresholds exist in vite.config.ts (global lines 68 /
+      # branches 58, plus per-directory floors since 2026-12-10: sim/ 80/68,
+      # state/ 84/73, services/ 80/65 — services measured union ≈85.8 lines /
+      # 72.2 branches; the old 48/33 was a colocated-only scoped artifact that
+      # passed by ~38 points and guarded nothing) but were never evaluated.
+      # Run them for real; keep the
       # numbers honest by failing when measured coverage drops below them.
       - name: Coverage thresholds (vitest --coverage)
+        if: always()
         run: npm run test:coverage
 
       # Wave 40: ship the coverage json-summary (vite.config.ts reports now
       # include json-summary) as part of the health evidence bundle.
       - name: Stage coverage summary for the health report
-        run: cp -f coverage/coverage-summary.json ../../outputs/health/web-coverage-summary.json
+        if: always()
+        run: |
+          mkdir -p ../../outputs/health
+          if [ -f coverage/coverage-summary.json ]; then
+            cp -f coverage/coverage-summary.json ../../outputs/health/web-coverage-summary.json
+          else
+            echo "::warning::coverage/coverage-summary.json not found; nothing to stage for the health report (coverage step failed or produced no summary — this step adds no failure of its own)"
+          fi
 
       # ARCH-06 (2026-09-09): the runtime campaign JSON (src/web/src/data/) is a
       # compiled copy of the canonical YAML in src/campaigns/. Nothing
@@ -385,12 +397,17 @@ jobs:
               ;;
           esac
 
-      # Bundle budget: gate the LARGEST dist/assets/index-*.js (entry + lazy
-      # chunks; there are currently two, entry ~280 KB / largest lazy chunk
-      # ~302 KB after the WEB-P1 vendor split moved three.js/R3F and recharts
-      # out of the entry). The 700 KB budget (not the 500 KB aspirational one)
-      # now just guards against accidental regression bloat.
-      - name: Bundle budget gate — index-*.js <= 700 KB
+      # Index-chunk size gate (formerly "Bundle budget gate"): caps the largest
+      # dist/assets/index-*.js — a FILE-NAME family, NOT the bundle. The name
+      # `index` is rolldown's default for anonymous chunks (the entry AND the
+      # satellite.js SGP4 worker-adjacent chunk), so this guards only those
+      # files growing past 700 KiB raw. It is NOT a bundle/total budget (total
+      # JS is ~4.9 MB), NOT a per-chunk cap over every chunk (three-vendor is
+      # ~1.1 MB by design), and NOT the first-paint gate — the preload-set gate
+      # above owns the entry-closure byte budget. Measured 2026-12-10 clean
+      # build: entry index-CRW3dGmP.js 65,675 B, SGP4 chunk index-P7eGmCgp.js
+      # 308,863 B (largest index-*.js = 43% of the 716,800 B budget).
+      - name: Index-chunk size gate — largest index-*.js <= 700 KiB raw
         run: |
           LIMIT=$((700 * 1024))  # 716800 bytes
           MAX=0
@@ -408,10 +425,10 @@ jobs:
             exit 1
           fi
           if [ "$MAX" -gt "$LIMIT" ]; then
-            echo "::error::Bundle budget exceeded: $MAX_FILE is $MAX bytes; budget is $LIMIT bytes (700 KB)"
+            echo "::error::Index-chunk size gate exceeded: $MAX_FILE is $MAX bytes; budget is $LIMIT bytes (700 KiB raw)"
             exit 1
           fi
-          echo "Bundle budget OK: largest index-*.js = $MAX bytes <= $LIMIT bytes (700 KB)"
+          echo "Index-chunk size gate OK: largest index-*.js = $MAX bytes <= $LIMIT bytes (700 KiB raw)"
 
       # PERF-03 (2026-09-09): public/ binary assets ship on every console load
       # but were invisible to the JS bundle budget — satellite.glb regressed
@@ -537,11 +554,28 @@ jobs:
   #      MEASURED green locally on 2026-09-30: 23 passed in 2.1 min. Runs against
   #      vite dev (webServer block in playwright.config.ts) with NO gateway on
   #      :4000; tests/e2e/_fixtures.ts turns an unmocked /api call into a red test.
+  #      Matrix over the three playwright.config.ts projects (chromium/firefox/
+  #      webkit). workers:1 is serial per engine, so each leg runs ~1x the old
+  #      single-engine duration (the 3x is wall-clock across the workflow, and
+  #      legs run in parallel). Engine-specific specs (visual-regression pixel
+  #      envelope, remount-soak CDP heap, spacecraft-film H.264 decode) are
+  #      annotated chromium-only in the specs themselves. WebKit launches and
+  #      runs the app but is TIMING-sensitive: slow first load + focus-restore
+  #      races against fixed 5s timeouts (startup-drill, wm-toggle) mean
+  #      possible flakes on timeout-bound specs — expected, NOT a hard
+  #      incompatibility, and NOT silently skipped (no continue-on-error).
   # ---------------------------------------------------------------------------
   web-e2e:
-    name: Web — Playwright E2E (chromium)
+    name: Web — Playwright E2E (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    # 25 min was sized for the single chromium leg; the matrix keeps each leg
+    # at ~1x that duration (parallel runners), so 25 stays — headroom kept for
+    # the slower WebKit engine's timing-sensitive specs.
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     defaults:
       run:
         working-directory: src/web
@@ -559,18 +593,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright ${{ matrix.browser }}
+        run: npx playwright install --with-deps ${{ matrix.browser }}
 
       - name: Run E2E suite (vite dev auto-started by config)
         # GHA runners use software GL (no GPU); the 3D frame budget spec's
-        # strict 200 ms p95 can't be evaluated in that regime. The spec itself
-        # documents the escape hatch: PERF_ALLOW_DEGRADED_SKIP=1 acknowledges
-        # the degraded runner (the 1000 ms hard ceiling is STILL asserted).
-        # This is the spec's own designed gate-degradation, not a test deletion.
-        env:
-          PERF_ALLOW_DEGRADED_SKIP: '1'
-        run: npm run e2e:ci
+        # strict p95 budget must be evaluated in CI — the
+        # PERF_ALLOW_DEGRADED_SKIP waiver is refused in CI
+        # (ORBITDECK_PERF_WAIVER_REFUSED_IN_CI), so no degraded skip is set here.
+        # --reporter=line preserves what `npm run e2e:ci` carried
+        # ("playwright test --reporter=line"); config sets retries/trace itself.
+        run: npx playwright test --project=${{ matrix.browser }} --reporter=line
 
   # ---------------------------------------------------------------------------
   # (b2) A14/M2: docker-smoke — both image targets must actually BUILD, and the

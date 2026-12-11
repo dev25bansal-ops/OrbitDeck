@@ -293,6 +293,11 @@ export interface SatelliteState {
 export interface AlarmItem {
   id: string;
   timestamp: number;
+  /** Same wall-clock epoch-ms clock as `timestamp` (state.timestamp = Date.now());
+   *  present only once the alarm is acknowledged (omitted before that). */
+  acknowledgedAt?: number;
+  /** Same clock; present only once the alarm clears (omitted before that). */
+  clearedAt?: number;
   subsystem: SubsystemType;
   component: string;
   severity: 'warning' | 'critical' | 'emergency';
@@ -332,6 +337,76 @@ export interface ScenarioTelemetrySignature {
   [extraKey: string]: unknown;
 }
 
+/**
+ * Optional top-level `exercise:` block (the exercise-control overlay), compiled by
+ * compileExerciseBlock() in scenarios/loader.ts. Declared here (not in the loader)
+ * for the same import-cycle reason as ScenarioTelemetrySignature above.
+ *
+ * `approval_status` is ADVISORY metadata only in v1 — it is NOT a run gate: a
+ * draft or suspended exercise compiles and runs exactly like an undeclared one.
+ * `baseline_pin` is likewise advisory: the runtime `scenarioSourceHash` always
+ * wins and the pin never overrides it. The block is absent (key omitted, never
+ * nulled) when the pack declares none, so bundled packs are byte-identical.
+ * `witnessed_proof.steps` / `marker_evidence.steps` entries must each be an id
+ * of a step in the same document (steps ⊆ step ids — the same membership rule
+ * as `objectives[].test_case_refs`); freeform labels are rejected at validation.
+ * Snake_case keys are preserved verbatim from the YAML (mirroring
+ * ScenarioTelemetrySignature's verbatim extra keys).
+ */
+export interface ExerciseDefinition {
+  exercise_id: string;
+  approved_by?: string;
+  approval_status: 'draft' | 'approved' | 'suspended';
+  authority?: {
+    exercise_director?: string;
+    command_chain?: string[];
+    abort_authority?: string;
+    abort_conditions?: string[];
+    [extraKey: string]: unknown;
+  };
+  preconditions?: Array<{ id: string; description?: string; [extraKey: string]: unknown }>;
+  objectives?: Array<{
+    id: string;
+    statement: string;
+    test_case_refs?: string[];
+    [extraKey: string]: unknown;
+  }>;
+  anomalies?: Array<{
+    inject_ref: string;
+    inject_authority?: string;
+    [extraKey: string]: unknown;
+  }>;
+  success_criteria?: Array<{
+    criterion_ref: string;
+    /** `steps` entries must each be a step id of this document (steps ⊆ step ids). */
+    witnessed_proof?: {
+      steps?: string[];
+      telemetry?: Array<{ parameter: string; op?: string; value?: unknown; [extraKey: string]: unknown }>;
+      [extraKey: string]: unknown;
+    };
+    rerun_rule?: string;
+    [extraKey: string]: unknown;
+  }>;
+  baseline_pin?: { derived?: 'scenarioSourceHash'; [extraKey: string]: unknown };
+  simulation_limitations?: string[];
+  rubric?: Array<{
+    element?: string;
+    /** `steps` entries must each be a step id of this document (steps ⊆ step ids). */
+    marker_evidence?: {
+      steps?: string[];
+      telemetry?: Array<{ parameter: string; op?: string; value?: unknown; [extraKey: string]: unknown }>;
+      [extraKey: string]: unknown;
+    };
+    scale: 5;
+    acceptable_min: number;
+    unacceptable_below: number;
+    explanation_required?: boolean;
+    retest_rule?: string;
+    [extraKey: string]: unknown;
+  }>;
+  [extraKey: string]: unknown;
+}
+
 export interface FDIRScenario {
   id: string;
   code: string;
@@ -361,6 +436,42 @@ export interface FDIRScenario {
    *  the app build, so this field must exist here or telemetrySignaturesContract
    *  fails CI with TS2339 even though `tsc -b` is clean. */
   telemetrySignatures?: ScenarioTelemetrySignature[];
+  /** Optional exercise-control overlay (`exercise:` block), compiled by
+   *  compileExerciseBlock() in scenarios/loader.ts. ABSENT — key omitted,
+   *  never nulled — when the pack declares none, so every existing compiled
+   *  scenario (and its AAR/cert bytes) is unchanged. No AAR stamping and no
+   *  cert-hash change in v1. */
+  exercise?: ExerciseDefinition;
+}
+
+/**
+ * Evidence pack step 3: one mission-journal event as persisted on an AAR
+ * (`AARRecord.journalSnapshot`). A STRUCTURAL mirror of the sim's
+ * `MissionEvent` (`sim/branchSimulator.ts`) — declared locally, field for
+ * field, rather than imported, so `types/` never depends on `sim/`. The two
+ * shapes are kept in correspondence by the projection in
+ * `services/journalSnapshot.ts` (the only writer) and pinned by its tests.
+ *
+ * `label` is OPTIONAL here: the projection drops it when it merely repeats
+ * `faultType` / `commandName` / `'Clear all faults'` (the derivable default
+ * `twinStore.journalEvent` stamps), so a reader recomputes the default from
+ * `kind` + `faultType`/`commandName` when the key is absent. A label carrying
+ * more than the default (an actor name) is kept verbatim.
+ */
+export interface MissionEventSnapshot {
+  /** Store sequence number at record time (insertion order). */
+  seq: number;
+  kind: 'inject' | 'clear' | 'command';
+  /** Mission clock (s) when the mutation was applied. */
+  atMissionTimeSeconds: number;
+  /** Wall clock (ms) when the mutation was applied — provenance only. */
+  wallClockMs: number;
+  label?: string;
+  faultType?: string;
+  intensity?: number;
+  injectParams?: InjectParams;
+  commandName?: string;
+  parameters?: Record<string, unknown>;
 }
 
 export interface AARRecord {
@@ -369,12 +480,64 @@ export interface AARRecord {
   startTime: number;
   endTime: number;
   durationSeconds: number;
+  /**
+   * Mission-clock seconds at completion (`SatelliteState.missionTimeSeconds`
+   * of the final state — the physics engine's clock, initialised 0 at
+   * construction/model-swap and NEVER reset by scenario selection).
+   *
+   * This is the ONLY sound upper bound for the telemetry CSV, whose `time`
+   * column is keyed by that same mission clock (ring push + history
+   * snapshots, twinStore ingest). `durationSeconds` is a per-scenario
+   * WALL-clock elapsed (1 Hz panel counter / Date.now delta) on a different
+   * clock with a different origin and rate: using it as the CSV bound drops
+   * the signed run's tail (boot free-run offset) or the whole run (second
+   * scenario), and lets the previous run's rows survive as "evidence".
+   *
+   * OPTIONAL and omitted — never nulled — when unmeasured: the campaign
+   * orchestrator never reads twin state (`TwinFaultInjector` has no
+   * mission-clock provider), so campaign records carry no stamp and the
+   * certificate modal bundles them UNBOUNDED with the manifest saying so
+   * (`maxTimeSec: null`), never substituting `durationSeconds`.
+   *
+   * HASH SCOPE: deliberately OUTSIDE `CertificateHashRecord` /
+   * `buildCertificateHashInput` (src/shared/aarCanonicalization.ts) — a
+   * store-only field like `hesitationCount`. The certificate-hash marker
+   * gate (`certificateHashV2`, aarCanonicalization.ts:257-289) signs a fixed
+   * extended set; adding this field to that set would enter EVERY new
+   * v2 record's digest. It is a presentation bound for the unsigned CSV
+   * artefact, not a claim about the run, and the server schema
+   * (`AarRecordSchema`, server.ts:3209 — `z.looseObject`) persists it as a
+   * loose extra without validation, exactly like `mistakes[]`. Records
+   * without it (all historical records, all campaign records) hash
+   * byte-identically to before, with or without the marker.
+   */
+  endMissionTimeSec?: number;
   status: 'Recovered' | 'Mission Impaired' | 'Loss of Vehicle';
   score: number;
   reactionTimeSeconds: number;
   stepsCompleted: number;
   totalSteps: number;
+  /**
+   * Evidence pack step 4 — per-step measured completion seconds (`seconds`
+   * into the run), in checklist order. SIGNED from evidence pack step 7 for
+   * records minted with `certificateHashV2: true` (the marker is minted by
+   * the two AAR producers; a record without it serialises byte-identically
+   * to the pre-step-7 form, so historical digests never move). OPTIONAL and
+   * omitted — never nulled — when the run carries no step timings (synthetic
+   * demo fallback), so a historical record stays byte-identical.
+   */
+  stepCompletions?: { id: string; seconds: number }[];
   hesitationCount: number;
+  /**
+   * Evidence pack step 4 — telecommands the vehicle rejected during the run.
+   * SIGNED from evidence pack step 7 for `certificateHashV2` records (see
+   * `stepCompletions` above). OPTIONAL and omitted when unmeasured, so a
+   * historical record stays byte-identical. This is the real count the
+   * console path previously misfiled under `hesitationCount`, which it now
+   * carries as 0 (hesitation is human-panel-only; the machine path measures
+   * none — see twinStore.handleScenarioComplete).
+   */
+  rejectedCommands?: number;
   mistakes: string[];
   seniorBaselineComparison: {
     averageOperatorTimeSeconds: number;
@@ -428,6 +591,66 @@ export interface AARRecord {
    * this field existed.
    */
   successAssessment?: string;
+  /**
+   * Evidence pack step 2 — which spacecraft profile and which scenario pack
+   * produced this run. SIGNED from evidence pack step 7 for records minted
+   * with `certificateHashV2: true` (minted by the two AAR producers); a
+   * record without the marker serialises byte-identically to the pre-step-7
+   * form, so stored step-2/3/4 records keep verifying against their issued
+   * digests. Every field is OPTIONAL and omitted — never nulled — when its
+   * source is absent, which is what keeps historical records and hash parity
+   * valid: a record built before this step, or against the bundled default
+   * profile / bundled library, carries none of these keys.
+   *
+   *  - `profileId` / `profileSchemaVersion`: from the compiled profile made
+   *    active by the boot loader (`data/channelResolver.ts`
+   *    `getActiveProfile()`). Absent under the bundled catalog / default
+   *    profile, where `getActiveProfile()` is null.
+   *  - `spacecraftModelId`: the `SpacecraftModel.id` actually flown — the
+   *    profile's declared model when one settled, else the operator's pick.
+   *    Console path only; the campaign orchestrator never reads twin state.
+   *  - `scenarioPackId`: `FDIRScenario.packId`, set only when the scenario was
+   *    compiled from a server-persisted instructor pack. Absent for bundled
+   *    library scenarios.
+   *  - `scenarioSourceHash`: SHA-256 hex of the scenario's YAML source text
+   *    (`FDIRScenario.customYamlSource`), when that source is on the compiled
+   *    scenario. Absent when no source text is retained.
+   */
+  profileId?: string;
+  profileSchemaVersion?: number;
+  spacecraftModelId?: string;
+  scenarioPackId?: string;
+  scenarioSourceHash?: string;
+  /**
+   * Evidence pack step 3 — the run's mission journal (every fault/command
+   * mutation, both clocks), projected and byte-budget-trimmed by
+   * `services/journalSnapshot.ts`. SIGNED from evidence pack step 7 for
+   * `certificateHashV2` records — over the REDACTED projection
+   * (`wallClockMs` / `parameters` / `label` omitted; see
+   * `src/shared/aarCanonicalization.ts`), so the mission-clock event skeleton
+   * is covered while host-clock provenance is not. Present iff the run's
+   * journal slice is non-empty; absent (key omitted, never nulled)
+   * otherwise, which keeps historical records byte-identical. `events` are
+   * chronological with original `seq` values; when `truncated` is true,
+   * `omittedCount` counts exactly the events the byte-budget trim excluded.
+   */
+  journalSnapshot?: {
+    version: 1;
+    truncated: boolean;
+    omittedCount: number;
+    events: MissionEventSnapshot[];
+  };
+  /**
+   * Evidence pack step 7 — opt-in marker: when `true`, the step-2 identity
+   * fields, `stepCompletions`, `rejectedCommands`, and the redacted
+   * `journalSnapshot` projection enter the canonical certificate hash
+   * (`src/shared/aarCanonicalization.ts`). Minted ONLY by the two AAR
+   * producers (twinStore console literal, campaignOrchestrator buildAAR)
+   * for NEW records; a stored record never gains it retroactively, so
+   * historical certificates keep verifying byte-for-byte. Absent/false
+   * serialises exactly like a legacy record.
+   */
+  certificateHashV2?: boolean;
   /** ARCH-03: True when the AAR was synthesized without live operator checklist interactions. */
   isSynthetic?: boolean;
 }

@@ -187,9 +187,9 @@ describe('W59 — GuidanceVectors useFrame allocates nothing per frame', () => {
   const FRAME = sliceUntil(SRC, 'useFrame(() => {');
 
   it('the slice is the real frame loop (positive sentinel)', () => {
-    expect(FRAME).toContain('arrowHelpers.sunArrow');
-    expect(FRAME).toContain('arrowHelpers.nadirArrow');
-    expect(FRAME).toContain('arrowHelpers.velArrow');
+    expect(FRAME).toContain('arrows.sunArrow');
+    expect(FRAME).toContain('arrows.nadirArrow');
+    expect(FRAME).toContain('arrows.velArrow');
   });
 
   it('no `new THREE.*` allocation inside the frame body', () => {
@@ -213,12 +213,9 @@ describe('W59 — GuidanceVectors useFrame allocates nothing per frame', () => {
     expect(FRAME).toContain('tmpQuatRef.current');
   });
 
-  it('the Arrows are handed to <primitive>, so their dispose is EXPLICIT', () => {
-    // R3F never auto-disposes a <primitive> child. Without this effect every
-    // mount/unmount leaked 6 Line+cone geometries and materials.
-    expect(SRC).toContain('helper.dispose()');
-    expect(SRC).toMatch(/useEffect\(\(\) => \{[\s\S]*?helper\.dispose\(\)[\s\S]*?\}, \[arrowHelpers, bodyAxes\]\);/);
-  });
+  // Dispose-on-unmount is owned behaviourally by GuidanceVectors.test.tsx
+  // (:655-756: real material release, remount freshness, no-dispose-on-
+  // rerender, throwing-dispose isolation) — no text pin here.
 });
 
 describe('W59 follow-up — GuidanceVectors fallback sun: no per-frame wall-clock read', () => {
@@ -400,55 +397,46 @@ describe('W59 — showLod0At / showLod1At never disagree with lodSwapDecision', 
 /* ------------------------------------------------------------------ *
  * The ring window, exercised against a REAL three object.
  * ------------------------------------------------------------------ */
-describe('W59 — a NaN-free velocity scale cannot poison a real ArrowHelper', () => {
-  it('the guarded scale keeps the ArrowHelper\'s LINE and CONE finite', () => {
+describe('W59 — a NaN-free velocity scale cannot poison a real mesh arrow', () => {
+  it('the guarded scale keeps the arrow shaft and head finite', () => {
     // The end-to-end version of the velocityArrowScale unit test: the actual
-    // failure the guard prevents, on real three objects rather than a stand-in.
-    //
-    // NOTE WHAT IS POISONED: not `arrow.matrixWorld` (the ArrowHelper root is
-    // never rendered directly, and its own matrix stays clean) but the LINE's
-    // and the CONE's world matrices — which ARE drawn. `setLength` applies
-    // `Math.max(0.0001, length - headLength)` to the line's Y scale, and
-    // Math.max returns NaN for NaN, so that clamp does NOT save the line; the
-    // cone has no clamp at all. Both children then carry an all-NaN matrixWorld
-    // that three never recomputes from finite numbers again.
-    const arrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 1, 0),
-      new THREE.Vector3(0, 0, 0),
-      2.0,
-      0x22c55e,
-      0.35,
-      0.18,
-    );
+    // failure the guard prevents, on real three mesh objects rather than a
+    // stand-in. Scale is written directly onto the shaft/head meshes the way
+    // GuidanceArrow.setLength does (shaft y = length−head, head at length);
+    // a NaN scale component poisons both meshes' matrixWorld, which three
+    // never recomputes from finite numbers again.
     const vScale = safeScale(NaN);
-    arrow.setLength(2.0 * vScale, 0.35 * vScale, 0.18 * vScale);
-    arrow.updateMatrixWorld(true);
-    expect(arrow.line.scale.toArray().every(Number.isFinite)).toBe(true);
-    expect(arrow.cone.scale.toArray().every(Number.isFinite)).toBe(true);
-    expect(arrow.line.matrixWorld.elements.some(Number.isNaN)).toBe(false);
-    expect(arrow.cone.matrixWorld.elements.some(Number.isNaN)).toBe(false);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1));
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1, 8, 1));
+    shaft.scale.set(0.06, Math.max(0.0001, 2.0 * vScale - 0.35 * vScale), 0.06);
+    head.scale.set(0.18 * vScale * 2, 0.35 * vScale, 0.18 * vScale * 2);
+    head.position.y = 2.0 * vScale;
+    shaft.updateMatrixWorld(true);
+    head.updateMatrixWorld(true);
+    expect(shaft.scale.toArray().every(Number.isFinite)).toBe(true);
+    expect(head.scale.toArray().every(Number.isFinite)).toBe(true);
+    expect(shaft.matrixWorld.elements.some(Number.isNaN)).toBe(false);
+    expect(head.matrixWorld.elements.some(Number.isNaN)).toBe(false);
+    shaft.geometry.dispose();
+    head.geometry.dispose();
   });
 
-  it('…whereas the UNGUARDED clamp three provides poisons BOTH drawn children', () => {
+  it('…whereas the UNGUARDED clamp three provides poisons BOTH shaft and head', () => {
     // The control. It must fail, or the fix is not fixing anything.
-    const arrow = new THREE.ArrowHelper(
-      new THREE.Vector3(0, 1, 0),
-      new THREE.Vector3(0, 0, 0),
-      2.0,
-      0x22c55e,
-      0.35,
-      0.18,
-    );
     const vScale = THREE.MathUtils.clamp(NaN / 7.5, 0.5, 1.5);
     expect(vScale).toBeNaN(); // three's clamp PROPAGATES NaN
-    arrow.setLength(2.0 * vScale, 0.35 * vScale, 0.18 * vScale);
-    arrow.updateMatrixWorld(true);
-    // The drawn geometry — line + cone — is what actually breaks.
-    expect(arrow.line.matrixWorld.elements.some(Number.isNaN)).toBe(true);
-    expect(arrow.cone.matrixWorld.elements.some(Number.isNaN)).toBe(true);
-    // …while the arrow's own root matrix stays clean, which is precisely why
-    // this bug is SILENT: nothing in the scene graph says the arrow is broken.
-    expect(arrow.matrixWorld.elements.some(Number.isNaN)).toBe(false);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1));
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1, 8, 1));
+    shaft.scale.set(0.06, Math.max(0.0001, 2.0 * vScale - 0.35 * vScale), 0.06);
+    head.scale.set(0.18 * vScale * 2, 0.35 * vScale, 0.18 * vScale * 2);
+    head.position.y = 2.0 * vScale;
+    shaft.updateMatrixWorld(true);
+    head.updateMatrixWorld(true);
+    // The drawn meshes — shaft + head — are what actually breaks.
+    expect(shaft.matrixWorld.elements.some(Number.isNaN)).toBe(true);
+    expect(head.matrixWorld.elements.some(Number.isNaN)).toBe(true);
+    shaft.geometry.dispose();
+    head.geometry.dispose();
   });
 });
 

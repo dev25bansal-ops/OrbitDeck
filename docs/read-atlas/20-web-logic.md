@@ -2,19 +2,20 @@
 
 Reader: read-web-logic. Branch spike/g2-fault-contribution (working tree). Date 2026-12-03.
 
-Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27 tracked + untracked attitudeModes.test.ts; state 26; services 30; utils 25; hooks 10; data 54 — 21 modules/registries incl. adoptionRegistry.ts + 32 adoption content .md + content/manifest.json; scenarios 24 — 13 TS modules/tests + 10 library YAML + scenario.schema.json; styles 1 (untracked flight-brief.css); root 3 — App.tsx, main.tsx, index.css). ~60,435 lines total. Every file in scope has exactly one entry; no duplicates (verified programmatically).
+Header counts: **209 file entries written** (sim 28 — all tracked (incl. attitudeModes.test.ts); state 26; services 38; utils 25; hooks 10; data 54 — 21 modules/registries incl. adoptionRegistry.ts + 32 adoption content .md + content/manifest.json; scenarios 24 — 13 TS modules/tests + 10 library YAML + scenario.schema.json; styles 1 (flight-brief.css); root 3 — App.tsx, main.tsx, index.css). ~69,508 lines total on disk for the entered files. Every entered file has exactly one entry; no duplicates (verified programmatically). Five scoped files on disk have no entry yet — sim/alarmClearOnFaultClear.test.ts, data/xtceTelemetryExport.ts, data/xtceTelemetryExport.test.ts, and data/__fixtures__/xtce/bundled-35.xml + example-cubesat.xml — so the scoped disk total is 214 files, not 209. The 214 is an Atlas-20-scoped count, not full `src/web/src/` coverage: `src/lib/` (2 files: `cn.ts`, `cn.test.ts`) and `src/types/` (6 files: `channels.ts`, `console.ts`, `react-three-fiber-internal.d.ts`, `replay.ts`, `satellite.ts`, `satelliteTypes.test.ts`) are OUT OF SCOPE for this slice and have NO `###` entry in any atlas slice — they are unentered, not entered here or in slices 21/22. Begin with the files themselves, above all `src/types/satellite.ts`, the shared type home for the web twin/transport state (this atlas already cross-references it as `types/satellite`; it is load-bearing and has no entry of its own).
+Per-entry line counts in `###` headings below are the 2026-12-03 read vintage; only the header total above (~69,508 lines) was re-measured against today's working tree — heading counts for other entered files still cite that vintage and can differ from the files on disk now.
 
 ---
 
 ## src/web/src/sim/ (28 files)
 
-### src/web/src/sim/physicsEngine.ts (2136 lines) [tracked]
+### src/web/src/sim/physicsEngine.ts (2265 lines) [tracked]
 - Purpose: the authoritative TypeScript digital-twin physics engine — orbit (SGP4 + sine fallback), eclipse, RF link budget, solar arrays, seven fault arms with recovery tails, attitude propagation, battery power accounting, global health, command dispatch, checkpoint export/restore.
 - Key exports/symbols: `class SatelliteDigitalTwin` (constructor takes `SpacecraftModel?` + `{missionStartMs?, enableLiveFeeds?}`), `THRESHOLDS` (frozen FDIR thresholds: rw2Current warn 0.55 A / crit 0.85 A / warnConsecutiveFrames from `@shared/fodThresholds`; rw2Temp crit 45 °C; batteryCell2Temp emergency pair; tankPressure warnBar), `ORBITDECK_BASE_LOAD_W = 105`, `LIVE_FEED_TTL_MS = 600_000`, `parseLiveSpaceWeather(raw: unknown): LiveSpaceWeather`, `CHECKPOINT_VERSION = 2`, `interface TwinCheckpoint`, methods `update(dt=0.1)`, `executeCommand`, `injectFault`, `clearFault`, `clearAllFaults`, `exportCheckpoint`/`exportCheckpointForPostMessage`/`restoreCheckpoint`, `getState`/`getStateForRender`/`getStateRef`, `getAlarms`/`getAlarmsRef`/`setAlarms`, `getMissionStartMs`, `setSpacecraftModel`, `isInSaaRegion`, `destroy`, public `silent` flag.
 - Contracts/invariants: 
   - Determinism contract (ADV-01/H-5): all noise is Mulberry32 `seededRandom(seed)` seeded from `Math.round(missionTimeSeconds*1000)` + fixed per-subsystem offsets; no wall clock / Math.random in physics. Pinned by checkpointContract, physicsTickCloneBudget (FNV-1a 21-double hash equality), twinCheckpointEpoch.
   - `update(dt)`: NaN/negative/±Infinity dt is a total no-op (`physicsEngine.test.ts` W61); finite dt clamped to `MAX_UPDATE_DT_SECONDS = 10` (a 100 s stall must equal a 10 s step across all dt-consumers).
-  - `CHECKPOINT_VERSION = 2`; restore refuses a differing explicit version, accepts ABSENT as v1. `missionStartMs`, `tickIndex`, `rw2CurrentWarningFrames`, `faultPaidHealthPenalty` are optional/additive without version bump (documented at 2082–2135).
+  - `CHECKPOINT_VERSION = 2`; restore refuses a differing explicit version, accepts ABSENT as v1. `missionStartMs`, `tickIndex`, `rw2CurrentWarningFrames`, `faultPaidHealthPenalty` are optional/additive without version bump (documented at `physicsEngine.ts:2229` (`CHECKPOINT_VERSION = 2`) / `restoreCheckpoint` :2072).
   - Battery topology (WEB-B20/T2-5): FOUR PARALLEL cell strings on a 28.12 V bus; `busVoltageV × totalCurrentAmps = loadDemandWatts` (105 W nominal); `totalVoltageV` (≈16.5 V) is display-only cell sum, NOT a power operand; SOC integrates `netPowerWatts` against 20 Ah × 14.8 V. Pinned in batteryTopology.test.ts (incl. source scans forbidding the words 4S1P / "series cell sum").
   - Recovery tails (WEB-B2/T2-2): ONE factory `buildRecoveryTail(key)` for 8 keys (`rw2_recovery, cell2_recovery, prop_recovery, st_recovery, comms_recovery, bus_recovery, sensor_recovery, rw4_spinup`); `RECOVERY_TAIL_TAU_SEC=2.5`, `RECOVERY_TAIL_DURATION_SEC=10`, snap-to-target at end; tails run BEFORE fault arms each tick; re-inject cancels the same subsystem's tail; restore re-synthesizes tails from degraded state. Pinned by propulsionRecovery, recoveryTailRestore, starTrackerRecovery.
   - Health penalty truth (T2-3): clear charges the penalty the fault ACTUALLY paid last tick (`faultPaidHealthPenalty` ledger rebuilt every update), never the type maximum; health floor 5; stale bucket decays ×(1−dt·0.5). Pinned by healthPenaltyTruth.
@@ -26,8 +27,8 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
   - Fault alarm tiers/penalties: RW-2 warn 15 / crit 35; cell-2 warn 20 / emergency 45 (conjunction temp AND voltage via `isFodBatteryEmergency`); ST-1 25; PROP 20 (warning only — no crit tier by design); COMMS 30 (tx < 20 dBm); POWER_RAIL 35 (bus < 24 V); SENSOR_RAIL 30 (cell-1 < −5 °C).
 - Cross-refs: imported by twinTransport, physics.worker, branchSimulator, packFlightTest, twinStore(? via transport), saraswati tool service; depends on types/satellite, spacecraftModels, utils/audioManager, services/liveTelemetryService, orbitPropagator, groundStationSeed, utils/groundTrack, utils/orbitalGeometry, utils/sunGeometry, @shared/fodThresholds.
 - Observations:
-  - Lines 1593–1597: a comment block begins mid-sentence ("— a 78 °C RW-2 bearing fault left the FLIR…") with its opening line missing; the preceding fragment looks like the remnant of a deleted sentence (stale edit scar).
-  - `setSpacecraftModel` (431) does NOT reset `alarmSequenceId` or `tickIndex`, and does not clear `cachedLive*` — minor state carry-over, though alarms/faults/load-shed are reset.
+  - Lines 1702–1706: a comment block begins mid-sentence ("— a 78 °C RW-2 bearing fault left the FLIR…") with its opening line missing; the preceding fragment looks like the remnant of a deleted sentence (stale edit scar).
+  - `setSpacecraftModel` (:455) does NOT reset `alarmSequenceId` or `tickIndex`, and does not clear `cachedLive*` — minor state carry-over, though alarms/faults/load-shed are reset.
   - `getInitialNominalState` seeds `timestamp: Date.now()` — display-only, but this makes exported checkpoints of a "T+0" twin wall-clock-dependent in that one field.
   - `pollLiveExternalFeeds` writes `this.state` from an async callback while `update()` also mutates it — benign in single-threaded JS, but a live-feed assignment can interleave between ticks.
   - `EPS_ISOLATE_BATTERY_CELL` defaults `params.cellId || 2` — `cellId: 0` would silently become 2 (no cell 0 exists, so harmless today).
@@ -66,7 +67,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
   - Main-thread path emits `getStateForRender()` clones at 10 Hz (WEB-B8 dt clamp [0,1] s).
 - Cross-refs: imported by state/twinStore(?), App, tests; depends on physicsEngine, physics.worker types.
 - Observations:
-  - Comment at 148–149 cites "physicsEngine.ts:221" and "370-375" for setSpacecraftModel/injectFault — actual lines are 431 and 587 in the current file (stale line citations).
+  - Comment at 148–149 cites "physicsEngine.ts:221" and "370-375" for setSpacecraftModel/injectFault — actual lines are 455 and 611 in the current file (stale line citations).
   - `WorkerClient.call()` timer dies the worker on RPC timeout but leaves the pending promise unresolved/rejected? — `die()` clears timers of pending map but does not reject their promises; only flush waiters are rejected. After `drainPendingCommands` the entries are re-dispatched, so in the Auto path they resolve; a bare WorkerClient user would hang. (Low risk; only Auto constructs it.)
   - `MainThreadTwinTransport.dispose()` references the module-level `instance` before its declaration (legal at runtime, ESLint no-use-before-define would flag).
 
@@ -91,11 +92,11 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: physics.worker (flightTest message), ScenarioAuthoringModal; imports physicsEngine and components/mcc/commandConsoleLogic.
 - Observations: `flightTestScenario` holds the whole alarm list scan per tick (`twin.getAlarms()` clones) — O(alarms) per tick; acceptable scale.
 
-### src/web/src/sim/attitudeModes.test.ts (214 lines) [untracked]
+### src/web/src/sim/attitudeModes.test.ts (218 lines) [tracked]
 - Purpose: T2-B1 — pins that each accepted SET_ATTITUDE_MODE flies its own law, NadirPointing's trajectory is a verbatim pre-fix golden, unmodelled modes are honestly rejected.
-- Contracts pinned: SunPointing/TargetTracking separate from NadirPointing within 50×1 s ticks; NADIR_GOLDEN 50-sample [0.072,−0.027,0.136]; unknown mode → success:false naming all six supported modes, state untouched; `{mode:42}` refused; missing params default NadirPointing.
+- Contracts pinned: SunPointing/TargetTracking separate from NadirPointing within 50×1 s ticks; NADIR_GOLDEN 50-sample [0.082,−0.041,0.153]; unknown mode → success:false naming all six supported modes, state untouched; `{mode:42}` refused; missing params default NadirPointing.
 - Cross-refs: physicsEngine.
-- Observations: this file is NEW (untracked) and currently FAILS against the working-tree engine: `executeCommand('SET_ATTITUDE_MODE')` in physicsEngine.ts:1065–1072 still accepts ANY string and silently coerces unknowns to NadirPointing with `success:true` — the production change the test demands has not landed. Also physicsEngine.test.ts (tracked) still asserts the OLD behaviour ("falls back to NadirPointing", success true) at its lines 56–62 — the two suites assert contradictory contracts.
+- Observations: RESOLVED (T2-B1 landed, commit 17e0904d): engine case physicsEngine.ts:1119-1154 REFUSES unknown/non-string modes with success:false CMD REJ naming the six supported modes (:1133-1137); omitting mode keeps NadirPointing default (:1129-1132). physicsEngine.test.ts pins same contract (:48-54,:56-64,:66-70,:72-75). Suites agree; former contradiction closed.
 
 ### src/web/src/sim/batteryTopology.test.ts (150 lines) [tracked]
 - Purpose: T2-5 — pins the parallel-string battery topology via source contracts (`physicsEngine.ts?raw`) plus measured identities.
@@ -165,9 +166,9 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 
 ### src/web/src/sim/physicsEngine.test.ts (363 lines) [tracked]
 - Purpose: W59 command-dispatch table coverage + W61 dt validation/clamp + model swap.
-- Contracts pinned: see physicsEngine command list; note lines 48–73 pin the OLD SET_ATTITUDE_MODE fallback semantics (silent Nadir coercion, success:true) — directly contradicted by the untracked attitudeModes.test.ts (T2-B1) which expects a CMD REJ. One of the two is stale; T2-B1's header says the acceptance surface ACKed six modes while modelling three, so this tracked suite encodes the pre-T2-B1 contract.
+- Contracts pinned: see physicsEngine command list; lines 48–73 pin the T2-B1 SET_ATTITUDE_MODE refusal contract: accepts every advertised mode (:48-54), REFUSES an unknown mode with success:false + mode unchanged (:56-64), defaults to NadirPointing only on omission (:66-70), and refuses a non-string mode param (:72-75) — agreeing with attitudeModes.test.ts (both tracked).
 - Cross-refs: physicsEngine, spacecraftModels.
-- Observations: the contradiction above is the top finding for this directory.
+- Observations: see attitudeModes.test.ts above — the former contradiction is RESOLVED (T2-B1 landed, commit 17e0904d; finding 1 closed).
 
 ### src/web/src/sim/physicsTickCloneBudget.test.ts (305 lines) [tracked]
 - Purpose: 3D-I2 — exactly ONE state-graph copy per worker tick (was 3); snapshot immutability; failover fidelity; determinism hashes.
@@ -179,7 +180,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Purpose: SCN-PROP-04 — the propulsion recovery tail (purge → decay to nominal envelope, monotone, finite, re-inject owns telemetry, mid-tail checkpoint re-synthesizes).
 - Contracts pinned: post-purge settles within [nominalMin, nominalMax] of FOD_THRESHOLDS.tankPressure; monotone below warning; stable after tail retires; restore re-synth; pack params `{pressure_ramp_rate_bar_per_sec:0.12, terminal_pressure_bar:22.5}`.
 - Cross-refs: physicsEngine, @shared/fodThresholds.
-- Observations: header says the tail decays toward the seeded nominal 18.2 bar; the engine actually targets 16.5 bar (physicsEngine.ts:775-779, W59/SCN-PROP-04) and the assertions only check the FOD envelope, so the doc's "toward 18.2" narrative is stale but the pins hold.
+- Observations: header says the tail decays toward the seeded nominal 18.2 bar; the engine actually targets 16.5 bar (physicsEngine.ts:829-833, W59/SCN-PROP-04) and the assertions only check the FOD envelope, so the doc's "toward 18.2" narrative is stale but the pins hold.
 
 ### src/web/src/sim/recoveryTailRestore.test.ts (216 lines) [tracked]
 - Purpose: T2-2 — comms/bus/sensor/RW-4-spinup tails survive checkpoint restore (the four tails the old restore path lacked).
@@ -211,9 +212,9 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: twinTransport, physicsEngine.
 - Observations: none.
 
----## src/web/src/state/ (23 files)
+---## src/web/src/state/ (26 files)
 
-### src/web/src/state/twinStore.ts (1256 lines) [tracked]
+### src/web/src/state/twinStore.ts (1545 lines) [tracked]
 - Purpose: module-singleton owner of the twin tick pipeline — consumes transport snapshots, maintains the 12-channel ring buffer, 1 Hz history, mission journal, AAR records, scenario surface and multiplayer room integration.
 - Key exports/symbols: `class TwinStore`, `twinStore` singleton, `TwinSnapshot` interface, `twinStore.transport`, `twinStore.twin` compatibility facade (`injectFault/clearAllFaults/executeCommand/acknowledgeAlarm/setSpacecraftModel/getAlarms/getActiveFaults`), actions `handleSelectScenario`, `handleSelectSpacecraft`, `handleAddCustomScenario`, `handleRestartScenario`, `handleScenarioComplete`, `setAarRecord`, `getAarRecord`, `getLastAarPersist`, `getMissionEventJournal`, `subscribe`/`subscribeThrottled`, `startTicker`/`stopTicker`, `startHosting`/`stopHosting`, `startFollowing`/`stopFollowing`, `setIsLive`, `handleSeek`, `dispose`.
 - Contracts/invariants:
@@ -403,18 +404,18 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: twinStore (socketService mocked).
 - Observations: none.
 
----## src/web/src/services/ (30 files)
+---## src/web/src/services/ (38 files)
 
-### src/web/src/services/liveTelemetryService.ts (968 lines) [tracked]
+### src/web/src/services/liveTelemetryService.ts (982 lines) [tracked]
 - Purpose: all external/live telemetry access — NOAA Kp/X-ray, ISS proxy, OPS-SAT and ESA-ADB paginated walks, unified `/api/streams/live`, fleet TLEs, checkpoint/room-adjacent reads, and the boot dataset-presence probe.
 - Key exports: interfaces `LiveSatelliteFrame`, `LiveStreamData`, `ServerIssPosition`, `FleetTle`, `EsaAdbCatalog`, `EsaAdbPage`, `EsaAdbTaxonomy`, `DatasetPresence`; `parseKpFromNoaa` (B-08, accepts SWPC tuple and object forms); `liveTelemetryService` singleton; `probeDatasetPresence()`; `__resetDatasetPresenceProbe()`.
 - Contracts/invariants: all public-internet fetches carry `AbortSignal.timeout(UPSTREAM_TIMEOUT_MS = 8000)` (D-51); Kp/X-ray caches TTL-gated per field at `CACHED_VALUE_TTL_MS = 10 min` — expiry's ONLY observable is the accessor returning null (NEW-LTS-1: no version counter may come back); `opssatCacheIsFresh()` public stamp gate; OPS-SAT cache: single-flight latch, offset by `pagination.returned`, zero-length advance = wrap to 0 (A-05c), empty page never destroys cache, once-per-outage warn latch cleared only on success; ESA-ADB walk advances by `pagination.totalRows` (W59), missing totalRows keeps the channel (honest degrade); untrusted upstream JSON validated field-by-field (D-09 sibling: finite + domain-bounded, Infinity/NaN rejected); probe memo caches SUCCESS only (A-05d).
 - Cross-refs: telemetryStore, physicsEngine, RealDataStreamingModal, ConsoleLayout; tests liveTelemetryService.esaAdb/outage + tests/unit/liveTelemetryService.test.ts.
 - Observations:
-  - Header at 58-62 cites physicsEngine lines 198-201/735-738 for its cachedLive* residual hazard — actual fields are at 212-234 in the current engine; stale line citations (the hazard itself is closed by LANE-4).
+  - Header at 58-62 cites physicsEngine lines 198-201/735-738 for its cachedLive* residual hazard — stale in two ways: the cachedLive* fields are at physicsEngine.ts:236-237 (capture stamps :251-252, server-stale verdicts :257-258), and :735-738 is now the `approach()` declaration (:738), not a cachedLive site; nearest true sites are the field block :236-258 and the per-tick repaint `applyCachedLiveWeather` :357-376. The hazard itself is closed by LANE-4.
   - `getNextEsaTelemetryFrame` NODATA/ERROR sentinels carry `value: 0` — consumers must exclude by channel name, not value (documented in tests).
 
-### src/web/src/services/socketService.ts (958 lines) [modified]
+### src/web/src/services/socketService.ts (960 lines) [modified]
 - Purpose: multiplayer room client — one socket.io connection per tab, one-shot join acks, mirror/host-command/remote-effect wiring, room-scoped token minting, checkpoint REST, wake re-auth.
 - Key exports: `HostCommandIntent`, handler types, `configureRoomRole`, `JOIN_FAILURE_CODES`, `isJoinFailure`, `getRoomConnection`, `getRoomRole`, `isRoomConnected`, `WAKE_REAUTH_MIN_INTERVAL_MS`, `shouldReauthOnWake`, `onSessionState`, `getJoinedRoomId`, `getRoomScopedApiToken`, `onMirrorState`, `onHostCommand`, `onRemoteEffect`, `onRoomError`, `onRoomConnectionChange`, `createRoom`, `joinRoom`, `sendHostState`, `sendHostCommand`, `sendHostRelease`, `saveCheckpoint`, `restoreCheckpoint`, `sendInjectAnomaly`, `sendClearFaults`, `sendTelecommand`, `disconnectFromRoom`.
 - Contracts/invariants:
@@ -445,14 +446,14 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: apiAuth, socketService, scenarioPackService, commercialService, federatedLearningService.
 - Observations: none.
 
-### src/web/src/services/scenarioPackService.ts (274 lines) [modified]
+### src/web/src/services/scenarioPackService.ts (273 lines) [modified]
 - Purpose: runtime scenario-pack catalogue — fetch, compile-gate, publish, delete.
 - Key exports: `ScenarioPack`, `ScenarioPackLoadResult`, `MissingTokenError`, `fetchScenarioPacks`, `loadScenarioPacks`, `publishScenarioPack`, `DeletePackFailure`, `DeletePackResult`, `deleteScenarioPack`.
 - Contracts/invariants: every pack goes through the SAME `compileScenario` as the bundled library; a malformed pack element lands in `invalid` (never throws, never costs valid packs — K1-12); `fetchScenarioPacks` uses `withDeadline` race (not a signal) because the one-arg fetch shape is pinned by an out-of-scope test; publish/delete use `authedFetch` with 10 s abort signals; delete returns a tagged reason (`unauthorized/not-found/no-token/network-or-cors/server-error`) with one 401 retry. Pinned by scenarioPackService.packs.test and tests/unit/scenarioPackService.test.ts.
 - Cross-refs: twinStore.refreshScenarioPacks, ScenarioAuthoringModal; depends on scenarios/loader, apiAuth, httpDeadline.
 - Observations: `fetchScenarioPacks` is the one service call that does not abort its socket (documented NEEDS OUTSIDE CHANGES).
 
-### src/web/src/services/aarPersist.ts (275 lines) [tracked]
+### src/web/src/services/aarPersist.ts (344 lines) [tracked]
 - Purpose: POST completed AAR records to the durable store + request the signed export bundle.
 - Key exports: `PersistedAarBody`, `newAarId`, `toPersistedAarBody`, `PersistAarResult`, `persistAar`, `SignedAarBundle`, `ExportSignedAarResult`, `exportSignedAar`.
 - Contracts/invariants: projection copies ONLY schema fields, omits absent keys (never null — canonical hash rule); `certNumber` + `successAssessment` MUST ride along (hash-covered); persist never throws — no-token/network/http tagged results; signed export refuses an unverifiable bundle (missing recordHash/signature/algorithm), 501 → `no-keys`. Pinned by twinStore.aarIntegrity and certificateHashAgreement (tests/unit).
@@ -480,47 +481,75 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: MLModal/round panel; depends on telemetryRingBuffer, apiAuth, httpDeadline, socketService (dynamic import).
 - Observations: none.
 
-### src/web/src/services/mlAnomalyDetectorService.ts (1019 lines) [tracked]
+### src/web/src/services/mlAnomalyDetectorService.ts (1033 lines) [tracked]
 - Purpose: ML anomaly detection facade — worker-only ONNX isolation-forest with an honest z-score fallback.
 - Key exports: `SubsystemName`, `MLInferenceResult`, `ModelStatus`, `TRAINED_CHANNEL_DISCLAIMER`, `WINDOW_HEURISTIC_MODEL_TYPE`, `NormalizationSpec`, `getTrainedChannelId`, `MIN_CHANNEL_STD`, `isUsableChannelStd`, `resolveNormalization`, `squashAnomalyScore`, `TestEvaluator`, `MLAnomalyDetectorService`, `mlAnomalyDetectorService`; re-exports from mlWorkerProtocol.
 - Contracts/invariants: PERF-02 no main-thread ORT; one lazily-spawned worker, sticky disable after 3 consecutive worker failures (only a genuine result/batchResult clears the count); init budget 120 s, steady 10 s; label domain must be RESOLVED or the trained verdict is refused; named outputs required (no Object.values fallback); K1-04 one window slot per tick (`recordVector` once + `alreadyRecorded`); ENH-08 operator threshold applies only to the z-score decision line; metadata threshold default 0.55; history windows 80 / warmup 20; missing statuses fail to the honest z-score mode; `getWindowDepths` lockstep diagnostic.
 - Cross-refs: MLModal, mlInference.worker (via protocol module), data/mlTrainedModelsMetadata.json; tests in tests/unit/mlAnomalyDetectorService.test.ts.
 - Observations: none.
 
-### src/web/src/services/mlWorkerProtocol.ts (303 lines) [tracked]
+### src/web/src/services/mlWorkerProtocol.ts (397 lines) [tracked]
 - Purpose: Worker-free protocol types + bookkeeping + label-domain logic shared by the service and the inference worker.
 - Key exports: `MAX_FEATURES=26`, `REAL_FEATURE_COUNT=18`, `PAD_FEATURE_COUNT=8`, `PROBE_ANOMALY_LEVEL=10`, `buildProbeRows`, `MODEL_URL_PATTERN`, `isExpectedModelUrl`, `assertInferenceInput`, `validateWorkerProtocolRequest`, request/response types, `WorkerCallTimeoutError`, `WorkerCallBookkeeper`, `LabelDomain`, `resolveLabelDomain`, `isLabelDomainResolved`, `isAnomalyFromLabel`.
 - Contracts/invariants: Model URL allowlist `/models/onnx/[A-Za-z0-9._-]+\.onnx`; input gate requires a real `Float32Array` of exactly 26 FINITE elements (AUDIT P2); malformed messages dropped, never replied to; bookkeeper routes by id, failAll rejects all pending, ids never reused; ambiguous label domain THROWS (refuse to guess) — the service falls back to the heuristic.
 - Cross-refs: mlAnomalyDetectorService, mlInference.worker.
 - Observations: the probe builds 2 rows where row 0 is all zeros and row 1 is `PROBE_ANOMALY_LEVEL` in the 18 real dims only, with the 8 pad dims zero — that matches docstring.
 
-### src/web/src/services/mlInference.worker.ts (197 lines) [tracked]
+### src/web/src/services/mlInference.worker.ts (196 lines) [tracked]
 - Purpose: the ONLY module importing onnxruntime-web; module worker hosting ORT sessions + the label-domain probe.
 - Key exports: none (message handler side effect).
 - Contracts/invariants: ORT imported lazily on first message; sessions cached per model URL, rejected creations evicted; probe failure PROPAGATES (no session the main thread would advertise); outputs serialized to plain `{data,dims}` objects (structured-clone safe); batch results per-item ok/error; malformed requests dropped; `createSession`/`runOne` route through `assertInferenceInput`.
 - Cross-refs: mlAnomalyDetectorService (via protocol), vite worker bundling.
 - Observations: none.
 
-### src/web/src/services/voiceIOService.ts (664 lines) [tracked]
+### src/web/src/services/voiceIOService.ts (670 lines) [tracked]
 - Purpose: voice I/O co-pilot — spoken alarm callouts + push-to-talk matching against the closed command vocabulary.
 - Key exports: `matchCommandPhrase` (pure guardrail), `voiceIO` singleton, `VoiceMatch`, `isAffirmation`, `PushToTalkSession`, `RecognizerEvents`.
 - Contracts/invariants: matching is exact-phrase or edit-distance ≤2 with a confusability confirm gate (runner-up within 1 of best); a clean match may displace a needsConfirm one only above `MIN_TRUSTED_CONFIDENCE=0.6`; pending confirms are burst-bound; affirmations require the WHOLE utterance to be affirm + ≤2 fillers ("confirm no" must NOT confirm); ownership counter makes `cancelQueuedSpeech` avoid flushing other windows' speech, rolled back on any thrown enqueue; observeAlarms caps only historical ids (never live); `resetSpokenAlarms` on new-run boundaries. Pinned by voiceIOService.test + voiceIOOwnedUtterances.
 - Cross-refs: twinStore.ingestSnapshot (observeAlarms), AICoPilot/voice UI.
 - Observations: none.
 
-### src/web/src/services/saraswatiToolUseService.ts (512 lines) [tracked]
+### src/web/src/services/saraswatiToolUseService.ts (515 lines) [tracked]
 - Purpose: SARASWATI tool-use co-pilot — deterministic local tool execution over live telemetry + a keyword-routing "stream" (no LLM on this path).
 - Key exports: `SARASWATI_TOOLS`, `ToolDefinition`, `ToolCall`, `ToolResult`, `isRw2Fault` (the ONE RW-2 gate), `executeTool`, `streamSaraswatiResponse`.
 - Contracts/invariants: `execute_command` NEVER executes without `context.userConfirmed === true` (tool input's `confirmed` is untrusted — WEB-S1/P0-01); `predict_propagation` anchors to the twin epoch (`missionStartMs + MET*1000`) with wall-clock fallback, falls back to a labelled `estimated:true` linear drift when no TLE; rulebook matching is whole-word / long-token only; FOD-EPS-01 states the temp AND voltage conjunction from THRESHOLDS; NOMINAL branch computes the thermal claim from real node limits; confidence notes are honest ("no model call"). Pinned by saraswatiToolUseService.test and tests/unit/saraswatiToolUseService.test.ts.
 - Cross-refs: AICoPilotModal; depends on OrbitPropagator, THRESHOLDS, @shared/commandVocabulary, @shared/fodThresholds.
 - Observations: none.
 
-### src/web/src/services/telemetryExport.ts (330 lines) [tracked]
+### src/web/src/services/telemetryExport.ts (329 lines) [tracked]
 - Purpose: canonical telemetry CSV export with a strict G3 round-trip contract to `parseTelemetryCsv`.
 - Key exports: `TELEMETRY_CSV_CHANNELS`, `TELEMETRY_CSV_HEADER`, `formatTPlusTimestamp`, `sanitizeCsvCell`, `formatIsoTimestamp`, `pickTelemetryCsvSource`, `buildRingCsvRow`, `buildHistoryCsvRow`, `buildTelemetryCsv`, `downloadTelemetryCsv`.
 - Contracts/invariants: column 0 is literally `time` holding NUMERIC seconds; all other columns are real channelCatalog ids; missing data is an EMPTY cell (never 0/"NaN"); source picked by longer span (tie → ring); formula-injection prefix `'` must see past leading whitespace AND C0 control bytes; precision table is lossy by design. Pinned by telemetryExport.test + tests/unit/telemetryCsv.test.ts.
 - Cross-refs: App export button, replay bar; types/replay, utils/telemetryRingBuffer.
 - Observations: none.
+
+### src/web/src/services/evidenceBundle.ts (231 lines) [untracked]
+- Purpose: evidence bundle assembler (step 6 v1) — a single JSON document (`orbitdeck-evidence-bundle`, v1) carrying the RS256-signed AAR bundle verbatim plus the telemetry CSV verbatim, so a reviewer receives both artefacts in one download.
+- Key exports: `EvidenceBundleArtefact`, `EvidenceBundle`, `AssembleEvidenceBundleInput`, `assembleEvidenceBundle`, `downloadEvidenceBundle`.
+- Contracts/invariants: `signatureScope: 'signedAarOnly'` — the RS256 signature covers ONLY the signed AAR bundle inside, never the telemetry CSV or this envelope (the manifest says so); the CSV is embedded byte-for-byte as `buildTelemetryCsv` emitted it (no metadata header), so it still satisfies the G3 round-trip contract; deliberately NO `journalSnapshot` key yet (that artefact lands in a later step — pinned by test: `'journalSnapshot' in bundle === false`); `assembledAt` is injected by the caller, never read from the clock, so assembly is a pure function. Pinned by evidenceBundle.test.
+- Cross-refs: aarPersist (`SignedAarBundle`), telemetryExport (`TELEMETRY_CSV_HEADER`).
+- Observations: none.
+
+### src/web/src/services/journalSnapshot.ts (247 lines) [untracked]
+- Purpose: evidence pack step 3 — the mission-journal snapshot that rides on an AAR: a lossless field-by-field projection of `twinStore.missionEvents` (the chronological fault/command journal, ADV-01) onto the persisted record.
+- Key exports: `JOURNAL_SNAPSHOT_MAX_BYTES` (= 12,288), `snapshotMissionJournal`.
+- Contracts/invariants: events copied field-by-field, never retained by reference; redundancy drops only where the value is derivable from a surviving field (a derivable default `label`, empty `parameters`/`injectParams`); per-value caps mirror the server room journal (finite numbers/booleans pass, strings ≤ 2048 chars, ≤ 64 keys, label truncated to 256); byte-budget trim — every inject/clear kept in full, remaining budget filled with commands newest-first, `truncated`/`omittedCount` recording exactly what was excluded, kept events chronological with original `seq`s; empty journal yields `undefined` (key omitted, byte-identical to a pre-step-3 record). Pinned by tests/unit/journalSnapshot.test.ts.
+- Cross-refs: twinStore (`getMissionEventJournal`), AARRecord persist path.
+- Observations: none.
+
+### src/web/src/services/scenarioSourceHash.ts (73 lines) [untracked]
+- Purpose: evidence-pack step 2 — the SHA-256 hex of a scenario's YAML source text, as a synchronous pure-JS FIPS 180-4 digest.
+- Key exports: `sha256HexOfSource`.
+- Contracts/invariants: synchronous by design — both AAR producers (`twinStore.handleScenarioComplete`, `campaignOrchestrator.buildAAR`) build their record literals synchronously at completion, so a WebCrypto digest would force async construction for one store-only field; a local copy of the shared `sha256Hex` implementation (whose pure-JS half is not exported, and `src/shared` is out of scope for the step), byte-identical to `sha256Hex` for every input — pinned by tests/unit/scenarioSourceHash.test.ts asserting equality against the shared helper, so the two cannot drift silently. Pinned by tests/unit/scenarioSourceHash.test.ts.
+- Cross-refs: twinStore, campaignOrchestrator; `@shared/missionJournal` `sha256Hex`.
+- Observations: none.
+
+### src/web/src/services/idempotentOutbox.ts (1043 lines) [untracked]
+- Purpose: idempotent client outbox — UNWIRED PILOT FOUNDATION (dead-until-wired: no production code path imports this module yet; a later integration lane owns wiring it into the AAR / journal / alert send paths and the server-side `Idempotency-Key` handling, which has not landed). Client store only: no network I/O, no drain loop, sends nothing — semantics are pinned by `idempotentOutbox.test.ts` before any caller depends on them.
+- Key exports: `OutboxRecordType` (`aar|journal-entry|alert`), `OutboxEntryState` (`pending|inflight|failed-permanent|conflict`), `OutboxEntry`, `newIdempotencyKey()`, `isPermanentFailureStatus(status)`, `OutboxStorageAdapter`, `InMemoryOutboxAdapter`, `IndexedDbOutboxAdapter`, `createDefaultOutboxAdapter()`, `EnqueueOutboxInput`, `EnqueueOutboxResult`, `IdempotentOutboxOptions`, `OutboxOperatorEntryView`/`OutboxOperatorView`, `IdempotentOutbox`, `createIdempotentOutbox()`, `OutboxPersistenceError`.
+- Contracts/invariants: at-least-once delivery — an entry leaves the queue only on explicit server-acceptance ack (`deleteOnAck`, the only removal path); interrupted ack retries with the SAME idempotency key and SAME payload bytes (server dedupes on the key; duplicates possible by design, silent loss from this module is not). NO TTL, EVER — no expiry timestamp, max-age eviction or sweep; ordering is by insertion `seq`, never the clock. Hard limit: browser-wipe-before-ack = loss (IndexedDB wiped / private session ended / storage evicted destroys unacked entries — hence `list()` pending count for operators). Same key + same hash dedupes as a no-op; same key + different bytes is a conflict that never overwrites. Entries are stored in IndexedDB, or in memory when IndexedDB is unavailable.
+- Cross-refs: `idempotentOutbox.test.ts`; future AAR/journal/alert send paths + server `Idempotency-Key` handling (not yet landed; nothing imports this module today).
+- Observations: dead-until-wired is deliberate, not an oversight — the header states the wiring lane owns the send paths, so this file must not be read as a live delivery path. Line count at insertion reflects a file under active edit by another lane; re-measure before trusting it.
 
 ### src/web/src/services/socketService.test.ts (801 lines) [tracked] [modified]
 - Purpose: W59 — real-socket coverage of handshake, handlers, retry budget, join ack correlation, REST deadlines.
@@ -528,7 +557,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: socketService; apiAuth/socket.io mocked.
 - Observations: none.
 
-### src/web/src/services/socketService.joinFailure.test.ts (164 lines) [tracked]
+### src/web/src/services/socketService.joinFailure.test.ts (172 lines) [tracked]
 - Purpose: both directions of `isJoinFailure` classification.
 - Contracts pinned: all 9 room admission codes + every ENTITLEMENT_CODE true; NOT_IN_ROOM/FORBIDDEN/RATE_LIMITED false; set equals derived union minus exclusions; message fallback anchored; code wins over message.
 - Cross-refs: socketService, @shared/commercial.
@@ -558,16 +587,22 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: httpDeadline.
 - Observations: none.
 
-### src/web/src/services/scenarioPackService.packs.test.ts (136 lines) [tracked] [modified]
+### src/web/src/services/scenarioPackService.packs.test.ts (135 lines) [tracked] [modified]
 - Purpose: K1-12 — malformed pack elements fail as packs; plus the catalog body-stall deadline.
 - Contracts pinned: body-stall past 10 s → empty result + warn; null/string/{}/no-yaml elements land in `invalid` with stable ids; valid pack beside corrupt survives with packId; non-string error entries stringified; all-valid control.
 - Cross-refs: scenarioPackService.
 - Observations: none.
 
-### src/web/src/services/commercialService.test.ts (236 lines) [tracked]
+### src/web/src/services/commercialService.test.ts (235 lines) [tracked]
 - Purpose: the degrade that must never become an error.
 - Contracts pinned: 404/fetch-fail/no-token/500/malformed all → trial shape (field-for-field); 401 clears token and degrades; lastEntitlementError records refusals but not absence; refreshEntitlements never rejects and notifies; plans fallback; describeEntitlementError preference order; baseline features never withheld.
 - Cross-refs: commercialService, @shared/commercial.
+- Observations: none.
+
+### src/web/src/services/commercialService.account.test.ts (482 lines) [untracked]
+- Purpose: the commercial ACCOUNT block (`createAccount`, `createSession`, `gatedFetch`, `fetchUsage`, `fetchAudit`) — dormant, credential-bearing code with ZERO production importers today (only the entitlements/plans surface is wired), pinned on purpose so it cannot rot silently ahead of a queued parent delete-or-wire decision.
+- Contracts pinned: real production module with only `apiAuth` mocked; global fetch stubbed per test with url/init captured and asserted — request shapes, the 401-retry-once credential logic in `gatedFetch`, and refusal handling as they stand.
+- Cross-refs: commercialService, apiAuth.
 - Observations: none.
 
 ### src/web/src/services/federatedLearningService.test.ts (361 lines) [tracked]
@@ -585,6 +620,12 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 ### src/web/src/services/liveTelemetryService.outage.test.ts (281 lines) [tracked]
 - Purpose: W59 + A-05b — OPS-SAT outage visibility + TTL verdict.
 - Contracts pinned: outage warns with cause once per outage; re-arms after recovery; silent on healthy refresh; `opssatCacheIsFresh` true until 10 min TTL, recovery moves the stamp.
+- Cross-refs: liveTelemetryService.
+- Observations: none.
+
+### src/web/src/services/liveTelemetryService.probe.test.ts (569 lines) [untracked]
+- Purpose: ENH-09 / A-05d + WEB-B21 — the dataset-presence probe and the unified-stream / ESA-ADB fetchers exercised for real (not mocked at the consumer); a separate suite from the W59 stride/outage pins (one defect theme per colocated file), and `tests/unit/liveTelemetryService.test.ts` already covers Kp/X-ray/ISS boundary validation.
+- Contracts pinned: `probeDatasetPresence` — server answers with dataset present → boolean true, `probed: true`, no reason; dataset absent → boolean false + `DATASET_ABSENT_REASON` verbatim (the buyer-facing honesty claim rides on it); degrade-to-null response shapes of the unified-stream fetch block.
 - Cross-refs: liveTelemetryService.
 - Observations: none.
 
@@ -612,7 +653,19 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: telemetryExport.
 - Observations: none.
 
----## src/web/src/utils/ (26 files)
+### src/web/src/services/evidenceBundle.test.ts (394 lines) [untracked]
+- Purpose: the pure half of step 6 v1 — pins the envelope contract a reviewer relies on.
+- Contracts pinned: schema/version and the injected `assembledAt` (assembler never reads the clock → deterministic); `signedAar` and the embedded CSV carried verbatim (same reference/string, no re-serialisation, no metadata header); the embedded CSV still satisfies the G3 round-trip contract (header line is `TELEMETRY_CSV_HEADER`; the real `parseTelemetryCsv` accepts it); `journalSnapshot` absent (`in` check) until that step lands; `manifest.signatureScope` is `signedAarOnly`; empty buffers ⇒ header-only CSV, `rowCount` 0.
+- Cross-refs: evidenceBundle, telemetryExport.
+- Observations: none.
+
+### src/web/src/services/idempotentOutbox.test.ts (1389 lines) [untracked]
+- Purpose: behaviour pins for the unwired pilot foundation (`idempotentOutbox.ts`) — every test runs against in-memory adapters and a controllable client clock (no real IndexedDB, timers or network); each describe block names the failure it would catch.
+- Contracts pinned: enqueue (new/minted keys, hash); dedupe no-op on same key+hash; conflict preservation on same key+different bytes (first clash diagnostic kept); FIFO insertion order preserved across transient failure; `markInflight`; `deleteOnAck` as the only removal path; `failed-permanent` parked out of peek until retried; NO TTL (entries never time-expire); persistence round-trip through the adapter snapshot; init/inflight recovery (incl. duplicate-`seq` rejection and full-entry validation whatever the adapter); operator view `list()`; adapter selection and graceful degradation (incl. IndexedDB open reporting); unknown keys are safe no-ops; adapter rejection cannot diverge memory from storage; lone-surrogate payloads cannot dedupe-collide; concurrent same-instance operations serialized.
+- Cross-refs: idempotentOutbox (in-memory adapters + injected clock).
+- Observations: none.
+
+---## src/web/src/utils/ (25 files)
 
 ### src/web/src/utils/groundTrack.ts (37 lines) [tracked]
 - Purpose: the shared circular-orbit sub-satellite latitude model (`asin(sin i · sin u)`).
@@ -788,7 +841,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Key exports: `useSatelliteState`.
 - Contracts/invariants: startTicker/armStartupFault on mount + symmetric teardown; four compatibility setters pinned with `useCallback([])` (W-layhooks); `useTwinLiveState` getSnapshot PURE (K2-09 — the old signature cache was removed because the store already guarantees per-commit identity); 500 ms throttle (`LIVE_RENDER_MIN_INTERVAL_MS`) is what bounds App renders; ringBuffer/twin captured once (K2-11 — safe only while the fields are readonly and never swapped; pinned by test). Pinned by useSatelliteState.test.tsx (K2-09/K2-11 + W-layhooks identity probe).
 - Cross-refs: App, ModalLayer, CampaignRunner.
-- Observations: header cites `wallet`-era line numbers (twinStore.ts:863/103/183 etc.) that no longer match the 1256-line file — stale citations, contract unaffected.
+- Observations: header cites `wallet`-era line numbers (twinStore.ts:863/103/183 etc.) that no longer match the 1545-line file — stale citations, contract unaffected.
 
 ### src/web/src/hooks/useSeatOccupancy.ts (217 lines) [tracked]
 - Purpose: live MCC crew roster from the room's membership for the tab bar.
@@ -829,11 +882,11 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Cross-refs: useTrendRecorder, trendRecorder.
 - Observations: none.
 
----## src/web/src/data/ (54 files: 21 modules/registries incl. adoptionRegistry.ts + 32 content .md + content/manifest.json)
+---## src/web/src/data/ + src/web/src/scenarios/ (78 files: data 54 — 21 modules/registries incl. adoptionRegistry.ts + 32 content .md + content/manifest.json; scenarios 24 — 13 TS modules/tests + 10 library YAML + scenario.schema.json)
 
 ### src/web/src/data/channelCatalog.ts (186 lines) [tracked]
 - Purpose: THE single source of truth for MCC engineering channels — definitions + extractors side by side.
-- Key exports: `ChannelDef`/`ChannelExtractor` re-exports, `CHANNEL_CATALOG` (32 defs incl. 3 deliberately dark SCIENCE channels), `getChannel`, `CHANNEL_EXTRACTORS`, `isTelemetered`.
+- Key exports: `ChannelDef`/`ChannelExtractor` re-exports, `CHANNEL_CATALOG` (35 defs: 32 telemetered + 3 deliberately dark SCIENCE channels), `getChannel`, `CHANNEL_EXTRACTORS`, `isTelemetered`.
 - Contracts/invariants: an id with NO extractor is deliberately untelemetered (strips render NO DATA — never a fabricated trace); every extractor returns `number | null` (DEFECT-2: `gnc-rate-x` length-guarded); every array-member read resolves by DECLARED id, never position (`byIdentity`, K2-07) with a documented `?? members[0]` compat tail for id-less test fixtures; boolean channels encode 1/0/null; `eps-batt-t2` plots cell id 2; `sci-bay-temp` plots ThermalNodeId PAYLOAD. Pinned by channelCatalog.test, channelExtractorContract.test, channelExtractorReturnContract.test, geoDataIntegrity.
 - Cross-refs: ConsoleLayout, panelSampling, trendRecorder, spacecraftProfile, channelResolver.
 - Observations: the `byIdentity` compat tail is a deliberate compromise (id-less fixtures) — deleting it requires fixing four sibling suites first, per the header.
@@ -847,8 +900,8 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 
 ### src/web/src/data/spacecraftProfile.ts (432 lines) [tracked]
 - Purpose: the G1 profile compiler — YAML document → validated `SpacecraftProfile` (channel defs + extractor map + fault selection).
-- Key exports: `PROFILE_SCHEMA_VERSION=1`, `ProfileProblemCode`, `ProfileProblem`, `ProfileFaultSelection`, `SpacecraftProfile`, `CompileProfileResult`, `PROFILE_EXTRACTOR_REGISTRY` (IS `CHANNEL_EXTRACTORS`, not a copy), `getRegisteredExtractor` (prototype-safe), `compileSpacecraftProfile`.
-- Contracts/invariants: all-or-nothing (any problem → profile null); exact-integer schemaVersion match; extractor key ABSENT = legal untelemetered, PRESENT-but-unresolvable (incl. "") = `profile/unknown-extractor`; limits bands must nest redlineLow ≤ warnLow ≤ warnHigh ≤ redlineHigh; range.min < range.max; nominalValue inside range; duplicate channel ids rejected; unknown fault names in `faults:` are `profile/unknown-fault` (typo must not silently disable a fault); intensity sanitizer mirrors faultRouting (non-finite/non-positive → 1.0, clamped to [MIN,MAX]). Pinned by tests/unit/g1SpacecraftProfile.test.ts.
+- Key exports: `PROFILE_SCHEMA_VERSION=1`, `ProfileProblemCode`, `ProfileProblem`, `ProfileFaultSelection`, `ProfilePacketType`, `ProfilePacketApid`, `ProfilePacketTable`, `SpacecraftProfile`, `CompileProfileResult`, `PROFILE_EXTRACTOR_REGISTRY` (IS `CHANNEL_EXTRACTORS`, not a copy), `getRegisteredExtractor` (prototype-safe), `compileSpacecraftProfile`.
+- Contracts/invariants: all-or-nothing (any problem → profile null); exact-integer schemaVersion match; extractor key ABSENT = legal untelemetered, PRESENT-but-unresolvable (incl. "") = `profile/unknown-extractor`; limits bands must nest redlineLow ≤ warnLow ≤ warnHigh ≤ redlineHigh; range.min < range.max; nominalValue inside range; duplicate channel ids rejected; unknown fault names in `faults:` are `profile/unknown-fault` (typo must not silently disable a fault); intensity sanitizer mirrors faultRouting (non-finite/non-positive → 1.0, clamped to [MIN,MAX]); the G2 `packets:` block compiles to `ProfilePacketTable` (typed `ProfilePacketType`/`ProfilePacketApid` — APID value parsed once from the hex string, dup APID names reject) and rides on the profile as the `packets` field (`spacecraftProfile.ts:96,105,121,151`). Pinned by tests/unit/g1SpacecraftProfile.test.ts.
 - Cross-refs: profileLoader, channelResolver; depends on channelCatalog, @shared/faultNames, scenarios/faultRouting.
 - Observations: none.
 
@@ -940,7 +993,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Observations: none.
 
 ### src/web/src/data/channelExtractorContract.test.ts (417 lines) [tracked]
-- Purpose: W59 — the `number | null` extractor contract for all 32 channels against seeded nominal values (undefined must never slip past `!== null`; no fabricated 0).
+- Purpose: W59 — the `number | null` extractor contract for all 35 channels (32 telemetered + 3 dark SCIENCE, the dark three asserting NO-DATA by definition) against seeded nominal values (undefined must never slip past `!== null`; no fabricated 0).
 - Cross-refs: channelCatalog.
 - Observations: none.
 
@@ -1215,14 +1268,14 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 - Contracts/invariants: intensity — non-finite/non-positive → 1.0, else clamp [0.1, 2]; K2-04: only a fault's declared param keys cross the boundary (plus `intensity`); `onset_time_s: 0` honoured (A11 MINOR-5); G2 D1: an active profile's `faults.enabled` exclusion returns `fault/not-selected` naming the REFUSED fault — callers must report, never substitute the fallback; the gate applies to library-fallback faults too. The header's engine-consumption citations are pinned against physicsEngine source text by faultRouting.test (NEW-FROUTE-1).
 - Cross-refs: loader, campaignOrchestrator, twinStore, MultiplayerRoomModal, sim/physicsEngine.
 - Observations:
-  - The header cites physicsEngine lines (:1338/:1440/:1461/:1462/:1490/:1491/:1530/:1531/:1569/:1570) which match the current file — and faultModels.ts cites different line numbers (:1180, :1278) from an older measurement; those are comments only, and the scraping suite is the authority (see findings).
+  - Verified citation set (re-measured against engine ae7d0c66): the 16 consumed-param reads at :1424-1426, :1497-1499, :1536, :1557-1558, :1566, :1599-1600, :1639-1640, :1678-1679 are cited identically by this header and faultModels.ts (faultModels.ts cites only those 16 param lines); `physicsEngine.ts:611` (`injectFault`) is cited by faultRouting only — so there is no divergence in the param set to reconcile. faultRouting.ts:148/:176/:183/:188/:211 are move-notice / FAULT-arm label lines (incl. the :NNN placeholder), not numeric param-line cites; the scraping suite is the authority either way (see findings).
 
 ### src/web/src/scenarios/faultModels.ts (120+ lines read; G2 registry) [tracked]
 - Purpose: G2 D1 — the machine-checkable fault-model registry (metadata about engine arms: consumed parameters, alarms, recovery commands, observable channel).
 - Key exports: `FaultModelParameter`, `FaultModel`, `FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>>` (7 models; widening the vocabulary without registering is a COMPILE error).
 - Contracts/invariants: `consumedParameters` are the keys the ENGINE ARM reads (defaults = the arm's literal fallbacks); the battery's EMPTY list is the designed ZERO-PARAMETER EXEMPTION (never invent a parameter); `observableChannelId` must be a catalog id WITH an extractor (NO DATA is not rehearsable); `recoveryCommands` must reach `clearFault`. Pinned by tests/unit/g2FaultContribution.test.ts (source scrape) and faultModelsEffect.test (real-twin effect/observability/recovery).
 - Cross-refs: faultRouting, sim/physicsEngine, @shared/faultNames.
-- Observations: comments cite physicsEngine line numbers (1180/1278) that no longer match after the engine grew — while faultRouting.ts's citations were re-measured 2026-11-26. Cosmetic staleness; the effect suite drives real behaviour.
+- Observations: per-key comments cite only the 16 physicsEngine param-read lines (:1424-1679), identical to faultRouting.ts's param reads (verified vs engine ae7d0c66; `physicsEngine.ts:611` is cited by faultRouting only) — no divergence in the param set; the effect suite drives real behaviour.
 
 ### src/web/src/scenarios/loader.ts (567 lines) [tracked]
 - Purpose: the scenario DSL compiler — YAML → shared schema validation → type gate → FDIRScenario.
@@ -1391,7 +1444,7 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 
 ## Findings (ranked)
 
-1. **T2-B1 contract is half-landed and two suites now contradict each other (sim).** The untracked `src/web/src/sim/attitudeModes.test.ts` requires `SET_ATTITUDE_MODE` to (a) fly distinguishable SunPointing/TargetTracking laws and (b) REJECT unmodelled modes with `success:false` naming the supported set. The working-tree engine still accepts ANY string and silently coerces to NadirPointing with `success:true` (`src/web/src/sim/physicsEngine.ts:1065-1072`), and the tracked suite `physicsEngine.test.ts:56-73` explicitly pins that old ACK-always behaviour. One of the two suites must be red today; the production change the new test demands has not landed.
+1. **RESOLVED — T2-B1 contract landed; the two suites agree (sim).** `src/web/src/sim/attitudeModes.test.ts` (tracked) requires `SET_ATTITUDE_MODE` to (a) fly distinguishable SunPointing/TargetTracking laws and (b) REJECT unmodelled modes with `success:false` naming the supported set. Commit 17e0904d landed both halves: engine case `src/web/src/sim/physicsEngine.ts:1119-1154` refuses unknown/non-string modes (:1133-1137) and defaults only on omission (:1129-1132), and `physicsEngine.test.ts` pins the same contract (:48-54 accepts, :56-64 refusal, :66-70 default, :72-75 non-string). Kept in place (numbering unchanged) for traceability; former contradiction closed.
 
 2. **WebXR confirm gate re-introduces the tail-bypass `isAffirmation` was hardened against.** `src/web/src/utils/webxrManager.ts:228` resolves a pending AR voice confirm with `/^confirm|confirmed|execute|yes|yeah|yep$/i`. Because alternation binds at the left, `^confirm` matches ANY utterance starting with "confirm" — including "confirm no", the exact input `voiceIOService.isAffirmation` (and `voiceIOService.test.ts`) now rejects so a trailing negation cannot execute a command. Voice is an untrusted channel by the module's own contract; the AR path can still execute on "confirm no"/"confirmedly not".
 
@@ -1401,17 +1454,17 @@ Header counts: **201 files enumerated, 201 file entries written** (sim 28 — 27
 
 5. **telemetryStore's deprecated store-level mutators drift from the private ones.** `src/web/src/state/telemetryStore.ts:219-232` (`_markLive` in the zustand state) does NOT clear `lastError`, while the module-private `markLive` at 172-187 does. Production uses the private path (`__test` wraps it too), but any direct user of `useTelemetryStore.getState()._markLive` would leave a stale error string set — the two copies are a latent trap.
 
-6. **Physics engine has a comment scar that starts mid-sentence** at `src/web/src/sim/physicsEngine.ts:1593-1597` ("— a 78 °C RW-2 bearing fault left the FLIR…"), an opening line evidently lost in an edit. Cosmetic, but it sits on the thermal-coupling rationale a future editor needs.
+6. **Physics engine has a comment scar that starts mid-sentence** at `src/web/src/sim/physicsEngine.ts:1702-1706` ("— a 78 °C RW-2 bearing fault left the FLIR \"reaction-wheel bay\" node…"; relocated by grep — the old :1593-1597 citation now lands on the COMMS_LINK_LOSS comment), an opening line evidently lost in an edit. Cosmetic, but it sits on the thermal-coupling rationale a future editor needs.
 
-7. **Stale source-line citations in headers.** `twinTransport.ts:148-149` cites physicsEngine.ts:221/370-375 for setSpacecraftModel/injectFault (actual: 431/587); `liveTelemetryService.ts:58-62` cites physicsEngine.ts:198-201/735-738 for cachedLive* (actual 212-234); `faultModels.ts` cites engine lines :1180/:1278 while `faultRouting.ts` was re-measured 2026-11-26 against the current file and cites the newer set; `useSatelliteState.ts:57-66` cites twinStore lines that no longer match the 1256-line file. The faultModels/faultRouting pair is the one worth fixing because faultRouting's scrape test treats citations as a contract while faultModels' are unchecked.
+7. **Stale source-line citations in headers.** `twinTransport.ts:148-149` cites physicsEngine.ts:221/370-375 for setSpacecraftModel/injectFault (actual: 455/611); `liveTelemetryService.ts:58-62` cites physicsEngine.ts:198-201/735-738 for cachedLive* (actual fields :236-237, stamps :251-252, stale :257-258; repaint `applyCachedLiveWeather` :357-376); `useSatelliteState.ts:57-66` cites twinStore lines (:863 singleton, :103/:183 `ringBuffer`, :110/:216 `twin`, :605 clear) that no longer match the measured 1545-line file (`wc -l`/`awk`; singleton now :1544, clears now :933/:1024). The faultModels/faultRouting pair needs no fix: both cite the identical param-read set (verified vs engine ae7d0c66).
 
-8. **`styles/flight-brief.css` and `sim/attitudeModes.test.ts` are untracked.** Both are real, load-bearing files (index.css imports the stylesheet; the test encodes the T2-B1 contract) that would be lost on a clean checkout until added to git.
+8. **RESOLVED — `styles/flight-brief.css` and `sim/attitudeModes.test.ts` are tracked.** Both are real, load-bearing files (index.css imports the stylesheet; the test encodes the T2-B1 contract) and both are now in git (`git ls-files` clean), so neither would be lost on a clean checkout.
 
 9. **`TelemetryRingBuffer.getFrame` hands out a live `subarray` view** of internal storage (`src/web/src/utils/telemetryRingBuffer.ts:53`). No current consumer mutates `.values`, but the type does not say so, and one mutation would corrupt recorded history invisibly.
 
 10. **`CampaignOrchestrator.getProgress()` returns the live mutable progress object** (`campaignOrchestrator.ts:1334-1336`) — callers can mutate campaign state through a getter whose name implies a read.
 
-11. **`physicsEngine.setSpacecraftModel` does not reset `tickIndex` or `alarmSequenceId`** (physicsEngine.ts:431-452) while it resets nearly every other per-vehicle field. Alarm ids therefore continue across a vehicle swap (deterministic but not per-run distinct); harmless today because checkpoint/failover paths carry both fields, but it is an inconsistency in an otherwise complete reset.
+11. **`physicsEngine.setSpacecraftModel` does not reset `tickIndex` or `alarmSequenceId`** (physicsEngine.ts:455-476) while it resets nearly every other per-vehicle field. Alarm ids therefore continue across a vehicle swap (deterministic but not per-run distinct); harmless today because checkpoint/failover paths carry both fields, but it is an inconsistency in an otherwise complete reset.
 
 12. **`socketService.getRoomToken` contains a dead duplicate write** at line 199 (`if (roomTokenExpiresAtMs === null) roomTokenCache = token;` immediately after the same assignment at 195).
 

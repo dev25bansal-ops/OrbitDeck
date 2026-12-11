@@ -7,10 +7,12 @@
  * alarmLogic. A standalone overlay owns its dialog semantics; when it is
  * launched through Tools, the shared Modal boundary owns those semantics.
  *
- * Data reality (honesty contract): AlarmItem carries ONE timestamp (raise
- * time). ACK/CLEAR transition times are unknown to the data model, so those
- * cells render '—' rather than a fabricated clock. Alarms observed without a
- * usable timestamp sort to the end of the timeline, also with '—'.
+ * Data reality (honesty contract): AlarmItem carries the raise time plus
+ * optional acknowledgedAt / clearedAt stamps on the same clock, so stamped
+ * ACK/CLEAR transitions render their T+ time (and ack latency); observations
+ * without a stamp (older fixtures, multiplayer replays) render '—' rather
+ * than a fabricated clock. Alarms observed without a usable timestamp sort
+ * to the end of the timeline, also with '—'.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { History, X } from 'lucide-react';
@@ -63,25 +65,56 @@ const TRANSITION_STYLE: Record<string, string> = {
   CLEAR: 'text-mcc-nominal',
 };
 
-/** Compact transitions cell: "T+00:12 RAISED · — ACK · — CLEAR". */
+/** Compact transitions cell: "T+00:12 RAISED · T+00:47 ACK (+00:35) · — CLEAR". */
 const TransitionsCell: React.FC<{ entry: AlarmTimelineEntry; epochMs: number | null }> = ({
   entry,
   epochMs,
 }) => (
   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-    {/* Keyed on the transition's ordinal within THIS entry, not the array index
-        alone: React reuses DOM nodes by key, and with a bare `i` the cell for a
-        RAISED that later gains an ACK and a CLEAR reused the first span's node
-        for the new event, so the transition text could momentarily render under
-        the previous event's styling before the browser settled (K3R-52). The
-        id+transition pair is unique per lifecycle event and stable across
-        re-renders. */}
-    {entry.events.map((ev) => (
-      <span key={`${entry.id}-${ev.transition}`} className="whitespace-nowrap">
-        <span className="font-mono text-mcc-text tabular-nums">{formatTransitionTime(ev.atMs, epochMs)}</span>{' '}
+    {/* Keyed on lifecycle ordinal + transition + time: React reuses DOM nodes
+        by key, and with a bare `i` the cell for a RAISED that later gains an
+        ACK and a CLEAR reused the first span's node for the new event, so the
+        transition text could momentarily render under the previous event's
+        styling before the browser settled (K3R-52). The old id+transition pair
+        was unique per lifecycle event pre-split; after the per-lifecycle split
+        (step-5 fix (1)) the same id legitimately carries several lifecycles,
+        so the lifecycle ordinal + atMs ride along to keep keys unique across
+        re-raises (step-5 fix (5)). */}
+    {entry.events.map((ev, i) => (
+      <span key={`${entry.id}-${entry.lifecycleIndex}-${ev.transition}-${ev.atMs ?? 'na'}-${i}`} className="whitespace-nowrap">
+        {/* Finding 5 (4d5ab5 re-review): a stamp EARLIER than the epoch is
+            clock skew — tPlusSeconds clamps the negative delta to 0, which
+            fabricated T+00:00:00 for a transition the data places before
+            mission start. The latency parenthetical below already suppressed
+            negative deltas (fix (4)); the time cell itself must be honest
+            too: '—' when the stamp predates the epoch (or this lifecycle's
+            own raise). */}
+        <span className="font-mono text-mcc-text tabular-nums">
+          {ev.atMs !== null && epochMs !== null && ev.atMs < epochMs ? '—' : ev.transition !== 'RAISED' && ev.atMs !== null && entry.raisedMs !== null && ev.atMs < entry.raisedMs ? '—' : formatTransitionTime(ev.atMs, epochMs)}
+        </span>{' '}
         <span className={`font-bold ${TRANSITION_STYLE[ev.transition] ?? 'text-mcc-dim'}`}>
           {ev.transition}
         </span>
+        {/* Ack latency on the one shared clock: acknowledgedAt minus THE
+            PRECEDING RAISED event within THIS lifecycle (step-5 fix (2)) —
+            never entry.raisedMs's first-ever raise, which inflated a second
+            lifecycle's latency by the whole first lifecycle. Suppressed when
+            the delta is negative (step-5 fix (4)): tPlusSeconds clamps to 0,
+            which would fabricate an instant (+00:00:00) ack. Rendered only
+            when both stamps exist and the delta is non-negative. */}
+        {ev.transition === 'ACK' &&
+          ev.atMs !== null &&
+          (() => {
+            const raise = [...entry.events]
+              .slice(0, i)
+              .reverse()
+              .find((e) => e.transition === 'RAISED');
+            return raise?.atMs != null && ev.atMs - raise.atMs >= 0 ? (
+              <span className="font-mono text-mcc-dim tabular-nums">
+                {' '}(+{formatTransitionTime(ev.atMs - raise.atMs, 0).slice(2)})
+              </span>
+            ) : null;
+          })()}
       </span>
     ))}
   </div>
@@ -130,8 +163,12 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, h
     };
   }, [hostedByModal]);
   // Signature-cached alarm slice — re-renders only on raise/ack/clear, never
-  // on the 10 Hz tick. The store keeps the LIVE list (active ∪ cleared);
-  // this timeline reviews whatever the current run has surfaced.
+  // on the 10 Hz tick. The store keeps the LIVE list (active ∪ cleared,
+  // newest-first, several lifecycles of one id side by side after a
+  // re-raise); buildAlarmTimeline orders each id's sightings chronologically
+  // and splits them per lifecycle (step-5 fix (1)), so this one batch is
+  // enough — the fresh re-raise must not inherit the retained entry's stamps
+  // or be counted as cleared.
   const alarms = useTwinAlarms();
   const [filter, setFilter] = useState<AlarmHistoryFilter>('ALL');
 
@@ -150,7 +187,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, h
       aria-label={hostedByModal ? undefined : "Alarm history review"}
       ref={dialogRef}
       tabIndex={-1}
-      className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 focus:outline-none"
+      className="od-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
     >
       <div className="od-dialog-surface flex min-w-0 flex-col w-full max-w-4xl max-h-[85dvh]">
         <header className="od-dialog-header flex items-start gap-3 px-4 py-4 sm:px-6">
@@ -217,7 +254,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, h
           </div>
         ) : (
           <div
-            className="flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
+            className="flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-auto scroll-pt-12 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mcc-info"
             tabIndex={0}
             role="region"
             aria-label="Alarm lifecycle history"
@@ -236,7 +273,7 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, h
               <tbody>
                 {visible.map((e) => (
                   <tr
-                    key={`${e.id}-${e.raisedMs ?? 'na'}`}
+                    key={`${e.id}-${e.lifecycleIndex}-${e.raisedMs ?? 'na'}`}
                     data-testid="alarm-history-row"
                     className={e.cleared ? 'bg-mcc-void/25' : ''}
                   >
@@ -265,8 +302,8 @@ export const AlarmHistoryModal: React.FC<AlarmHistoryModalProps> = ({ onClose, h
 
         {/* Footer note — honesty about missing timestamps */}
         <div className="px-4 py-3 sm:px-6 border-t border-mcc-line text-sm text-mcc-dim">
-          '—' marks transitions without a recorded time (the alarm model stores the
-          raise time only).
+          '—' marks transitions without a recorded time; stamped ACK/CLEAR times show
+          their T+ and the ack latency in parentheses (acknowledgedAt − raisedAt, one clock).
         </div>
       </div>
     </section>

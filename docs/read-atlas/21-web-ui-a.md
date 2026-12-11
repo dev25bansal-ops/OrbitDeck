@@ -4,12 +4,16 @@ Scope: `src/web/src/components/{3d,aar,console,fdir,layout,mcc}` plus the four s
 colocated tests directly under `components/` (`d43ModalChromeContract.test.tsx`,
 `dialogSemantics.test.tsx`, `mccPaletteContract.test.ts`, `w59SmallFolders.test.tsx`).
 
-Enumerated count: **210 files** = 204 tracked in the six dirs + 2 untracked
-(`3d/viewer.css`, `aar/evidence-report.css`) + 4 standalone. Per-directory:
+Enumerated count (original snapshot, HEAD 2026-12-03): **210 files** = 204 tracked in the six
+dirs + 2 untracked (`3d/viewer.css`, `aar/evidence-report.css`) + 4 standalone. Per-directory:
 3d 67 (66 tracked + 1 untracked), aar 8 (7+1), console 12, fdir 4, layout 15, mcc 100.
-Working tree at branch `spike/g2-fault-contribution`; `git status` shows 64 modified files
+Working tree at branch `spike/g2-fault-contribution`; `git status` then showed 64 modified files
 in scope — each entry below is marked `[tracked]`, `[modified]` or `[untracked]` from that
-snapshot. Read in full; working tree bytes, not HEAD.
+snapshot. Read in full; working tree bytes, not HEAD. Census note (2026-12-11 remeasure): the
+entries below now head **217** files on disk (3d 74, aar 8, console 12, fdir 4, layout 16,
+mcc 96, ErrorBoundary 3, standalone 4; 206 tracked + 11 untracked), reconciled against disk
+(`git ls-files` + `find`); the per-entry `[tracked]`/`[modified]`/`[untracked]` tags are the
+original-snapshot marks and have not been re-derived.
 
 ## components/ — standalone contract tests
 
@@ -91,6 +95,68 @@ snapshot. Read in full; working tree bytes, not HEAD.
   in one test leave the first mounted (documented pattern elsewhere as the source of a false
   green in the certificate suite) — here assertions use `getAllByRole(...)[0]` so it is
   intentional but fragile.
+
+## components/ErrorBoundary/ (3 files: root boundary, route boundary, test)
+
+### src/web/src/components/ErrorBoundary.tsx (86 lines) [tracked]
+- Purpose: root crash-containment boundary (H-7) — any throw from the viewer,
+  propagator or FDIR steps previously white-screened the console and lost the
+  AAR; this catches, shows recovery UI, preserves the session where possible.
+- Key exports/symbols: `ErrorBoundary` class component (+ default); Props
+  {children, fallback?}; State {hasError, error}; getDerivedStateFromError,
+  componentDidCatch (console.error; comment notes production would report).
+- Contracts/invariants: custom `fallback` fully replaces the default panel;
+  default panel is a `role="alert"` full-viewport surface naming the failure
+  ("The workspace stopped") with the error message behind a Technical details
+  disclosure; Retry clears state and re-renders children IN PLACE (no reload);
+  Hard Reload calls `window.location.reload()` with honest copy that the twin,
+  ring buffer, replay history and AAR in JS memory are lost (BUG-10).
+- Cross-refs: pinned by `ErrorBoundary/errorBoundary.test.tsx`; sibling
+  `ErrorBoundary/RouteErrorBoundary`.
+- Observations: `handleRetry` is misnamed — it is the hard-reload path; the
+  in-place recovery is the inline Retry button's setState at line 62.
+
+### src/web/src/components/ErrorBoundary/RouteErrorBoundary.tsx (127 lines) [modified]
+- Purpose: per-route containment (Q-04) — each route tree (/ai, /replay,
+  /console, dialogs) is wrapped independently so one subtree's throw (e.g.
+  WebGL context loss) cannot blank the whole console.
+- Key exports/symbols: `RouteErrorBoundary` class (+ default); Props
+  {routeName, brief?, dialogTitle?, fallback?, onRetry?, onDismiss?};
+  MAX_RETRIES=3; renders shared `ModalErrorPanel` from layout/ModalChrome.
+- Contracts/invariants: fallback titled by dialogTitle ("Could not open: …")
+  or "This section could not load", naming the isolated route; Retry re-renders
+  children in place and fires onRetry, cap 3 then primary becomes "Reload
+  console" (page reload); Dismiss clears error AND retryCount and fires
+  onDismiss (the ModalChrome close path); `data-route-error={routeName}` sits
+  on the role="alert" surface via surfaceProps; brief variant restores the
+  light-paper treatment; dialog mode uses size xl; custom fallback replaces.
+- Cross-refs: `layout/ModalChrome.ModalErrorPanel` (slot contract: children /
+  surfaceProps / retryLabel / variant / size); pinned by
+  `errorBoundary.test.tsx`.
+- Observations: retryCount deliberately survives getDerivedStateFromError
+  (Partial<State> omits it) so repeated throws accumulate toward the cap;
+  dialog mode nests the panel backdrop inside Modal's trap by design (header
+  comment lines 93-98).
+
+### src/web/src/components/ErrorBoundary/errorBoundary.test.tsx (321 lines) [modified]
+- Purpose: W59 coverage for both boundaries — previously neither was imported
+  by any test, so defects here would only surface mid-incident as a blank
+  panel or an inescapable trap.
+- Key exports/symbols: `Boom` (always-throwing child), flag-controlled
+  thrower (external flip — render-time mutation would be consumed by React's
+  re-attempt pass and measure nothing), `withoutConsoleError` spy helper.
+- Contracts/invariants: throwing child caught and unmounted, not re-thrown;
+  fallback names route/subsystem + error message; announces via role="alert"
+  only (no assertive aria-live spam); "Retry this section" recovers in place
+  preserving the live twin and re-catches on re-throw; cap spent → "Reload
+  console"; Dismiss clears + onDismiss (ModalChrome close path); onRetry
+  fires when provided; NO callbacks → buttons still clear state; faulty
+  route does not blank a sibling; brief treatment and dialog-xl width;
+  custom fallback replaces; root Retry clears WITHOUT location.reload.
+- Cross-refs: `../ErrorBoundary`, `./RouteErrorBoundary`.
+- Observations: the header's 7-point pin list is the contract — item 7 exists
+  because the two CTAs (in-place Retry vs destructive reload) are easy to
+  confuse and only one is safe by default.
 
 ## components/aar/
 
@@ -671,6 +737,26 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Observations: the commandConsoleLogic mock returns `allowedCommands: []` — any future test
   reaching executeMatch would be blocked by the empty vocabulary; no current test does.
 
+### src/web/src/components/layout/dialogShellRatchet.test.ts (105 lines) [modified]
+- Purpose: source-text ratchet so the DialogShell migration cannot regress —
+  ModalChrome's DialogShell now owns the backdrop+surface two-div structure
+  and the DIALOG_WIDTHS size scale (previously hand-rolled in 17+ bodies).
+- Key exports/symbols: `MIGRATED_BODIES` (18 {file, size} entries);
+  `ALLOWLIST` ({keySuffix, why} — mcc/AlarmHistoryModal self-trapped dialog,
+  ModalChrome itself); `?raw` glob scans of component sources.
+- Contracts/invariants: width tokens map to the exact Tailwind widths the
+  migration preserved (a silent resize goes red); no non-allowlisted source
+  reintroduces a raw `od-dialog-surface … max-w-*` surface or hand-rolled
+  `od-dialog-backdrop fixed inset-0` root; every migrated body renders
+  through `<DialogShell>` at its recorded size with no raw chrome of its own;
+  allowlisted files must still exist (a stale exemption is drift too).
+- Cross-refs: `layout/ModalChrome` (DialogShell, DIALOG_WIDTHS, DialogSize);
+  bodies span aar/adoption/ai/campaign/ccsds/commercial/debrief/fleet/fod/
+  live/mathworks/ml/multiplayer/pilot/scenarios/spaceweather/theater.
+- Observations: header prose says "17 modal bodies" (line 4) but
+  MIGRATED_BODIES lists 18 — count drift in the comment; the list is the
+  guard, the prose is not.
+
 ## components/console/
 
 ### src/web/src/components/console/TelemetryDashboard.tsx (724 lines) [modified]
@@ -905,7 +991,7 @@ snapshot. Read in full; working tree bytes, not HEAD.
   sparkline's hardcoded hex is ever tokenised away, this helper throws; acceptable coupling
   but worth noting alongside the hex/class duplication already observed.
 
-## components/mcc/ (100 files: 48 source + 52 test)
+## components/mcc/ (96 files: 46 source + 50 test)
 
 ### src/web/src/components/mcc/MccWorkspace.tsx (329 lines) [modified]
 - Purpose: MCC-mode shell — console-position tab bar (six seats with live crew
@@ -1163,7 +1249,8 @@ snapshot. Read in full; working tree bytes, not HEAD.
 
 ### src/web/src/components/mcc/AlarmHistoryModal.tsx (276 lines) [modified]
 - Purpose: post-scenario alarm lifecycle timeline modal with ALL/ACTIVE/CLEARED
-  filters, counts, and an honest '—' for transitions the data model never timed.
+  filters and counts; stamped transitions render their real T+ times (and ack
+  latency), unstamped ones print an honest '—'.
 - Key exports/symbols: `AlarmHistoryModal` ({hostedByModal?, onClose}); internal
   TransitionsCell, `isAnotherRegistryModalOpen()`.
 - Contracts/invariants: standalone render owns role="dialog"+aria-modal+label;
@@ -1173,7 +1260,11 @@ snapshot. Read in full; working tree bytes, not HEAD.
   ate the AAR's Escape); Tab trap via modalFocusTrap, focus restored on close;
   the timeline scroll region is focusable (tabIndex 0) with role="region";
   distinct empty states for no-alarms vs no-filter-matches; transition times
-  print '—' when the model has none (AlarmItem stores only raise time).
+  print '—' only when the model has none — `AlarmItem` now carries
+  `acknowledgedAt`/`clearedAt` stamps on the raise-time clock
+  (`types/satellite.ts:298,300`), so stamped ACK/CLEAR transitions render
+  their real T+ time plus ack latency (acknowledgedAt − raise time) in
+  parentheses. *(Corrected 2026-12-11.)*
 - Cross-refs: twinStoreHooks.useTwinAlarms, alarmHistory, SeverityChip,
   layout/modalFocusTrap, layout/modalRegistry, state/modalStore; pinned by
   AlarmHistoryModal.test.tsx (K3R-51 + Escape ownership), alarmHistory.test.ts.
@@ -1563,34 +1654,6 @@ snapshot. Read in full; working tree bytes, not HEAD.
   collide with absent; get() refreshes recency so a live channel is never the
   next eviction victim; stored canvases are never mutated after store.
 - Cross-refs: StripChart, TrendRecorder; pinned by stripPaperCache.test.ts.
-- Observations: none.
-
-### src/web/src/components/mcc/StripAnnotationLayer.tsx (254 lines) [tracked]
-- Purpose: aria-hidden SVG overlay over the strip canvas — click-to-annotate
-  hit rects per lane and marker rendering.
-- Key exports/symbols: `StripAnnotation`, `AnnotationStripSpec`,
-  `StripAnnotationLayer` ({strips, annotations, plotTopPx?, plotHeightPx,
-  widthPx, windowMs?, onAdd?}); PAD_L=34/PAD_R=2 mirrored from StripChart.
-- Contracts/invariants: ONE coordinate box (the canvas content box), supplied
-  via props; the click maps X fraction over the rect's OWN rect (no double
-  gutter subtraction, NEW-PADL-1) and Y fraction to value (NEW-SAL-2); t is an
-  OFFSET in [-windowMs, 0] ending at 0 at the right edge (K3-63); per-lane hit
-  rects so multi-strip clicks cannot land on the wrong lane (K3-12); the root
-  is aria-hidden by decision (the parent's keyboard button is the a11y path —
-  NEW-SAL-3); markers key on ann.id, not index (WAVE-3); the component is
-  mounted nowhere in the app yet (only via StripChart's optional onAnnotate).
-- Cross-refs: annotationPointY; pinned by StripAnnotationLayer.test.tsx (which
-  also `?raw`-reads StripChart for the mount contract), annotationPointY.test.ts.
-- Observations: header admits the mapping assumptions are "held by convention,
-  not by code" and never exercised in a browser — the honest caveat.
-
-### src/web/src/components/mcc/annotationPointY.ts (32 lines) [tracked]
-- Purpose: the one-line value->y adapter over sampleToY for annotation markers.
-- Key exports/symbols: `annotationPointY(value, rangeMax, rangeMin, plotH)`.
-- Contracts/invariants: must stay EXACTLY sampleToY (a divergence floats
-  markers off the canvas line); clamps out-of-range values to the lane edge;
-  non-finite -> NaN; degenerate/inverted range centres.
-- Cross-refs: stripMath.sampleToY; pinned by annotationPointY.test.ts.
 - Observations: none.
 
 ### src/web/src/components/mcc/stripChartWrapBreak.ts (51 lines) [tracked]
@@ -2198,20 +2261,6 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Observations: imports from './stripChartWrapBreak' directly — the module
   header's claim that the spec imports from './StripChart' is stale.
 
-### src/web/src/components/mcc/StripAnnotationLayer.test.tsx (428 lines) [tracked]
-- Purpose: the click->(t,value) mapping (NEW-PADL-1/2/4/5), the aria-hidden
-  invariant (NEW-SAL-3), and the one-coordinate-box mount contract against
-  StripChart's `?raw` markup with a negative detector control.
-- Cross-refs: StripAnnotationLayer, annotationPointY, StripChart.tsx?raw.
-- Observations: none.
-
-### src/web/src/components/mcc/annotationPointY.test.ts (87 lines) [tracked]
-- Purpose: annotationPointY must equal sampleToY across ranges/edges, clamp,
-  NaN for non-finite, centre degenerate ranges, stay finite on bad plot boxes.
-- Cross-refs: annotationPointY, stripMath.
-- Observations: the file's line-7 note reads slightly garbled ("It had no test
-  of its own" merges awkwardly), cosmetic only.
-
 ### src/web/src/components/mcc/ownedSweepClock.test.ts (169 lines) [tracked]
 - Purpose: the D-41 ownership rule and its composed behaviour with
   advanceSweepClock (re-pin from a new channel's OWN oldest sample; epoch
@@ -2313,7 +2362,7 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Cross-refs: missionClockFormat, services/telemetryExport.
 - Observations: none.
 
-## components/3d/ (67 files: 66 tracked + viewer.css untracked)
+## components/3d/ (74 files: 63 tracked + 11 untracked)
 
 ### src/web/src/components/3d/README.md (287 lines) [tracked]
 - Purpose: folder charter — architecture split (Q-01), W104 glTF node-name contract, PERF-03 asset budget (283 KB shipped GLB vs 300 KiB CI cap), tier-2 VRAM pinning, NaN-safety rationale.
@@ -2332,13 +2381,6 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Key exports/symbols: default memo component; MAX_ECHOS=4 pooled rings + one pointLight; `ECHO_LIGHT_PREWARM_INTENSITY`.
 - Contracts/invariants: pool is `useMemo(() => createEchoPool(), [])`; one `<pointLight>` total; event handler touches only the pool, never React state; two-frame lit-shader prewarm (D-35); listener removed on unmount; pool disposed on unmount.
 - Cross-refs: commandEchoPool.ts, mcc/commandConsoleLogic (event name + detail), satelliteModelFrameContract.test.ts, CommandEchoLayer.test.tsx.
-- Observations: none.
-
-### src/web/src/components/3d/ConstellationFleetView.tsx (362 lines) [tracked]
-- Purpose: draws N constellation member proxies on their own inclined orbits in ECI mode; hidden in LVLH and at tier 0.
-- Key exports/symbols: `ConstellationFleetView`; props frameMode, quality, visible, count; module-scope PROXY_* shared geometries/materials.
-- Contracts/invariants: hooks all run before the early return (tier-0 crash fix); no useFrame of its own (each member's OrbitalMotionRig drives motion); `visible=false` unmounts the subtree; shared geometries never disposed by the component.
-- Cross-refs: constellationFleetMath.ts, OrbitalMotionRig.tsx, SPACECRAFT_MODELS registry; ConstellationFleetView.test.tsx + constellationFleetMath.test.ts.
 - Observations: none.
 
 ### src/web/src/components/3d/FrameBudgetOverlay.tsx (193 lines) [tracked]
@@ -2367,6 +2409,45 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Key exports/symbols: `GuidanceVectors`; six ArrowHelpers (3 guidance under `OrbitalVectors`, 3 under `BodyAxes`); showVectors toggles visibility only.
 - Contracts/invariants: sun arrow = inverse of the model attitude via `sunArrowWorldToLocal`; fallback via `sunDirectionFromMissionTime` with a once-per-remount epoch; velocity scale via `velocityArrowScale`/`applyVelocityArrowPose` (NaN → min scale); zero per-frame allocation (scratch refs); all six helpers disposed on unmount; never aliases `sceneSunState.dir`.
 - Cross-refs: guidanceVectorMath.ts, sceneSunState.ts, tuning.ts; GuidanceVectors.test.tsx, GuidanceVectorsSun.test.ts, satelliteModelFrameContract.test.ts.
+- Observations: none.
+
+### src/web/src/components/3d/neighbourhoodBackdrop.tsx (194 lines) [untracked]
+- Purpose: THREE.Points renderer for the estimated CelesTrak neighbourhood
+  (Eye-of-Horus-style pilot) — soft round points propagated off-thread,
+  context scenery only, never twin data.
+- Key exports/symbols: `NeighbourhoodBackdrop`; HIDDEN_POSITION=1e6; inline
+  vertex/fragment ShaderMaterial (uSize/uPixelRatio, point size clamp 1–9,
+  additive, depthWrite false, opacity 0.55).
+- Contracts/invariants: mounts as sibling under the Earth group at
+  EARTH_GROUP_POSITION (Points at origin, group carries offset — ECI is
+  inertial, not earth-local); ECI→scene via the rig's axes
+  (scene=(x,z,y)/kmPerUnit, earthFrameMath.applyBackdropTick); preallocated
+  BACKDROP_MAX_OBJECTS buffer, frustumCulled=false; NaN triples hidden in JS
+  at 1e6 (shader never discards — GLSL NaN comparisons are false); renders
+  null unless loader reports `live`; fail-closed while GPU probe unresolved
+  (tier ?? 0 — the old ?? 2 spawned fetch/worker on tier-0 rasterisers);
+  loader effect keyed on boolean tier>0 crossing (1↔2 never restarts the
+  machine); dt clamped ≤2.0 s in JS (background-tab return steps, never
+  lurches); geometry/material disposed on unmount.
+- Cross-refs: neighbourhoodBackdropLoader (ensure/subscribe/dispose),
+  earthFrameMath.applyBackdropTick, tuning, viewerContexts.useQuality;
+  pinned by neighbourhoodBackdrop.component.test.tsx,
+  neighbourhoodBackdrop.test.ts.
+- Observations: two eslint-disable exhaustive-deps sites (lines 161-163,
+  183-185) deliberately exclude tier/snapshot.count — correct today, fragile
+  if the tick handler's inputs change.
+
+### src/web/src/components/3d/neighbourhoodBackdropBadge.tsx (16 lines) [untracked]
+- Purpose: viewer-header badge (next to the render-quality line) announcing
+  backdrop state honestly.
+- Key exports/symbols: `NeighbourhoodBackdropBadge` (memo).
+- Contracts/invariants: reads the loader store via useSyncExternalStore
+  (BusIntegrityBadge pattern); renders NOTHING while off-by-flag (the
+  default); otherwise renders the snapshot badge text — live states always
+  carry "estimated backdrop — not twin truth".
+- Cross-refs: neighbourhoodBackdropLoader (subscribeBackdrop,
+  getBackdropSnapshot); badge strings pinned via backdropBadgeText in
+  neighbourhoodBackdropLoader.test.ts.
 - Observations: none.
 
 ### src/web/src/components/3d/OrbitalMotionRig.tsx (212 lines) [tracked]
@@ -2418,12 +2499,27 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Cross-refs: CommandEchoLayer.tsx; commandEchoPool.test.ts (source scan with MAX_SLICE_LINES anti-truncation bound).
 - Observations: none.
 
-### src/web/src/components/3d/constellationFleetMath.ts (159 lines) [tracked]
-- Purpose: three-free maths for the fleet view — phase spread, orbit-phase quaternion (closed-form Rodrigues), plane normal, period fallback, member clamp, per-bus proxy scale.
-- Key exports/symbols: orbitPhaseQuaternion, orbitPlaneNormal, evenPhaseOffsets, fleetMemberCount, circularOrbitPeriodMin, busScaleFor, PROXY_* layout constants.
-- Contracts/invariants: θ→θ+φ exact; 2π = identity; unit quaternion for every input incl. NaN; n<=0 yields []; Kepler period with ground fallback; unknown busType → [1,1,1] never zero.
-- Cross-refs: ConstellationFleetView.tsx, spacecraftModels registry, tuning EARTH_RADIUS_KM; constellationFleetMath.test.ts.
-- Observations: none.
+### src/web/src/components/3d/csvToOmm.ts (226 lines) [untracked]
+- Purpose: CelesTrak GP CSV → plain OMM adapter, split into its own module so
+  the mapping (header drift, missing fields, object cap) is unit-testable
+  without fetch/IndexedDB machinery.
+- Key exports/symbols: `csvToOmm(csv, maxObjects?)` → CsvToOmmResult
+  {elements, skippedMissing, skippedCap, totalRows};
+  BACKDROP_MAX_OBJECTS=3500; BACKDROP_REQUIRED_FIELDS (the 11 fields
+  satellite.js json2satrec reads); internal char-by-char parseCsvRows.
+- Contracts/invariants: mapped BY HEADER NAME, never position (GP column
+  order is not a contract); a row missing/empty/non-numeric in any required
+  field is SKIPPED and counted, never defaulted (fabricated elements would
+  propagate to fabricated positions); range gate on top (parseable EPOCH,
+  MEAN_MOTION>0, 0≤ECCENTRICITY<1); quoted fields with embedded commas/
+  newlines/doubled quotes handled (whole-payload parse, not line-split);
+  first-N deterministic cap; empty/garbage input returns an empty result,
+  never throws.
+- Cross-refs: neighbourhoodBackdrop.worker.PlainOmmObject; consumed only by
+  neighbourhoodBackdropLoader; pinned by csvToOmm.test.ts.
+- Observations: header citations to satellite.js io.js:165-185 and the debris
+  3500 ceiling (RealisticSpaceEnvironment.tsx:98) are external-line anchors
+  that can drift on dependency upgrades.
 
 ### src/web/src/components/3d/earthFrameMath.ts (296 lines) [tracked]
 - Purpose: the three-free per-frame geometry primitives the Earth layer runs — safe normalize, shortest-arc quaternion, rotate/multiply, umbra test, anchor key, NaN-safe radius/period.
@@ -2466,6 +2562,54 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Contracts/invariants: sun inverse = quaternion inverse of the model Euler (NOT per-axis negation); fallback folds non-finite lon/time to (0,0); velocityArrowScale folds NaN/±Infinity/zero-ref to MIN; pose sets +Y with head ratios 0.35/0.18 of 2.0 and reuses caller scratch.
 - Cross-refs: GuidanceVectors.tsx; GuidanceVectorsSun.test.ts.
 - Observations: none.
+
+### src/web/src/components/3d/neighbourhoodBackdrop.worker.ts (253 lines) [untracked]
+- Purpose: backdrop propagation worker — the ONLY backdrop module importing
+  satellite.js, via named imports so the library lands in the worker chunk
+  alone; pure core exported so tests drive propagation without a Worker.
+- Key exports/symbols: `PlainOmmObject`; BackdropWorkerRequest/Response;
+  BACKDROP_TICK_MS=1000; `parseElements`, `propagateEpoch`,
+  `validateBackdropRequest`.
+- Contracts/invariants: protocol load/start/stop → ready/tick/error; tick
+  carries one transferred Float32Array triple per LOADED record in load
+  order (KM ECI/TEME; scene mapping is main-thread); failed/non-finite
+  propagations emitted as NaN triples (main thread hides them — never a
+  (0,0,0) fabrication at Earth centre); ready.skipped counts json2satrec
+  rejects; tick nanCount counts per-frame failures.
+- Cross-refs: csvToOmm.ts (PlainOmmObject producer); spawned by
+  neighbourhoodBackdropLoader; core pinned in csvToOmm.test.ts.
+- Observations: `gstime`/`eciToGeodetic` are imported and `void`ed unused
+  (lines 43-44) to keep the spec's named-import surface explicit — deliberate
+  dead references; a satellite.js export removal would fail the worker
+  build, which is the pin working as intended but brittle by design.
+
+### src/web/src/components/3d/neighbourhoodBackdropLoader.ts (838 lines) [untracked]
+- Purpose: loader state machine + external store for the backdrop — gates,
+  cache/fetch discipline, worker lifecycle; importing this module neither
+  fetches nor spawns (lazy `ensureBackdrop()`).
+- Key exports/symbols: BACKDROP_LABEL ("estimated backdrop — not twin
+  truth"), BACKDROP_GROUP='active', BACKDROP_CACHE_TTL_MS=2h,
+  BACKDROP_HALT_MS=15min, BACKDROP_STORAGE_KEY; BackdropSnapshot/Status/
+  OffReason/CacheEntry/BackdropIdb + defaultBackdropIdb; isBackdropFlagOn /
+  persistBackdropFlag; backdropBadgeText; subscribeBackdrop /
+  subscribeBackdropTicks / getBackdropSnapshot / getBackdropElements;
+  ensureBackdrop({tier}), disposeBackdrop.
+- Contracts/invariants: runtime fetch ONLY (no committed snapshot/TLE/element
+  file; sole persistence is runtime IndexedDB cache); default OFF — needs
+  flag (?backdrop=1 or sticky localStorage token) AND tier>0, no fetch/spawn
+  while either gate closed; ONE fetch per group per update, fresh (<2h)
+  cache used without fetching; failure+stale cache → live BADGED stale;
+  failure+no cache → off-error, zero fabricated points, NO retry loop; 5xx
+  halt persisted in IDB meta ≥15 min across reloads; no Worker global =
+  permanent off; worker crash terminates + latches OFF, never respawns;
+  generation guard (dispose during fetch/idb.put never goes live); snapshot
+  count from worker ready reply; zero-survivor sets never live/cached.
+- Cross-refs: csvToOmm.ts, neighbourhoodBackdrop.worker.ts,
+  neighbourhoodBackdrop.tsx/.Badge; pinned end-to-end (fake fetch/IDB/
+  Worker) by neighbourhoodBackdropLoader.test.ts.
+- Observations: `persistBackdropFlag` has no caller today (header-documented
+  future-toggle API) — dead-ish surface until a toggle ships; live badge
+  freshness tracks snapshot revision/ticks, not a clock timer (finding-7 pin).
 
 ### src/web/src/components/3d/orbitalMotionPhase.ts (44 lines) [tracked]
 - Purpose: projects the live sub-satellite point onto the rig's circular-orbit phase for the LVLH→ECI edge.
@@ -2571,12 +2715,6 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Cross-refs: CommandEchoLayer.tsx, commandEchoPool.ts, tests/helpers/r3fHarness, mcc/commandConsoleLogic COMMAND_ECHO_EVENT.
 - Observations: the "default export is a memo-wrapped component" test (line 174-177) asserts only `el.type` truthiness — vacuous as written; memo-ness is not actually pinned.
 
-### src/web/src/components/3d/ConstellationFleetView.test.tsx (197 lines) [tracked]
-- Purpose: mount/guard contract for the fleet overlay — LVLH hidden, tier-0 hidden with hooks still running, visible=false unmounts, 6 meshes per member, count clamps, tier 1 lean, no owned useFrame.
-- Contracts/invariants: the guard is an early RETURN (no host elements created when hidden); 4 members × 6 meshes at tier 2; count=0 renders nothing (old Math.max(1,n) phase-0 stacking bug); frames present belong to the rigs.
-- Cross-refs: ConstellationFleetView.tsx, SPACECRAFT_MODELS, r3fHarness.
-- Observations: none.
-
 ### src/web/src/components/3d/GroundStationCones.test.tsx (519 lines) [tracked]
 - Purpose: behavioural suite — one disc per station, shared CircleGeometry, horizon-law radius, radial orientation, role encoding, 550 km fallback, tier behaviour and disposal.
 - Contracts/invariants: every invalid altitude collapses to ONE identical fallback radius; tier 1 segments 48→24; tier-0 render allocates nothing yet still runs the disposal effect (guard-below-hooks crash fix, measured against React 19 behaviour); altitude change disposes the superseded geometry; same-value rebuild does not churn; 20 changes leave no accumulation; centre vertex excluded from rim-radius assertions (CircleGeometry construction fact).
@@ -2600,6 +2738,24 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Contracts/invariants: LVLH pins origin AND publishes world position through the same scratch; ECI step = delta·compression/period·2π on the orbit radius around EARTH_GROUP_POSITION; inclination reaches position (T3D-2); finite for NaN/negative/zero altitude and NaN/zero/sub-floor period; NaN/Infinity inclination gated; accumulator bounded ±900×, NaN compression does not move, remount recovers; LVLH→ECI re-seeds from live sub-satellite point (signed, within 2π) and skips on NaN telemetry; no re-seed without a mode edge; single mesh child; unmount detaches.
 - Cross-refs: OrbitalMotionRig.tsx, r3fHostConfig, twinStore.overrideState, orbitalMotionPhase, tuning.
 - Observations: none.
+
+### src/web/src/components/3d/RealisticSpaceEnvironment.groundTrack.test.tsx (962 lines) [untracked]
+- Purpose: behavioural pin for the ground-track TRAIL — the fading THREE.Line
+  of past sub-satellite points beside the single live dot, mounted through
+  the real reconciler with real frames and real geometry read-back.
+- Contracts/invariants: sampled into skin-frame vertices every 10 s of
+  mission time (world-frame sampling would fail unit-length×skin-radius);
+  ring holds capacity and rewrites chronologically after wrap; cleared when
+  the anchor re-arms on spacecraft-model swap (including on the NaN swap
+  frame itself, before finite telemetry returns); NaN telemetry/longitude
+  never poisons buffer, anchor or dot (anchor arms from first FINITE lon;
+  dot re-places from new anchor latitude after finite-lon/NaN-lat swap);
+  live sun seeded from the −93.7° anchor on first finite frame with
+  CONTINUITY across swaps (no re-seed); mission-time-backwards clears.
+- Cross-refs: RealisticSpaceEnvironment.tsx, tuning, utils/sunGeometry;
+  same behavioural idiom as .lvlhRoll/.ringTilt suites.
+- Observations: drei Stars and proceduralTextures are stubbed (host-config /
+  jsdom-canvas limits) — trail geometry assertions are on the real Line.
 
 ### src/web/src/components/3d/RealisticSpaceEnvironment.lvlhRoll.test.tsx (278 lines) [tracked]
 - Purpose: W60 behavioural pin that the LVLH globe roll correction is about world +Y (sub-satellite texture point lands on +Y) and the D-32 sceneSunState.live lifecycle across unmount/remount.
@@ -2625,17 +2781,46 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Cross-refs: SatelliteModel.tsx, r3fHostConfig GEOMETRY_TYPES, proceduralTextures (partially mocked).
 - Observations: none.
 
+### src/web/src/components/3d/SatelliteModelGLTF.test.ts (501 lines) [untracked]
+- Purpose: subpath-portable GLB URLs (vite base './') plus component-wiring
+  pins for SatelliteModelGLTF's HEAD probes and useGLTF calls.
+- Contracts/invariants: default BASE_URL='/' byte-identical to the old
+  root-absolute URLs; under a subpath base no probe refetches a
+  root-absolute /models/ URL; exported checkAssetAvailable sends HEAD and
+  maps ok:false→unavailable with GLB_URL/GLB_LOD1_URL proven to be the actual
+  fetch inputs (vi.stubEnv + resetModules per case); component probes both
+  URLs, preloads both on success, calls useGLTF with the same URLs; hero
+  ok:false swaps to the procedural tree; LOD1 ok:false never preloads or
+  calls useGLTF for LOD1; pending LOD1 parse renders the procedural proxy as
+  Suspense fallback (never a blank satellite at distance ≥25); failed LOD1
+  load logs at warn, not info.
+- Cross-refs: SatelliteModelGLTF.tsx, satelliteGltfPipeline.ts (showLod0At/
+  showLod1At), r3fHarness/r3fHostConfig; drei useGLTF is a recording mock.
+- Observations: header-stated unpinned remainder — the frame-loop LOD swap
+  itself (pinned numerically in satelliteModelFrameContract.test.ts) and
+  real drei loader/cache semantics; only the component's calls are pinned.
+
 ### src/web/src/components/3d/commandEchoPool.test.ts (359 lines) [tracked]
 - Purpose: pool lifetime/cap/recycling pins plus the D-35 allocation contract via a brace-matched source slice with a 40-line plausibility bound.
 - Contracts/invariants: slot arming at first tick (energy 1 at p=0); exact 1600 ms expiry; ≥3 simultaneous energies sum; oldest-slot recycling pinned by MESH IDENTITY (documented vacuity failures of two earlier shapes); idle-slot preference; tick pure and Vector3-free (spy on three is impossible — ESM non-configurable, so a source scan is the honest form); billboard angleTo < 1e-6; ECHO_COLOR/lPosition single-sourced; shared geometry.
 - Cross-refs: commandEchoPool.ts?raw, CommandEchoLayer.
 - Observations: `const ECHO_LIFE_MS = 1_600` is restated locally (line 38) rather than read from the module — if the pool's lifetime changed, the two "expiry" tests would fail for the right reason, but the constant is a second source of truth.
 
-### src/web/src/components/3d/constellationFleetMath.test.ts (367 lines) [tracked]
-- Purpose: numerical pins for the fleet maths + source contract that the component routes through it.
-- Contracts/invariants: θ→θ+φ exact for 7 inclinations × 5 phases × 4 thetas; quaternion unit even for NaN/1e9; matches three's setFromAxisAngle to 12 digits; evenPhaseOffsets n≤0 → []; Kepler agreement at 535 km; busScale reconstructs authored dims; unknown busType [1,1,1]; no `.dispose()` anywhere in the component source (shared geometry ownership); hook-discipline index ordering (memo before guard).
-- Cross-refs: constellationFleetMath.ts, ConstellationFleetView.tsx?raw, spacecraftModels, tuning.
-- Observations: none.
+### src/web/src/components/3d/csvToOmm.test.ts (217 lines) [untracked]
+- Purpose: header-by-name mapping, missing-field skip and object-cap pins for
+  csvToOmm, plus the worker pure core (parseElements, validateBackdropRequest).
+- Contracts/invariants: full row maps to typed OMM; permuted header maps
+  identically; empty/non-numeric required fields and absent columns skip the
+  row; quoted OBJECT_NAME with comma and with embedded newline survives;
+  out-of-range elements (ECCENTRICITY ≥1/<0, MEAN_MOTION ≤0) and unparseable
+  EPOCH skipped; cap is first-N deterministic; empty/garbage → empty result
+  not a throw; parseElements skips NaN-propagating/out-of-range records
+  (never emits them); validateBackdropRequest drops malformed payloads and
+  accepts well-formed load/start/stop.
+- Cross-refs: csvToOmm.ts, neighbourhoodBackdrop.worker.ts.
+- Observations: all fixtures synthetic round-number rows — no catalogued
+  element set is committed anywhere in this feature (header-stated honesty
+  contract).
 
 ### src/web/src/components/3d/earthFrameLoopContract.test.ts (366 lines) [tracked]
 - Purpose: the source contract for the rig/environment frame loops — allocation, NaN routing, latch wiring, once-only declination, anchor guard, umbra clamp.
@@ -2672,6 +2857,50 @@ snapshot. Read in full; working tree bytes, not HEAD.
 - Contracts/invariants: psi monotonic 0→π/2, 0 for h≤0, finite for NaN/±Infinity; station in / antipode out for every registry station; bisection flip exactly at psi; no-acos fast path equals naive acos over a lat/lon grid at 4 altitudes (>1000 checks each); monotone in psi; zero-footprint exact-coincidence only; dot clamp tolerates 1+1e-15; NaN coords → false; texture convention 90° fix pinned.
 - Cross-refs: groundStationFootprint.ts, groundStationConeGeometry.ts, GROUND_STATIONS, sunGeometry.
 - Observations: none.
+
+### src/web/src/components/3d/neighbourhoodBackdrop.component.test.tsx (152 lines) [untracked]
+- Purpose: tier-gating pins for NeighbourhoodBackdrop (Findings 2 + 5 of the
+  602adb fix) via the r3fHarness, with the loader module mocked.
+- Contracts/invariants: quality unresolved (null) → loader NOT started
+  (fail-closed; the old `?? 2` default spawned fetch/worker on software
+  rasterisers before the probe landed); tier 0 → not started; tier 1 →
+  started once; 1↔2 toggle does NOT dispose/re-run (effect depends on the
+  boolean tier>0, not the raw tier); 0→2 crossing starts, 2→0
+  unmount-crossing disposes; unmount while enabled disposes exactly once.
+- Cross-refs: neighbourhoodBackdrop.tsx, neighbourhoodBackdropLoader
+  (mocked ensure/dispose), viewerContexts QualityContext, r3fHarness.
+- Observations: none.
+
+### src/web/src/components/3d/neighbourhoodBackdrop.test.ts (61 lines) [untracked]
+- Purpose: pure-helper pins for the component-side tick contract
+  (applyBackdropTick) — the part verifiable without WebGL or a worker.
+- Contracts/invariants: ECI km map to scene units on the rig axes
+  (scene=(x, z, y)/kmPerUnit); NaN and partially-finite triples hidden far
+  off-screen (1e6) — never (0,0,0), and a triple hides as a whole; mixed
+  ticks place finite points and hide failed ones; huge and NaN dt both stay
+  finite (JS clamp ≤2.0 s — no lurch, no NaN vertex).
+- Cross-refs: earthFrameMath.applyBackdropTick, tuning constants.
+- Observations: none.
+
+### src/web/src/components/3d/neighbourhoodBackdropLoader.test.ts (877 lines) [untracked]
+- Purpose: loader state-machine suite with fake fetch, fake IndexedDB and a
+  fake Worker — the CelesTrak discipline contract end-to-end in miniature.
+- Contracts/invariants: gates spawn/fetch nothing while flag or tier off;
+  fresh cache (<2h) → live from cache, fetch NOT called; stale+ok → live
+  from fetch, cache rewritten; 5xx → halt persisted ≥15 min and a reload
+  inside the window refuses to fetch; fetch failure + stale cache → live
+  BADGED stale; failure + no cache → off-error, zero points, no spawn;
+  all-rows-skipped fetch → off, never live; worker crash latches OFF for the
+  session (never respawn); generation guard — dispose during fetch/idb.get/
+  idb.put never spawns or goes live, dispose while live resets to off;
+  snapshot count is the worker ready reply's truth; zero-survivor sets are
+  never cached/live and remount refetches; badge age/stale tag track the
+  clock while live; worker-error races inside goLive pinned (pin1/pin2).
+- Cross-refs: neighbourhoodBackdropLoader.ts, csvToOmm GP_CSV fixture,
+  neighbourhoodBackdrop.worker PlainOmmObject.
+- Observations: every test re-imports a fresh loader module (crash/ensured
+  latches are module state with no production reset) — harness idiom, not a
+  product defect.
 
 ### src/web/src/components/3d/orbitalMotionPhase.test.ts (199 lines) [tracked]
 - Purpose: exactness of the sub-satellite→phase projection on the rig track, continuity at ±π, pole behaviour, finiteness/determinism, longitude wrap, inc=0 reduction.

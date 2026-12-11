@@ -71,9 +71,9 @@ src/web/.pr_out.txt
 # K6R-22: unencrypted RSA signing key material must never enter the tree.
 # NOTE: the unanchored `keys/` pattern is safe HERE only because a bounded
 # depth-5 scan found exactly one directory named "keys" in the repo
-# (src/server/keys). src/server/keys/.gitignore re-includes jwks.json /
-# jwt_public.pem / rotate-keys.sh, so the published JWKS and the rotation
-# script stay tracked while the private key does not.
+# (src/server/keys). No key material is tracked there — private or public:
+# *.pem covers both halves and keys/ keeps that directory fully local, so
+# deployments and CI mint throwaway pairs per run (see src/server/keys/).
 *.pem
 *.pem.new
 keys/

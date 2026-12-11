@@ -36,6 +36,7 @@ import { groundTrackLatitudeDeg } from '../../utils/groundTrack';
 import { CHANNEL_CATALOG, getChannel, isTelemetered } from '../../data/channelCatalog';
 import {
   buildPanelChannels,
+  deriveProfileOnlyChannelIds,
   sampleWallPasses,
   sampleWallTrackSamples,
   samplesForChannel,
@@ -47,6 +48,9 @@ import {
 } from './panelRegistry';
 import { parseTelemetryCsv } from '../../data/telemetryRecording';
 import { clearRecording, loadRecording } from '../../state/recordingStore';
+import { compileSpacecraftProfile } from '../../data/spacecraftProfile';
+import { setActiveProfile } from '../../data/channelResolver';
+import { TREND_CHANNEL_IDS } from '../../state/trendRecorder';
 
 /** Full twin frame — every subsystem the catalog extractors read, seeded with
  *  physicsEngine nominal values (only the fields the samplers read are
@@ -267,6 +271,9 @@ afterEach(() => {
   // G3: a recording is a global source; a case that loads one must never leak
   // into the next (the shipped suites reset it in their own afterEach).
   clearRecording();
+  // The provenance cases activate a compiled profile in the channelResolver
+  // singleton; every other case pins bundled-catalog behaviour.
+  setActiveProfile(null);
 });
 
 // ── 1. healthy snapshot → every sampler returns live (non-NO-DATA) data ─────
@@ -331,6 +338,44 @@ describe('panelSampling — healthy snapshot yields non-NO-DATA values', () => {
       expect(ch).toBeDefined(); // present: StripChart renders the '----' face
       expect(ch!.samples).toEqual([]); // honest NO DATA, never fabricated
     }
+  });
+
+  it('buildPanelChannels: bundled catalog carries NO provenance key (no-key-when-absent)', () => {
+    // types/channels invariant (g1SpacecraftProfile.test.ts:366): every
+    // shipped bundled def omits provenance, and the conditional spread in
+    // buildPanelChannels must not materialise the key — otherwise the
+    // StripChannel gains a present-but-undefined key the equivalence pin
+    // and the DOM badge rule both read as "declared".
+    const channels = buildPanelChannels('FLIGHT', makeHistory(2));
+    expect(channels).toHaveLength(4);
+    for (const ch of channels) {
+      expect(Object.prototype.hasOwnProperty.call(ch, 'provenance'), `bundled ${ch.id}`).toBe(false);
+      expect(ch.provenance).toBeUndefined();
+    }
+  });
+
+  it('buildPanelChannels: a profile-declared provenance threads onto the StripChannel', () => {
+    // flt-alt is FLIGHT-curated; the profile re-declares it with
+    // provenance 'estimated' (extractor unchanged — metadata never routes).
+    // buildPanelChannels resolves through the active profile's catalog, so
+    // the declared value must land on the built channel.
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'provenance-probe',
+      name: 'Provenance probe',
+      channels: [
+        { id: 'flt-alt', title: 'ALT ESTIMATE', unit: 'km', range: { min: 0, max: 1000 }, extractor: 'flt-alt', provenance: 'estimated' },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('provenance-probe fixture rejected');
+    setActiveProfile(result.profile);
+    const channels = buildPanelChannels('FLIGHT', makeHistory(2));
+    const alt = channels.find((c) => c.id === 'flt-alt');
+    expect(alt).toBeDefined();
+    expect(alt!.title).toBe('ALT ESTIMATE');
+    expect(alt!.provenance).toBe('estimated');
+    expect(Object.prototype.hasOwnProperty.call(alt, 'provenance')).toBe(true);
   });
 });
 
@@ -634,5 +679,101 @@ describe('panelRegistry — lazy contract unchanged after extraction', () => {
   it('both live panels still expose async load factories', () => {
     expect(typeof PANEL_REGISTRY['ground-wall']!.load).toBe('function');
     expect(typeof PANEL_REGISTRY['telemetry-strips']!.load).toBe('function');
+  });
+});
+
+// ── 6. T4: profile-only derivation — catalog minus the shipped floors ────────
+//
+// `deriveProfileOnlyChannelIds(catalog)` = catalog ids − (union of
+// CONSOLE_POSITIONS channelIds ∪ SUBSYSTEMS.channels ∪ TREND_CHANNEL_IDS), in
+// catalog order. The FLIGHT console docks the remainder as ONE synthetic
+// PROFILE CHANNELS strip (ConsoleLayout.test.tsx pins the render); this suite
+// pins the PURE derivation. `default.yaml` needs fs+yaml, so its case lives
+// with the filesystem suites (tests/unit); the bundled-catalog invariant
+// here is the same claim — default.yaml compiles to that catalog.
+
+describe('panelSampling — deriveProfileOnlyChannelIds (T4)', () => {
+  const defs = (...ids: string[]): { id: string }[] => ids.map((id) => ({ id }));
+
+  it('bundled catalog → []: the 35-id catalog is exactly covered by the floors', () => {
+    expect(CHANNEL_CATALOG).toHaveLength(35);
+    expect(deriveProfileOnlyChannelIds(CHANNEL_CATALOG)).toEqual([]);
+  });
+
+  it('example-cubesat → exactly its three uncurated ids, in declaration order', () => {
+    // The inline twin of public/profiles/example-cubesat.yaml (same six
+    // declarations tests/unit/exampleCubesatProfile.test.ts pins against the
+    // shipped file; fs reads belong there, not in this jsdom suite).
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'example-cubesat',
+      name: 'Example 3U CubeSat (fictional)',
+      channels: [
+        { id: 'ttc-snr', title: 'DOWNLINK Eb/N0', unit: 'dB', range: { min: 0, max: 25 }, limits: { redlineLow: 5, warnLow: 8 }, nominalValue: 15, extractor: 'ttc-snr' },
+        { id: 'eps-batt-t2', title: 'BATT-2 CELL TEMP', unit: '°C', range: { min: -20, max: 60 }, limits: { redlineLow: -10, warnLow: 0, warnHigh: 40, redlineHigh: 55 }, nominalValue: 18, extractor: 'eps-batt-t2' },
+        { id: 'comms-tx', title: 'S-BAND TX POWER', unit: 'dBm', range: { min: 15, max: 40 }, limits: { redlineLow: 20, warnLow: 25, warnHigh: 35, redlineHigh: 38 }, nominalValue: 30, extractor: 'comms-tx' },
+        { id: 'adcs-mag-x', title: 'MAG X BODY FIELD', unit: 'nT', range: { min: -60000, max: 60000 }, nominalValue: 0 },
+        { id: 'adcs-gyro-bias', title: 'GYRO BIAS X', unit: 'deg/hr', range: { min: -5, max: 5 }, nominalValue: 0, limits: { warnLow: -1, warnHigh: 1 } },
+        { id: 'sci-det-counts', title: 'PARTICLE DETECTOR COUNTS', unit: 'cps', range: { min: 0, max: 5000 }, nominalValue: 1200, limits: { warnLow: 200, warnHigh: 4000 } },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('example-cubesat fixture rejected');
+    expect(deriveProfileOnlyChannelIds(result.profile.channels)).toEqual([
+      'adcs-mag-x',
+      'adcs-gyro-bias',
+      'sci-det-counts',
+    ]);
+  });
+
+  it('a telemetered ALIAS id (extractor names a shipped signal) is included', () => {
+    // `plt-tx` is in NO floor roster, but its extractor is the shipped comms-tx
+    // function — the derivation never filters on telemetered-ness, so the alias
+    // survives and the strip plots it live.
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'alias-probe',
+      name: 'Alias probe',
+      channels: [
+        { id: 'plt-tx', title: 'PAYLOAD TX PRIME', unit: 'dBm', range: { min: 15, max: 40 }, nominalValue: 30, extractor: 'comms-tx' },
+      ],
+    });
+    expect(result.problems).toEqual([]);
+    if (!result.profile) throw new Error('alias fixture rejected');
+    expect(result.profile.isTelemetered('plt-tx')).toBe(true);
+    expect(deriveProfileOnlyChannelIds(result.profile.channels)).toEqual(['plt-tx']);
+  });
+
+  it('curated ids are excluded — incl. the cross-panel duplicate ttc-snr and every floor', () => {
+    // ttc-snr is curated TWICE (TTC TT&C LINK BUDGET + COMMS TRANSPONDER/RF)
+    // and also owned by the comms subsystem; the union deduplicates it, so it
+    // can never leak into the remainder. eps-batt-t2 is EPS-curated AND
+    // eps-subsystem-owned; sci-bay-temp is SCIENCE-curated AND the thermal
+    // subsystem's only channel; flt-alt is FLIGHT-curated AND propulsion-owned.
+    // Every TREND_CHANNEL_IDS id is excluded by the trend floor even where no
+    // position curates it in its own right.
+    expect(deriveProfileOnlyChannelIds(defs('ttc-snr'))).toEqual([]);
+    expect(deriveProfileOnlyChannelIds(defs('eps-batt-t2'))).toEqual([]);
+    expect(deriveProfileOnlyChannelIds(defs('sci-bay-temp'))).toEqual([]);
+    expect(deriveProfileOnlyChannelIds(defs('flt-alt'))).toEqual([]);
+    for (const id of TREND_CHANNEL_IDS) {
+      expect(deriveProfileOnlyChannelIds(defs(id)), `trend id ${id}`).toEqual([]);
+    }
+    // Untouched by every floor: survives.
+    expect(deriveProfileOnlyChannelIds(defs('plt-custom'))).toEqual(['plt-custom']);
+  });
+
+  it('order is catalog order, inputs are not mutated, empty catalog → []', () => {
+    const catalog = defs('zzz-last', 'ttc-snr', 'aaa-first', 'sci-det-counts');
+    const before = catalog.map((d) => d.id);
+    expect(deriveProfileOnlyChannelIds(catalog)).toEqual(['zzz-last', 'aaa-first', 'sci-det-counts']);
+    expect(catalog.map((d) => d.id)).toEqual(before);
+    expect(deriveProfileOnlyChannelIds([])).toEqual([]);
+  });
+
+  it('a duplicated catalog id is emitted once, in first-seen order (total function)', () => {
+    // The profile compiler rejects duplicate ids before this ever runs in
+    // production; the derivation stays total and deterministic regardless.
+    expect(deriveProfileOnlyChannelIds(defs('x-1', 'x-1', 'ttc-snr', 'x-2', 'x-1'))).toEqual(['x-1', 'x-2']);
   });
 });

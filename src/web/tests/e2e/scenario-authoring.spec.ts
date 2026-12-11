@@ -10,7 +10,7 @@ test('authoring studio: canonical template loads, flight test reports, legacy DS
   await page.goto('/?view=mcc');
   await expect(page.getByTestId('mcc-workspace')).toBeVisible({ timeout: 10000 });
 
-  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('button', { name: 'Tools' }).click();
   await page.getByRole('menuitem', { name: 'Open instructor injection panel' }).click();
   const instructor = page.getByRole('region', { name: 'Instructor Injection Deck' });
   await instructor.getByRole('button', { name: 'Author YAML in scenario authoring studio' }).click();

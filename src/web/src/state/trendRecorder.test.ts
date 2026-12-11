@@ -3,12 +3,18 @@
  * Covers toggleChannel (C10 multi-select), TrendRing (O(1) ring buffer),
  * createTrendRings, stats (windowed min/max/avg) and the D-29 token-based
  * subscription handles. No timers, no twin.
+ *
+ * Ring-union (T1 follow-up): under an active profile the recorder's ring set
+ * widens to the derived chip set (TREND survivors + telemetered profile-only
+ * ids) — revision-gated, append-only, never destroying an existing ring.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TREND_CHANNEL_IDS,
   TREND_RING_CAP,
   TREND_TRACE_CAP,
+  deriveTrendChannelIds,
+  effectiveTrendSelection,
   toggleChannel,
   TrendRing,
   TrendRecorder,
@@ -17,11 +23,14 @@ import {
   getTrendRecorder,
   startTrendRecorder,
   stats,
+  unionTrendRings,
 } from './trendRecorder';
 import type { TrendFeedSnapshot, TrendFeedSubscribe } from './trendRecorder';
 import type { SatelliteState } from '../types/satellite';
 import { parseTelemetryCsv } from '../data/telemetryRecording';
 import { clearRecording, loadRecording, setRecordingClock } from './recordingStore';
+import { compileSpacecraftProfile } from '../data/spacecraftProfile';
+import { setActiveProfile } from '../data/channelResolver';
 
 /**
  * K1-11: the fake twin feed behind `startTrendRecorder()`'s DYNAMIC
@@ -100,6 +109,126 @@ describe('D30: toggleChannel (C10)', () => {
     const r = toggleChannel([], 'x', 0);
     expect(r.selected).toEqual(['x']);
     expect(r.rejected).toBe(false);
+  });
+});
+
+// ── T1: catalog enumeration (deriveTrendChannelIds / effectiveTrendSelection) ──
+//
+// The chip picker enumerates the ACTIVE catalog, not the static list above.
+// These pins lock the rule: TREND ∩ catalog in TREND order, then telemetered
+// profile-only ids in catalog order (dark customs excluded); a stranded
+// primary falls back to the first survivor. The static list pin at :55
+// (length 10) is untouched — it pins the LIST, these pin the DERIVATION.
+
+const cat = (...ids: string[]) => ids.map((id) => ({ id }));
+const telemetered = (...ids: string[]) => {
+  const set = new Set(ids);
+  return (id: string): boolean => set.has(id);
+};
+
+describe('T1: deriveTrendChannelIds', () => {
+  it('bundled catalog (no profile) derives the static list byte-for-byte', () => {
+    // No profile: the default must be exactly TREND_CHANNEL_IDS, in order —
+    // even though the bundled catalog carries 18 further telemetered ids,
+    // the profile-only append is gated OFF without an active profile.
+    const bundled = cat(...TREND_CHANNEL_IDS, 'some-other-channel');
+    expect(deriveTrendChannelIds(bundled, () => true, false)).toEqual([...TREND_CHANNEL_IDS]);
+  });
+
+  it('intersection keeps TREND order, not catalog order', () => {
+    // Catalog lists ttc-snr first; TREND order puts eps-batt-t2 (idx 3) before
+    // ttc-snr (idx 7). The picker must not reshuffle under a profile swap.
+    const derived = deriveTrendChannelIds(
+      cat('ttc-snr', 'eps-batt-t2', 'comms-tx'),
+      telemetered('ttc-snr', 'eps-batt-t2', 'comms-tx'),
+      true,
+    );
+    expect(derived).toEqual(['eps-batt-t2', 'ttc-snr', 'comms-tx']);
+  });
+
+  it('appends profile-only telemetered ids in catalog order', () => {
+    const derived = deriveTrendChannelIds(
+      cat('eps-soc', 'zeta-new', 'alpha-new'),
+      telemetered('eps-soc', 'zeta-new', 'alpha-new'),
+      true,
+    );
+    expect(derived).toEqual(['eps-soc', 'zeta-new', 'alpha-new']);
+  });
+
+  it('excludes dark customs (declared but untelemetered) — a picker chip that records nothing forever', () => {
+    const derived = deriveTrendChannelIds(
+      cat('eps-soc', 'sci-det-counts', 'comms-tx'),
+      telemetered('eps-soc', 'comms-tx'), // sci-det-counts is DARK
+      true,
+    );
+    expect(derived).toEqual(['eps-soc', 'comms-tx']);
+    expect(derived).not.toContain('sci-det-counts');
+  });
+
+  it('a dark TREND id is NOT excluded by the telemetered filter (intersection is by presence)', () => {
+    // The profile-only append filters on telemetered; the TREND ∩ catalog
+    // half filters on PRESENCE only (a trend id declared dark still gets its
+    // chip-def path in the panel, exactly as the bundled dark ids behave).
+    const derived = deriveTrendChannelIds(cat('eps-soc'), () => false, true);
+    expect(derived).toEqual(['eps-soc']);
+  });
+
+  it('empty intersection + no telemetered customs derives empty', () => {
+    expect(deriveTrendChannelIds(cat('only-dark'), () => false, true)).toEqual([]);
+    expect(deriveTrendChannelIds([], () => true, true)).toEqual([]);
+  });
+});
+
+describe('T1: effectiveTrendSelection (primary fallback)', () => {
+  it('keeps the selection verbatim when the primary survives', () => {
+    expect(effectiveTrendSelection(['eps-batt-t2', 'ttc-snr'], ['eps-batt-t2', 'ttc-snr'])).toEqual([
+      'eps-batt-t2',
+      'ttc-snr',
+    ]);
+  });
+
+  it('stranded primary falls back to the FIRST derived id (appended as primary)', () => {
+    // Default selection eps-bus-v does not exist on the example spacecraft.
+    expect(effectiveTrendSelection(['eps-bus-v'], ['eps-batt-t2', 'ttc-snr', 'comms-tx'])).toEqual([
+      'eps-batt-t2',
+    ]);
+  });
+
+  it('surviving secondaries keep order; fallback becomes the new primary', () => {
+    expect(
+      effectiveTrendSelection(['ttc-snr', 'eps-bus-v'], ['eps-batt-t2', 'ttc-snr', 'comms-tx']),
+    ).toEqual(['ttc-snr', 'eps-batt-t2']);
+  });
+
+  it('promotes the fallback when it already survives as a secondary', () => {
+    // eps-batt-t2 survives but is not primary; eps-bus-v (primary) is gone.
+    // The fallback is PROmoted to last (primary position), not duplicated.
+    expect(
+      effectiveTrendSelection(['eps-batt-t2', 'eps-bus-v'], ['eps-batt-t2', 'ttc-snr']),
+    ).toEqual(['eps-batt-t2']);
+  });
+
+  it('prunes absent secondaries without touching a surviving primary', () => {
+    expect(
+      effectiveTrendSelection(['flt-alt', 'ttc-snr'], ['eps-batt-t2', 'ttc-snr']),
+    ).toEqual(['ttc-snr']);
+  });
+
+  it('empty derived set yields an empty selection (panel empty state)', () => {
+    expect(effectiveTrendSelection(['eps-bus-v'], [])).toEqual([]);
+    expect(effectiveTrendSelection([], [])).toEqual([]);
+  });
+
+  it('empty stored selection with a non-empty derived set falls back to first', () => {
+    expect(effectiveTrendSelection([], ['eps-batt-t2'])).toEqual(['eps-batt-t2']);
+  });
+
+  it('never mutates its inputs', () => {
+    const selected = ['eps-batt-t2', 'eps-bus-v'];
+    const derived = ['eps-batt-t2', 'ttc-snr'];
+    effectiveTrendSelection(selected, derived);
+    expect(selected).toEqual(['eps-batt-t2', 'eps-bus-v']);
+    expect(derived).toEqual(['eps-batt-t2', 'ttc-snr']);
   });
 });
 
@@ -486,5 +615,191 @@ describe('MCC F5: the trend recorder samples through the panel-extractor seam', 
     expect(series).toHaveLength(1);
     expect(series[0]!.value).toBe(28.1); // the simulator value, stamped at the frame ts
     expect(series[0]!.tMs).toBe(1_700_000_000_000);
+  });
+});
+
+// ── Ring-union (T1 follow-up): rings follow the derived chip set ─────────────
+//
+// THE DEFECT (T1's named follow-up). Chips enumerate the ACTIVE catalog
+// (`deriveTrendChannelIds`): under a profile, telemetered profile-only ids
+// (aliases naming shipped extractors) are appended and clickable — but rings
+// were created only for the static TREND_CHANNEL_IDS, so an appended id's
+// ring did not exist, sampling yielded nothing, and the panel sat on NO
+// HISTORY forever while the sibling strips drew the same channel fine. Dark
+// customs are correctly excluded from chips (no extractor, nothing to record).
+//
+// The fix: a revision-gated union at the feed entry. On a profile revision
+// change the recorder runs the SAME derivation the chips use and appends a
+// ring for any derived id lacking one. Existing rings are never destroyed —
+// a recording in flight survives a profile swap — and with no profile the
+// derivation is the TREND survivors, all of which already have rings, so the
+// bundled default is byte-identical.
+
+describe('Ring-union: rings exist for telemetered profile-only ids under an active profile', () => {
+  afterEach(() => {
+    setActiveProfile(null);
+    clearRecording();
+  });
+
+  /** Minimal SatelliteState carrying every field the recorded-channel
+   *  extractors read (same shape as the MCC F5 fixture above), plus the
+   *  comms-tx field the example profile's alias needs. */
+  const mkState = (timestamp: number): SatelliteState =>
+    ({
+      timestamp,
+      altitudeKm: 550.5,
+      battery: {
+        busVoltageV: 28.1,
+        stateOfChargePct: 76,
+        cells: [{ temperatureC: 22.4 }],
+      },
+      attitude: { ratesDegS: [0.05, 0, 0] },
+      reactionWheels: [
+        { id: 1, currentDrawAmps: 0.4 },
+        { id: 2, currentDrawAmps: 1.25 },
+      ],
+      rf: { rxSignalDbm: -88, snrDb: 14.5, txPowerDbm: 33 },
+      spaceWeather: { kpIndex: 2.33 },
+    }) as unknown as SatelliteState;
+
+  const feed = (states: SatelliteState[], isLive = true): TrendFeedSnapshot => ({
+    history: states.map((state) => ({ state })),
+    isLive,
+  });
+
+  /**
+   * A small inline compiled profile whose catalog is:
+   *  - `eps-bus-v` ✓ (TREND survivor, bundled extractor),
+   *  - `comms-tx`  ✓ (profile-only ALIAS naming the shipped comms-tx
+   *    extractor — the id T1 appends as a chip),
+   *  - `sci-det-counts` DARK (declared, no extractor — never a chip, never a ring).
+   * Compiled through the REAL compiler so the fixture cannot diverge from
+   * what a loaded profile would resolve (the exampleCubesatProfile pattern).
+   */
+  const compileAliasProfile = () => {
+    const result = compileSpacecraftProfile({
+      schemaVersion: 1,
+      id: 'ring-union-fixture',
+      name: 'Ring Union Fixture',
+      channels: [
+        {
+          id: 'eps-bus-v',
+          title: 'MAIN BUS',
+          unit: 'V',
+          range: { min: 0, max: 60 },
+          extractor: 'eps-bus-v',
+        },
+        {
+          id: 'comms-tx',
+          title: 'S-BAND TX POWER',
+          unit: 'dBm',
+          range: { min: 20, max: 44 },
+          extractor: 'comms-tx',
+        },
+        {
+          id: 'sci-det-counts',
+          title: 'DET COUNTS',
+          unit: 'cnts',
+          range: { min: 0, max: 1000 },
+          // no extractor key: deliberately dark
+        },
+      ],
+    });
+    expect(result.problems, `fixture must compile cleanly: ${JSON.stringify(result.problems)}`).toEqual([]);
+    expect(result.profile).not.toBeNull();
+    return result.profile!;
+  };
+
+  it('default (no profile): zero behaviour change — only TREND ids record, alias stays empty', () => {
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    rec.ingestSnapshot(feed([mkState(1_700_000_001_000)]));
+    // The bundled default still records exactly the static ten…
+    for (const id of TREND_CHANNEL_IDS) {
+      expect(rec.getSeries(id), id).toHaveLength(2);
+    }
+    // …and comms-tx, not a TREND id, has no ring to record into even though
+    // the bundled catalog resolves its extractor: no profile, no union.
+    expect(rec.getSeries('comms-tx')).toEqual([]);
+    expect(rec.stats('comms-tx', 60)).toEqual({ min: 0, max: 0, avg: 0, n: 0 });
+  });
+
+  it('with the alias profile active, sampling lands in the profile-only ring', () => {
+    setActiveProfile(compileAliasProfile());
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    rec.ingestSnapshot(feed([mkState(1_700_000_001_000)]));
+    // The chip exists (T1) AND its ring now samples: the shipped comms-tx
+    // extractor reads rf.txPowerDbm (33), stamped on the feed time axis.
+    const series = rec.getSeries('comms-tx');
+    expect(series).toHaveLength(2);
+    expect(series.map((s) => s.value)).toEqual([33, 33]);
+    expect(series.map((s) => s.tMs)).toEqual([1_700_000_000_000, 1_700_000_001_000]);
+    // The TREND survivor under the same profile records too.
+    expect(rec.getSeries('eps-bus-v')).toHaveLength(2);
+    // The dark custom never gets a ring: declared, untelemetered, NO DATA.
+    expect(rec.getSeries('sci-det-counts')).toEqual([]);
+  });
+
+  it('profile activated AFTER the recorder starts unions on the next frame (revision-gated, lazy)', () => {
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    expect(rec.getSeries('comms-tx')).toEqual([]); // bundled era: no ring
+
+    setActiveProfile(compileAliasProfile());
+    rec.ingestSnapshot(feed([mkState(1_700_000_001_000)]));
+    // The revision changed, so the next feed entry unions the alias ring and
+    // THIS frame already lands in it (the union runs before the fold).
+    expect(rec.getSeries('comms-tx')).toEqual([{ tMs: 1_700_000_001_000, value: 33 }]);
+  });
+
+  it('profile swap mid-record preserves prior rings’ data (append-only union)', () => {
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    rec.ingestSnapshot(feed([mkState(1_700_000_001_000)]));
+    expect(rec.getSeries('eps-bus-v')).toHaveLength(2);
+    expect(rec.getSeries('comms-tx')).toEqual([]);
+
+    setActiveProfile(compileAliasProfile());
+    rec.ingestSnapshot(feed([mkState(1_700_000_002_000)]));
+    // Prior samples survive the swap untouched; the alias starts fresh FROM
+    // the swap (no backfill — the ring did not exist before the profile).
+    expect(rec.getSeries('eps-bus-v').map((s) => s.tMs)).toEqual([
+      1_700_000_000_000,
+      1_700_000_001_000,
+      1_700_000_002_000,
+    ]);
+    expect(rec.getSeries('comms-tx')).toEqual([{ tMs: 1_700_000_002_000, value: 33 }]);
+
+    // Clearing the profile does not destroy the unioned ring either: its
+    // recorded samples stay readable (hidden from chips, never dropped).
+    setActiveProfile(null);
+    expect(rec.getSeries('comms-tx')).toEqual([{ tMs: 1_700_000_002_000, value: 33 }]);
+    expect(rec.getSeries('eps-bus-v')).toHaveLength(3);
+  });
+
+  it('unionTrendRings appends missing rings only — existing identity and data untouched', () => {
+    const rings = createTrendRings();
+    rings['eps-bus-v']!.push(1000, 28.1);
+    const before = rings['eps-bus-v'];
+    const widened = unionTrendRings(rings, [...TREND_CHANNEL_IDS, 'comms-tx']);
+    expect(widened).toBe(rings); // same map, identity-stable
+    expect(widened['eps-bus-v']).toBe(before); // existing ring NOT replaced
+    expect(widened['eps-bus-v']!.count).toBe(1); // …and its data intact
+    expect(widened['comms-tx']).toBeInstanceOf(TrendRing);
+    expect(widened['comms-tx']!.count).toBe(0);
+    // Idempotent: a second union over the same set adds nothing.
+    unionTrendRings(rings, ['comms-tx']);
+    expect(widened['comms-tx']!.count).toBe(0);
+  });
+
+  it('reset() clears unioned rings too (mission restart loses the whole recording)', () => {
+    setActiveProfile(compileAliasProfile());
+    const rec = new TrendRecorder();
+    rec.ingestSnapshot(feed([mkState(1_700_000_000_000)]));
+    expect(rec.getSeries('comms-tx')).toHaveLength(1);
+    rec.reset();
+    expect(rec.getSeries('comms-tx')).toEqual([]);
+    expect(rec.getSeries('eps-bus-v')).toEqual([]);
   });
 });

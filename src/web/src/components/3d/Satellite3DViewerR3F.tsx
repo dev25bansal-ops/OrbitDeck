@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,21 +6,23 @@ import { XR, createXRStore, type XRStore } from '@react-three/xr';
 import { SatelliteState } from '../../types/satellite';
 import {
   Eye, AlertTriangle, Layers, Sun, Thermometer, Navigation, Activity,
-  Orbit, Glasses, Play, Square
+  Orbit, Glasses, Play, Square, Gauge
 } from 'lucide-react';
 import { webxrManager } from '../../utils/webxrManager';
 import { VoiceCommandExecutor } from '../../components/mcc/voiceUplink';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useTwinStateRef, useTwinOrbitStatic, useTwinRw2Telemetry, useTwinViewerPins, useTwinHealth, useTwinReactionWheels, useTwinAttitude } from '../../state/twinStoreHooks';
-import { getChannel } from '../../data/channelCatalog';
+import { getChannel, subscribeProfileChanged, getProfileRevision } from '../../data/channelResolver';
 import { GpuProbe } from './ViewerContext';
 import { GpuContext, QualityContext, type GpuCaps, useXrGatedQuality } from './viewerContexts';
-import { resolveQualityTier, ResolvedQuality } from './qualityTiers';
+import { resolveQualityTier, tierToQuality, persistQualityTier, QUALITY_TIER_OPTIONS, type QualityTier, ResolvedQuality } from './qualityTiers';
 import { viewerKeyAction, shadingAfterAction, VIEWER_SHORTCUTS } from './viewerKeymap';
 import { FrameBudgetProbe, FrameBudgetChip } from './FrameBudgetOverlay';
 import { isPerfOverlayEnabled } from './frameStatsStore';
+import { NeighbourhoodBackdropBadge } from './neighbourhoodBackdropBadge';
 import { OrbitalMotionRig, FrameMode } from './OrbitalMotionRig';
 import RealisticSpaceEnvironment from './RealisticSpaceEnvironment';
+import { NeighbourhoodBackdrop } from './neighbourhoodBackdrop';
 import { sceneSunState } from './sceneSunState';
 import GroundStationCones from './GroundStationCones';
 import GroundStationBeams from './GroundStationBeams';
@@ -115,8 +117,11 @@ const VECTOR_LEGEND = [
   ['Sun', COLOR_SUN_VEC_AMBER], ['Nadir', COLOR_NADIR_VEC_SKY], ['Velocity', COLOR_VEL_VEC_GREEN],
   ['Body X', COLOR_X_AXIS_RED], ['Body Y', COLOR_Y_AXIS_GREEN], ['Body Z', COLOR_Z_AXIS_BLUE],
 ] as const;
-const xrCapabilityText = (supported: boolean | null, active: boolean) =>
-  active ? 'Session active' : supported === null ? 'Checking support…' : supported ? 'Support detected' : 'Unavailable in this browser';
+// VR entry is Full-tier only: when support is detected but the tier gate
+// blocks it, the capability line must say so — 'Support detected' alone
+// would promise a button that stays disabled. AR does not pass the flag.
+const xrCapabilityText = (supported: boolean | null, active: boolean, requiresFullTier = false) =>
+  active ? 'Session active' : supported === null ? 'Checking support…' : !supported ? 'Unavailable in this browser' : requiresFullTier ? 'Requires Full quality tier' : 'Support detected';
 
 /** Audit 2.1a: pending ECI->LVLH zoom re-clamp request. When the user
  *  returns to LVLH while zoomed past LVLH_MAX_DISTANCE, the clamp is
@@ -399,19 +404,19 @@ const HotspotPins: React.FC<{ onSelectComponent: (id: string) => void }> = React
     },
   ];
   return (
-    <div className="mcc-panel od-imaging-pins text-[13px]" role="group" aria-label="Telemetry hotspot pins">
-      <p className="col-span-full px-2.5 py-1.5 font-semibold text-mcc-dim">Component readings</p>
+    <div className="od-imaging-pin-row text-[13px]" role="group" aria-label="Telemetry hotspot pins">
+      <span className="mr-0.5 text-[13px] text-mcc-dim">Component readings</span>
       {entries.map(({ id, label, status, value, spoken }) => (
         <button
           key={id}
           type="button"
           onClick={() => onSelectComponent(id)}
           aria-label={`${label} hotspot, ${pinStatusText(status)}: ${spoken}`}
-          className="od-control od-imaging-pin"
+          className="od-control od-imaging-control od-imaging-pin"
         >
           <span className="font-semibold">{label}</span>
           <span className={`text-xs ${pinStatusColor(status)}`}>{pinStatusText(status)}</span>
-          <span className="col-span-full font-mono text-xs tabular-nums text-mcc-dim">{value}</span>
+          <span className="font-mono text-xs tabular-nums text-mcc-dim">{value}</span>
         </button>
       ))}
     </div>
@@ -443,9 +448,16 @@ const RwStatusBar: React.FC<{ onSelectComponent: (id: string) => void }> = React
  *  flight-rule catalog (`flt-health`: warnLow 70 / redlineLow 40) — the MCC
  *  strip and this badge would grade the same health value differently.
  *  Thresholds now read from the canonical channel catalog; pluralisation
- *  fixed ("1 ALARMS" → "1 ALARM"). */
+ *  fixed ("1 ALARMS" → "1 ALARM").
+ *  Resolution goes through channelResolver (profile-aware): identical to the
+ *  bundled catalog with no profile, and follower of a profile that redefines
+ *  `flt-health` otherwise. The profile-revision subscription below is load-
+ *  bearing — this badge is memoized with no props, so a profile settling
+ *  after mount (boot fetches async, main.tsx) would otherwise leave the
+ *  bands frozen on the bundled limits (ConsoleLayout StripTile pattern). */
 const BusIntegrityBadge: React.FC = React.memo(function BusIntegrityBadge() {
   const h = useTwinHealth();
+  useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
   const limits = getChannel('flt-health')?.limits;
   const warnLow = limits?.warnLow ?? 70;
   const redlineLow = limits?.redlineLow ?? 40;
@@ -682,6 +694,10 @@ const CanvasStage: React.FC<{
             nightLights={quality?.nightLights ?? true}
             starCount={quality?.starCount ?? 1500}
           />
+          {/* Neighbourhood backdrop pilot (default OFF): estimated CelesTrak
+              context points around the Earth, gated inside the component on
+              ?backdrop=1/localStorage + non-Safe tier by the loader. */}
+          <NeighbourhoodBackdrop />
 
           <OrbitalMotionRig
             frameMode={frameMode}
@@ -916,6 +932,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
 
   const handleClampDone = useCallback(() => setClampAnimating(false), []);
   const handleCinematicComplete = useCallback(() => setCinematicActive(false), []);
+  // oxlint-disable react-hooks/exhaustive-deps -- setCameraPreset is declared further down (after this callback) and re-created every render, so listing it here would read it before initialization (TDZ); the empty array keeps startCinematic identity-stable as the toggle handler expects. Do not add it to the deps.
   const startCinematic = useCallback(() => {
     // The dolly owns the camera: clear any pending clamp + preset highlight.
     clampRef.current = null;
@@ -933,7 +950,12 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     }
     setCinematicActive(true);
   }, []);
+  // oxlint-enable react-hooks/exhaustive-deps
   const handleEnterVr = useCallback(async () => {
+    // Defense in depth: the button is disabled off-Full, but a disabled
+    // render is not a contract — keyboard/programmatic activation must not
+    // bypass the gate. Full-tier behaviour below is unchanged.
+    if (quality?.tier !== 2) return;
     const { session } = xrStore.getState();
     if (session) {
       try { await session.end(); } catch (e) { console.warn('[WebXR immersive-vr] end failed', e); }
@@ -951,13 +973,27 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
     } catch (e) {
       console.warn('[WebXR immersive-vr] enter failed', e);
     }
-  }, [xrStore]);
+  }, [xrStore, quality?.tier]);
 
   // Stable callback so <GpuProbe/> doesn't re-run its layout effect every render.
   const handleProbe = useCallback((caps: GpuCaps) => {
     setGpu(caps);
     setQuality(resolveQualityTier(caps));
   }, []);
+
+  // Render-quality selector: the probe only ever resolves tier 0 or 2, so
+  // tier 1 ("reduced") was unreachable without hand-setting ?quality= or
+  // localStorage. The toolbar pick persists under `orbitdeck.quality`
+  // (the key readOverride honors on the next probe) and re-resolves the
+  // tier live through tierToQuality, applied by CanvasStage to the canvas
+  // dpr and to the IBL/cloud/star/night-lights gates. The user's pick
+  // supersedes a ?quality= param for the rest of the session; the probe
+  // result is kept as `isSoftware` provenance.
+  const handleQualityChange = useCallback((tier: QualityTier) => {
+    const label = tier === 0 ? 'safe' : tier === 1 ? 'reduced' : 'full';
+    persistQualityTier(label);
+    setQuality((prev) => tierToQuality(tier, { isSoftware: prev?.isSoftware ?? gpu?.isSoftware ?? false, source: 'localStorage' }));
+  }, [gpu]);
 
   // A52 / audit 2.2: inside an immersive-VR session the tier is overlaid with
   // XR gating (dpr pinned, IBL/clouds off) via the xrActive signal. Outside
@@ -1154,12 +1190,13 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               <span className="text-mcc-faint">
                 {contextLost ? 'Rendering paused' : effectiveQuality ? `Render quality: ${qualityLabels[effectiveQuality.label]}${xrVrActive ? ' (VR)' : ''}` : 'Checking render capability…'}
               </span>
+              <NeighbourhoodBackdropBadge />
             </p>
           </div>
           <AttitudeCompass />
         </header>
 
-        <div className="od-imaging-toolbar" role="group" aria-label="Viewport controls">
+        <div className="mcc-panel od-imaging-toolbar" role="group" aria-label="Viewport controls">
           <div className="od-imaging-toolbar-row">
             <div className="od-imaging-toolbar-row" role="group" aria-label="Camera presets">
               <span className="text-[13px] text-mcc-dim">Camera</span>
@@ -1217,6 +1254,25 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
                   Follow
                 </button>
               )}
+              <label className="flex items-center gap-1.5 text-[13px] text-mcc-dim">
+                <Gauge className="size-3.5" aria-hidden="true" /> Quality
+                <select
+                  value={quality?.label ?? ''}
+                  onChange={(e) => {
+                    const opt = QUALITY_TIER_OPTIONS.find((o) => o.label === e.target.value);
+                    if (opt) handleQualityChange(opt.tier);
+                  }}
+                  disabled={quality === null}
+                  className="od-control od-imaging-control"
+                  title="Render quality: pixel-ratio cap and the IBL, cloud, starfield and night-lights detail gates. Saved for your next visit."
+                  aria-label="Render quality tier"
+                >
+                  {quality === null && <option value="" disabled>Checking…</option>}
+                  {QUALITY_TIER_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.label}>{qualityLabels[opt.label]}</option>
+                  ))}
+                </select>
+              </label>
             </div>
           </div>
 
@@ -1295,14 +1351,14 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
                     <button
                       type="button"
                       onClick={handleEnterVr}
-                      disabled={xrVrSupported !== true}
+                      disabled={xrVrSupported !== true || quality?.tier !== 2}
                       className="od-control od-imaging-control"
-                      title={xrVrActive ? 'Exit the immersive 3D view' : 'View this 3D twin in immersive VR'}
+                      title={xrVrActive ? 'Exit the immersive 3D view' : quality?.tier !== 2 ? 'VR requires the Full render-quality tier' : 'View this 3D twin in immersive VR'}
                       aria-label={xrVrActive ? 'Exit immersive VR' : 'Enter immersive VR'}
                     >
                       <Glasses className="size-3.5" aria-hidden="true" /> {xrVrActive ? 'Exit VR' : 'VR view'}
                     </button>
-                    <span className="text-mcc-dim">{xrCapabilityText(xrVrSupported, xrVrActive)}</span>
+                    <span className="text-mcc-dim">{xrCapabilityText(xrVrSupported, xrVrActive, quality?.tier !== 2)}</span>
                   </div>
                 </div>
               </div>
@@ -1343,7 +1399,6 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               />
             )}
           </div>
-          {showHotspots && <HotspotPins onSelectComponent={onSelectComponent} />}
         </div>
 
         <footer className="grid min-w-0 gap-2 border-t border-mcc-line px-4 py-2.5">
@@ -1368,6 +1423,7 @@ export const Satellite3DViewerR3F: React.FC<Props> = ({ onSelectComponent }) => 
               ))}
             </ul>
           )}
+          {showHotspots && <HotspotPins onSelectComponent={onSelectComponent} />}
           <RwStatusBar onSelectComponent={onSelectComponent} />
           {isPerfOverlayEnabled() && (
             <FrameBudgetChip qualityLabel={quality?.label ?? 'probing'} tier={quality?.tier ?? -1} />

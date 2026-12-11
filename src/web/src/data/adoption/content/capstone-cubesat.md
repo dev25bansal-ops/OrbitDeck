@@ -4,7 +4,7 @@
 
 ## What you need
 
-- A host. The shipped deployment is a two-service compose stack; `TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) docker compose up --build` is the documented start (docs/installation.md). Only nginx publishes ports (8080 and 8443); the Node gateway on 4000 is compose-internal (docker-compose.yml). In production the server fail-closes at boot without `JWT_SECRET` or an RS256 keypair (src/server/src/auth.ts).
+- A host. The shipped deployment is a two-service compose stack; `TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) docker compose up --build` is the documented start (docs/installation.md). Only nginx publishes a host port (8443, HTTPS; plaintext 8080 only under `docker compose --profile demo`); the Node gateway on 4000 is compose-internal (docker-compose.yml). In production the server fail-closes at boot without `JWT_SECRET` or an RS256 keypair (src/server/src/auth.ts).
 - An instructor seat. Named instructor identities require that same `TOKEN_REGISTRATION_SECRET` (src/server/src/server.ts); anonymous seats are `op-<uuid>` trial seats that do not survive a page reload.
 - Your FMECA export and your pass procedure as plain text, split into detect, isolate, recover and verify phases.
 - A template to copy: `src/web/src/scenarios/library/01_ADCS-RW-001.yaml`.

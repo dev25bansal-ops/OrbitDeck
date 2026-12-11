@@ -81,11 +81,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   RW2_BEARING_DEGRADATION: {
     type: 'RW2_BEARING_DEGRADATION',
     consumedParameters: [
-      // physicsEngine.ts FAULT 1 — frictionInitial = fault.params.friction_coeff_initial ?? 0.011
+      // physicsEngine.ts:1424 — frictionInitial = fault.params.friction_coeff_initial ?? 0.011
       { key: 'friction_coeff_initial', unit: 'dimensionless', defaultValue: 0.011 },
-      // physicsEngine.ts:1421 — frictionRate = fault.params.friction_rate_per_sec ?? 0.0015
+      // physicsEngine.ts:1425 — frictionRate = fault.params.friction_rate_per_sec ?? 0.0015
       { key: 'friction_rate_per_sec', unit: '1/s', defaultValue: 0.0015 },
-      // physicsEngine.ts FAULT 1 — frictionTerminal = fault.params.friction_coeff_terminal ?? 0.085
+      // physicsEngine.ts:1426 — frictionTerminal = fault.params.friction_coeff_terminal ?? 0.085
       { key: 'friction_coeff_terminal', unit: 'dimensionless', defaultValue: 0.085 },
     ],
     alarms: ['adcs_rw2_critical', 'adcs_rw2_warn'],
@@ -98,11 +98,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   BATTERY_CELL2_THERMAL_RUNAWAY: {
     type: 'BATTERY_CELL2_THERMAL_RUNAWAY',
     consumedParameters: [
-      // physicsEngine.ts:1493 — heatingRate = fault.params.exothermic_heating_rate_c_per_sec ?? 0.8
+      // physicsEngine.ts:1497 — heatingRate = fault.params.exothermic_heating_rate_c_per_sec ?? 0.8
       { key: 'exothermic_heating_rate_c_per_sec', unit: '°C/s', defaultValue: 0.8 },
-      // physicsEngine.ts:1494 — terminalTempC = fault.params.terminal_temperature_c ?? 88.0
+      // physicsEngine.ts:1498 — terminalTempC = fault.params.terminal_temperature_c ?? 88.0
       { key: 'terminal_temperature_c', unit: '°C', defaultValue: 88.0 },
-      // physicsEngine.ts:1495 — voltageDecay = fault.params.voltage_decay_rate_v_per_sec ?? 0.03
+      // physicsEngine.ts:1499 — voltageDecay = fault.params.voltage_decay_rate_v_per_sec ?? 0.03
       { key: 'voltage_decay_rate_v_per_sec', unit: 'V/s', defaultValue: 0.03 },
     ],
     alarms: ['bat_cell2_critical', 'bat_cell2_warn'],
@@ -115,11 +115,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   STAR_TRACKER_LOCK_LOSS: {
     type: 'STAR_TRACKER_LOCK_LOSS',
     consumedParameters: [
-      // physicsEngine.ts:1532 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
+      // physicsEngine.ts:1536 — trackedStars = fault.params.tracked_stars_drop_to ?? 1
       { key: 'tracked_stars_drop_to', unit: 'count', defaultValue: 1 },
     ],
     alarms: ['st1_loss'],
-    // Both engine cases reach clearFault for this fault (:896 reset, :909 switch).
+    // Both engine cases reach clearFault for this fault (:1076 reset, :1089 switch).
     recoveryCommands: ['ADCS_RESET_STAR_TRACKER', 'ADCS_SWITCH_SECONDARY_STAR_TRACKER'],
     // The lock flag is the state the arm flips and the channel the operator
     // watches; tracked-star count has no catalog channel of its own.
@@ -129,11 +129,11 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   PROPULSION_OVERPRESSURE: {
     type: 'PROPULSION_OVERPRESSURE',
     consumedParameters: [
-      // physicsEngine.ts:1553 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
+      // physicsEngine.ts:1557 — rampRate = fault.params.pressure_ramp_rate_bar_per_sec ?? 0.12
       { key: 'pressure_ramp_rate_bar_per_sec', unit: 'bar/s', defaultValue: 0.12 },
-      // physicsEngine.ts:1554 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
+      // physicsEngine.ts:1558 — terminalPressure = fault.params.terminal_pressure_bar ?? 24.5
       { key: 'terminal_pressure_bar', unit: 'bar', defaultValue: 24.5 },
-      // physicsEngine.ts:1562 — burstThreshold = fault.params.burst_threshold_bar ?? 30.0
+      // physicsEngine.ts:1566 — burstThreshold = fault.params.burst_threshold_bar ?? 30.0
       { key: 'burst_threshold_bar', unit: 'bar', defaultValue: 30.0 },
     ],
     alarms: ['prop_overpressure_warn'],
@@ -149,9 +149,9 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   COMMS_LINK_LOSS: {
     type: 'COMMS_LINK_LOSS',
     consumedParameters: [
-      // physicsEngine.ts FAULT 5 — dropRate = fault.params.drop_rate_db_per_sec ?? 1.5
+      // physicsEngine.ts:1599 — dropRate = fault.params.drop_rate_db_per_sec ?? 1.5
       { key: 'drop_rate_db_per_sec', unit: 'dB/s', defaultValue: 1.5 },
-      // physicsEngine.ts FAULT 5 — floorDb = fault.params.link_down_to_db ?? 0
+      // physicsEngine.ts:1600 — floorDb = fault.params.link_down_to_db ?? 0
       { key: 'link_down_to_db', unit: 'dB', defaultValue: 0 },
     ],
     alarms: ['comms_link_critical'],
@@ -168,9 +168,9 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   POWER_RAIL_FAILURE: {
     type: 'POWER_RAIL_FAILURE',
     consumedParameters: [
-      // physicsEngine.ts FAULT 6 — dropRate = fault.params.rail_drop_rate_v_per_sec ?? 2.0
+      // physicsEngine.ts:1639 — dropRate = fault.params.rail_drop_rate_v_per_sec ?? 2.0
       { key: 'rail_drop_rate_v_per_sec', unit: 'V/s', defaultValue: 2.0 },
-      // physicsEngine.ts FAULT 6 — floorV = fault.params.bus_voltage_floor_v ?? 22.0
+      // physicsEngine.ts:1640 — floorV = fault.params.bus_voltage_floor_v ?? 22.0
       { key: 'bus_voltage_floor_v', unit: 'V', defaultValue: 22.0 },
     ],
     alarms: ['eps_bus_undervoltage'],
@@ -185,9 +185,9 @@ export const FAULT_MODELS: Readonly<Record<SupportedFaultType, FaultModel>> = {
   SENSOR_RAIL_DROPOUT: {
     type: 'SENSOR_RAIL_DROPOUT',
     consumedParameters: [
-      // physicsEngine.ts FAULT 7 — dropRate = fault.params.sensor_temp_drop_c_per_sec ?? 1.2
+      // physicsEngine.ts:1678 — dropRate = fault.params.sensor_temp_drop_c_per_sec ?? 1.2
       { key: 'sensor_temp_drop_c_per_sec', unit: '°C/s', defaultValue: 1.2 },
-      // physicsEngine.ts FAULT 7 — floorC = fault.params.sensor_temp_floor_c ?? -18.0
+      // physicsEngine.ts:1679 — floorC = fault.params.sensor_temp_floor_c ?? -18.0
       { key: 'sensor_temp_floor_c', unit: '°C', defaultValue: -18.0 },
     ],
     alarms: ['eps_sensor_rail_dropout'],

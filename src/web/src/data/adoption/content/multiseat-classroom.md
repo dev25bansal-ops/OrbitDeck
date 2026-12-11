@@ -4,7 +4,7 @@ A lab of thirty students is not thirty single-user sessions of the same exercise
 
 ## What you need
 
-- A deployment students can reach. The shipped compose stack publishes only nginx, on 8080/tcp and 8443/tcp; the Node gateway on port 4000 is internal and must not be opened (docker-compose.yml:48-54,99-106). Point the room at `https://<host>:8443`.
+- A deployment students can reach. The shipped compose stack publishes only nginx, on 8443/tcp by default (plaintext 8080/tcp only under `--profile demo`); the Node gateway on port 4000 is internal and must not be opened (docker-compose.yml:48-60,110-146). Point the room at `https://<host>:8443`.
 - `TOKEN_REGISTRATION_SECRET` set on the server. It is the one variable compose refuses to start without (docker-compose.yml:70), and without it privileged (instructor/observer) token issuance returns 403 (docs/installation.md:34).
 - One instructor token per room you intend to run at the same time.
 - Only scenarios whose id appears in `LIBRARY_SCENARIO_FAULTS` — ten ids across the ten shipped packs (SCN-ADCS-01, SCN-EPS-02, SCN-ADCS-03, SCN-PROP-04 and so on) — can be selected when a room is created (src/shared/faultNames.ts:39-53; src/server/src/server.ts:1293).

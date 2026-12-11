@@ -45,8 +45,8 @@ const h = vi.hoisted(() => ({
       missionTimeSeconds: 600,
       latitudeDeg: 12,
       longitudeDeg: 34,
-      altitudeKm: 550,
-      spacecraftModel: { id: 'leo550' },
+      altitudeKm: 550 as number | undefined,
+      spacecraftModel: { id: 'leo550' } as { id: string } | undefined,
     },
   },
   /** The Kp telemetry slice (selectKp() result) the ground-track tile reads. */
@@ -344,6 +344,107 @@ describe('VideoWall — Kp storm-watch wiring (W3)', () => {
     render(<VideoWall />);
     // Same contract GroundTrackWall documents: omitted reading => overlay hidden.
     expect(h.groundTrackProps.kpReading).toBeUndefined();
+  });
+});
+
+describe('VideoWall — F2 cold twin (no spacecraftModel yet)', () => {
+  // Mirror of MissionTimeline.component.test.tsx:135-153. The wall's ground-track
+  // tile keys its 10 s track memo on the model id INSIDE the dependency array
+  // (VideoWall.tsx:69) — an unguarded read there throws BEFORE
+  // deriveTrackSamples can reach its honest no-track face, taking the whole
+  // wall down. The sibling mccReactHygiene F2 scan pins that absence
+  // textually; this suite pins it BEHAVIOURALLY, which is what makes that
+  // scan assert replace-candidate. The cold twin also carries no track
+  // history, so the mocked deriveTrackSamples returns [] and the wall's own
+  // no-track face is `trackAvailable=false` on the pass LUT (VideoWall.tsx:113)
+  // with the map tile still docked.
+  it('SCAN SELF-TEST: the fixture really is cold (a non-null model would pass vacuously)', () => {
+    const cold = { timestamp: 1_700_000_000_000, missionTimeSeconds: 0, spacecraftModel: undefined };
+    expect(cold).not.toHaveProperty('altitudeKm');
+    // The mission projection consumed below sets altitudeKm explicitly
+    // undefined (the real cold frame's shape); the model id is what F2 reads.
+    expect(cold.spacecraftModel).toBeUndefined();
+  });
+
+  it('REGRESSION GUARD: rendering with an undefined spacecraftModel does not throw and docks the honest no-track face', () => {
+    // Cold twin: no spacecraftModel, no altitude, mission time 0 — the frame
+    // the store can commit before the model is attached. `state` is typed as
+    // whatever the selector returns, so this assignment is the cold shape.
+    h.twin.state = {
+      timestamp: 1_700_000_000_000,
+      missionTimeSeconds: 0,
+      latitudeDeg: 0,
+      longitudeDeg: 0,
+      altitudeKm: undefined,
+      spacecraftModel: undefined,
+    };
+    let renderError: unknown = null;
+    try {
+      render(<VideoWall />);
+    } catch (e) {
+      renderError = e;
+    }
+    expect(
+      renderError,
+      'F2: VideoWall threw on a COLD twin frame (`state.spacecraftModel` is undefined). The read sits in the WallGroundTrack memo DEPENDENCY ARRAY (VideoWall.tsx:69), so it throws before deriveTrackSamples can reach its honest no-track face — the whole video wall disappears. Fix: `[memoKey, state.spacecraftModel?.id]`, matching MccWorkspace.tsx:119 and panelRegistry.ts:154.',
+    ).toBeNull();
+    // The wall itself and every tile still dock…
+    expect(screen.queryByTestId('video-wall')).not.toBeNull();
+    expect(screen.queryByTestId('tile-groundtrack')).not.toBeNull();
+    expect(screen.queryByTestId('tile-alarms')).not.toBeNull();
+    expect(screen.queryByTestId('tile-sequencer')).not.toBeNull();
+    expect(screen.queryByTestId('subsystem-strip')).not.toBeNull();
+    expect(screen.queryByTestId('videowall-clock')).not.toBeNull();
+    // …and the ground-track tile received the honest no-track inputs: the
+    // deriveTrackSamples mock returned [], so the LUT must be told
+    // trackAvailable=false rather than inventing passes from a cold frame.
+    expect(h.groundTrackProps.kpReading).toBeUndefined();
+  });
+
+  it('a WARM twin with a real model still renders (guards the fix against over-correcting to "always undefined")', () => {
+    h.twin.state = {
+      timestamp: 1_700_000_600_000,
+      missionTimeSeconds: 600,
+      latitudeDeg: 12,
+      longitudeDeg: 34,
+      altitudeKm: 550,
+      spacecraftModel: { id: 'leo550' },
+    };
+    render(<VideoWall />);
+    expect(screen.queryByTestId('video-wall')).not.toBeNull();
+    expect(screen.queryByTestId('tile-groundtrack')).not.toBeNull();
+  });
+});
+
+describe('VideoWall — clock run-state is a polite live region (WCAG gap #1)', () => {
+  it('announces Running/Stopped via role=status on the badge, name only (no clock chatter)', () => {
+    h.clock.running = true;
+    render(<VideoWall />);
+    const badge = (): HTMLElement => {
+      const el = screen
+        .getAllByText(/^(Running|Stopped)$/)
+        .find((node) => node.className.includes('rounded'));
+      expect(el, 'the run-state badge is not rendered').toBeTruthy();
+      return el as HTMLElement;
+    };
+    const liveBadge = badge();
+    expect(liveBadge.getAttribute('role')).toBe('status');
+    expect(liveBadge.getAttribute('aria-live')).toBe('polite');
+    expect(liveBadge.getAttribute('aria-label')).toBe('Mission clock running');
+    expect(liveBadge.textContent).toBe('Running');
+    cleanup();
+
+    h.clock.running = false;
+    render(<VideoWall />);
+    const stopped = badge();
+    expect(stopped.getAttribute('aria-label')).toBe('Mission clock stopped');
+    expect(stopped.textContent).toBe('Stopped');
+    // The clock face itself stays non-live: a per-second MET readout must
+    // never be announced (the badge announces RUN TRANSITIONS only).
+    const face = screen.getByTestId('videowall-clock');
+    expect(face.getAttribute('role')).toBeNull();
+    expect(face.getAttribute('aria-live')).toBeNull();
+    h.clock.running = true;
   });
 });
 

@@ -195,6 +195,19 @@ describe('W59 — gateway-side refusals reach the operator', () => {
     expect(alert).not.toContain('RATE_LIMITED');
   });
 
+  it('renders the session-token sentence for a GAP-4 UNAUTHORIZED (stale/expired token)', async () => {
+    await joinWithLiveLink();
+    // server.ts refuseIfSessionTokenStale emits this exact code+message when
+    // the session token goes stale mid-session; the modal must map the code
+    // to its own sentence, never the generic fallback (pre-fix) and never the
+    // raw code.
+    act(() => socketMock.emitError({ code: 'UNAUTHORIZED', message: 'Session token expired or revoked — reconnect with a fresh mission token' }));
+
+    const alert = screen.getAllByRole('alert').map((n) => n.textContent ?? '').join(' | ');
+    expect(alert).toContain('Your session token expired or was revoked. Reconnect with a fresh mission token and try again.');
+    expect(alert).not.toContain('UNAUTHORIZED');
+  });
+
   it('shows the plain-English sentence when the gateway omits a message (zod validation errors carry only details)', async () => {
     // RoomErrorPayload.message is OPTIONAL by contract (shared/roomEvents.ts:145-155) —
     // the gateway's validation errors send `{ code, details }` and nothing else.

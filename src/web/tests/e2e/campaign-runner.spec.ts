@@ -33,7 +33,7 @@ test('campaign runner: renders scenario list, source-of-truth footer, start log,
   await page.goto('/?view=mcc');
   await expect(page.getByTestId('mcc-workspace')).toBeVisible({ timeout: 10000 });
 
-  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('button', { name: 'Tools' }).click();
   await page.getByRole('menuitem', { name: 'Open PSLV-C59 campaign orchestrator' }).click();
   const runner = page.getByRole('dialog', { name: 'PSLV-C59 Campaign Orchestrator' });
   await expect(runner.getByRole('heading', { name: /PSLV-C59 ISRO IMS-1 MicroSat/ })).toBeVisible({ timeout: 10000 });
@@ -55,7 +55,7 @@ test('campaign runner: renders scenario list, source-of-truth footer, start log,
   await expect(pauseBtn).toBeDisabled();
 
   // Start the compressed 12h→120s campaign; the log confirms it armed.
-  const startBtn = runner.getByRole('button', { name: /Start Campaign/ });
+  const startBtn = runner.getByRole('button', { name: /Start campaign/ });
   await expect(startBtn).toBeEnabled();
   await startBtn.click();
   await expect(runner.getByText(/\[Campaign\] Started/)).toBeVisible({ timeout: 10000 });

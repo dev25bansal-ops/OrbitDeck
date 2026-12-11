@@ -5,9 +5,11 @@
  * the surface most likely to regress when a landing view takes over bare `/`
  * (the banner component stays; App.tsx is what changes). A dead front door —
  * banner gone, control gone, callback miswired, a price claim leaking into
- * first contact — would be invisible to the suite without these pins. A
- * sibling suite (tests/unit/coldEntryBanner.test.tsx) covers the visibility
- * basics; this file pins what it cannot see:
+ * first contact — would be invisible to the suite without these pins. (The
+ * former sibling suite (tests/unit/coldEntryBanner.test.tsx) has been merged
+ * into this file: its visibility/callback basics are subsumed by PINs 1–3,
+ * and its two text-level deep-link checks plus the previously untested
+ * pilot-report callback survive as PIN 1b and step 7 of PIN 3.)
  *
  *   1. THE GATE. Renders on an empty search, renders NOTHING with any query
  *      param (`?perf=1` harnesses especially) and renders NOTHING once the
@@ -142,6 +144,25 @@ describe('PIN 1 · the banner renders only on a genuine cold entry', () => {
   );
 });
 
+// ─── PIN 1b · the doors themselves vanish on a deep link (merged from tests/unit) ──
+describe('PIN 1b · no onboarding door leaks onto a deep link (text-level)', () => {
+  // Survived from the merged tests/unit suite. PIN 1 asserts the banner
+  // container is absent under `?view=mcc`; these two assert the individual
+  // doors are absent by their visible text, so a future refactor that renders
+  // a stray control outside the gated section still goes red.
+  it('does not offer the sample record on a deep link either', () => {
+    setUrl('?view=mcc');
+    mount();
+    expect(screen.queryByText(/worked after-action record/i)).toBeNull();
+  });
+
+  it('does not offer pricing on a deep link either', () => {
+    setUrl('?view=mcc');
+    mount();
+    expect(screen.queryByText(/plans & pricing/i)).toBeNull();
+  });
+});
+
 // ─── PIN 2 · dismissal hides the banner AND persists the key ──────────────────
 describe('PIN 2 · dismissal hides the banner AND persists the key', () => {
   it('the dismiss control sets orbitdeck.coldEntry.dismissed and removes the banner', () => {
@@ -172,37 +193,45 @@ describe('PIN 3 · each callback fires exactly once from its own real control', 
     const onOpenLimits = vi.fn();
     const onOpenSampleAar = vi.fn();
     const onOpenPricing = vi.fn();
-    mount({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing });
+    const onOpenPilot = vi.fn();
+    mount({ onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing, onOpenPilot });
 
-    // Counts in mount order: [navigate, fmeca, limits, sampleAar, pricing].
+    // Counts in mount order: [navigate, fmeca, limits, sampleAar, pricing, pilot].
     const counts = () =>
-      [onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing].map((f) => f.mock.calls.length);
+      [onNavigate, onOpenFmeca, onOpenLimits, onOpenSampleAar, onOpenPricing, onOpenPilot].map((f) => f.mock.calls.length);
 
     // 1. "Open the MCC console" -> onNavigate('mcc')
     fireEvent.click(screen.getByRole('button', { name: /open the mcc console/i }));
-    expect(counts()).toEqual([1, 0, 0, 0, 0]);
+    expect(counts()).toEqual([1, 0, 0, 0, 0, 0]);
     expect(onNavigate).toHaveBeenLastCalledWith('mcc');
 
     // 2. "How a team adopts it" -> onNavigate('adopt')
     fireEvent.click(screen.getByRole('button', { name: /how a team adopts it/i }));
-    expect(counts()).toEqual([2, 0, 0, 0, 0]);
+    expect(counts()).toEqual([2, 0, 0, 0, 0, 0]);
     expect(onNavigate).toHaveBeenLastCalledWith('adopt');
 
     // 3. "See a worked after-action record" -> onOpenSampleAar
     fireEvent.click(screen.getByRole('button', { name: /see a worked after-action record/i }));
-    expect(counts()).toEqual([2, 0, 0, 1, 0]);
+    expect(counts()).toEqual([2, 0, 0, 1, 0, 0]);
 
     // 4. "Plans & pricing" -> onOpenPricing
     fireEvent.click(screen.getByRole('button', { name: /plans & pricing/i }));
-    expect(counts()).toEqual([2, 0, 0, 1, 1]);
+    expect(counts()).toEqual([2, 0, 0, 1, 1, 0]);
 
     // 5. "Map your FMECA" -> onOpenFmeca
     fireEvent.click(screen.getByRole('button', { name: /map your fmeca/i }));
-    expect(counts()).toEqual([2, 1, 0, 1, 1]);
+    expect(counts()).toEqual([2, 1, 0, 1, 1, 0]);
 
     // 6. "What it cannot do" -> onOpenLimits
     fireEvent.click(screen.getByRole('button', { name: /what it cannot do/i }));
-    expect(counts()).toEqual([2, 1, 1, 1, 1]);
+    expect(counts()).toEqual([2, 1, 1, 1, 1, 0]);
+
+    // 7. "Your pilot report" -> onOpenPilot. Neither predecessor suite clicked
+    // this control: the layout suite's count matrix omitted the sixth callback
+    // and the tests/unit suite only stubbed it. Pinned here so a dead pilot
+    // door cannot ship unnoticed.
+    fireEvent.click(screen.getByRole('button', { name: /your pilot report/i }));
+    expect(counts()).toEqual([2, 1, 1, 1, 1, 1]);
   });
 });
 
@@ -432,7 +461,7 @@ describe('PIN 8 · one Escape is consumed once across the real listener stack (I
     render(<HeaderToolMenu />);
     expect(screen.getByTestId('cold-entry-banner')).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: /Open tools menu/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tools/i }));
     expect(screen.getByRole('menu')).toBeTruthy();
     // The menu focuses its first row on open; a real Escape lands there and
     // bubbles through document (menu handler) to window (banner handler).

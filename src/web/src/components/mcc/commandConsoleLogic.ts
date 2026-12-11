@@ -602,6 +602,11 @@ export function matchUplinkAck(
 export const UPLINK_REJECTION_CODES: ReadonlySet<string> = new Set([
   'FORBIDDEN',
   'NOT_AUTHORIZED',
+  // GAP-4: the gateway's per-event session revalidation refuses a stale
+  // (expired/revoked) token with UNAUTHORIZED before the handler runs — the
+  // command provably never reached the gateway, so this is a REJECT, not a
+  // transport fault with an UNKNOWN outcome.
+  'UNAUTHORIZED',
   'RATE_LIMITED',
   'VALIDATION_ERROR',
   'NOT_FOUND',

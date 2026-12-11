@@ -1,0 +1,23 @@
+# clangd fallback for the compiled twin (src/models/twin).
+#
+# When a compile_commands.json exists (CMake exports it now — see
+# CMAKE_EXPORT_COMPILE_COMMANDS in CMakeLists.txt), clangd uses the real
+# build flags per translation unit and this file is ignored. This fallback
+# only applies when no build tree has been configured yet (fresh checkout,
+# editor opened before any `cmake -S . -B build`).
+#
+# It mirrors the CMake settings so the editor does not fall back to its
+# generic command (-std=c++14, no export define), which falsely reports:
+#   - "no member named 'clamp' in namespace 'std'" (std::clamp is C++17;
+#     orbitdeck_twin_model.cpp:235), and
+#   - "dllimport cannot be applied to non-inline function definition"
+#     (orbitdeck_twin_model.cpp:357-401 facade definitions, because without
+#     ORBITDECK_TWIN_EXPORTS the header declares them dllimport).
+# -DORBITDECK_TWIN_EXPORTS is the library TU's define; for verify_twin.cpp
+# (consumer TU) clangd tolerates it (declarations become dllexport instead
+# of dllimport — parse-clean either way), so a single fallback is safe.
+CompileFlags:
+  Add: [-std=c++17, -DORBITDECK_TWIN_EXPORTS, -I.]
+  Remove: [-std=gnu++*]
+Diagnostics:
+  Suppress: inconsistent-dllimport

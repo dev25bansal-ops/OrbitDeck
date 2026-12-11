@@ -1,7 +1,7 @@
 /**
  * 4.6 Campaign Orchestrator — chains YAML campaigns across orbital days with automated AAR
  * Loads campaigns/pslv-c59.yaml (10 scenarios T+00:00 → T+12:00) and drives twin via timed injects.
- * Produces AARRecord.seniorBaselineComparison (satellite.ts:248-252) per scenario.
+ * Produces AARRecord.seniorBaselineComparison (types/satellite.ts, AARRecord) per scenario.
  */
 
 import { parse as parseYamlPackage } from 'yaml'; // WEB-B13: real dependency, was only reachable via undefined globalThis.jsyaml
@@ -13,7 +13,17 @@ import { normalizeFaultType } from '@shared/faultNames';
 // W59-CAMP-1: fdir_phase is bounded by the scenario DSL's own phase vocabulary rather than a
 // second list here, so the campaign cannot accept a phase name the scenario schema rejects.
 import { SCHEMA_PHASES } from '@shared/scenarioSchema';
-import { normalizeInjectParams } from './faultRouting';
+import { faultSelectionProblem, normalizeInjectParams } from './faultRouting';
+// Evidence pack step 2: stamp the active profile's identity into campaign AARs.
+// `getActiveProfile` is null under the bundled catalog/default profile, so the
+// stamp omits itself there. Imported lazily-safe: channelResolver is a pure
+// module (no store/React), so this adds no cycle to the orchestrator.
+import { getActiveProfile } from '../data/channelResolver';
+import { sha256HexOfSource } from '../services/scenarioSourceHash';
+// Evidence pack step 3: the mission-journal snapshot sliced per scenario into
+// each campaign AAR (services/journalSnapshot.ts).
+import { snapshotMissionJournal } from '../services/journalSnapshot';
+import type { MissionEvent } from '../sim/branchSimulator';
 
 /**
  * ENH-03: the orchestrator only ever INJECTS faults into the twin — it never
@@ -25,6 +35,44 @@ import { normalizeInjectParams } from './faultRouting';
 export interface TwinFaultInjector {
   injectFault(fault: string, intensity: number, params?: InjectParams): void;
   clearAllFaults(): void;
+  /**
+   * Evidence pack step 3 (OPTIONAL provider pattern): the console's
+   * mission-event journal, oldest-first. When present, each scenario's AAR
+   * carries the slice of events since the previous scenario's baseline
+   * (`journalBaselineSeq`); when absent (a bare injector — most test
+   * doubles), no snapshot is stamped and records are unchanged.
+   */
+  getMissionEventJournal?: () => readonly MissionEvent[];
+  /**
+   * Journal-snapshot residuals F1 (OPTIONAL): the journal restricted to the
+   * CURRENT mode epoch (twinStore tags every event with the epoch it was
+   * journaled under; mode transitions bump it). When present, the campaign
+   * slice is taken from THIS view conjoined with the seq baseline — so a
+   * room-epoch event journaled while hosting/following can never slice
+   * into a later solo campaign AAR once the gate lifts (the seq baseline
+   * alone cannot exclude it: the room event's seq is above the baseline,
+   * and the gate does not advance the baseline while in a room). Absent ⇒
+   * legacy full-journal slice (bare test doubles stay green).
+   */
+  getMissionEventsForCurrentEpoch?: () => readonly MissionEvent[];
+  /**
+   * a1925c02 #1 (OPTIONAL): true while THIS console hosts a room. While
+   * hosting/following, `buildAAR` stamps NO journal slice (`[]`) — the
+   * campaign producer gets the same gate the console producer has
+   * (twinStore.ts), so `[Room]` actor labels never reach a signed
+   * standalone AAR. Absent ⇒ treated as not hosting (bare doubles).
+   */
+  isHosting?: () => boolean;
+  /** a1925c02 #1 (OPTIONAL): true while THIS console follows a room host. */
+  isFollowing?: () => boolean;
+  /**
+   * a1925c02 #3 (OPTIONAL): the journal's generation counter — bumped by the
+   * store on every journal reset. When present, the slice compares it
+   * against the baseline's generation: a mismatch (reset + regrow) slices the
+   * WHOLE journal instead of silently truncating on a stale `seq > baseline`.
+   * Absent ⇒ the legacy seq-tail guard applies.
+   */
+  getMissionEventJournalGeneration?: () => number;
 }
 
 export interface CampaignScenario {
@@ -725,6 +773,22 @@ export class CampaignOrchestrator {
   private pausedAt: number | null = null;
   private started = false;
   private finished = false;
+  /**
+   * Evidence pack step 3: the journal `seq` baseline for the NEXT scenario's
+   * snapshot slice. `null` until the first slice is taken (the first scenario
+   * of a campaign snapshots the whole journal). Advanced inside `buildAAR`
+   * to the slice's tail seq — and only there: a scenario that never completes
+   * must not consume its events into an AAR that was never built.
+   */
+  private journalBaselineSeq: number | null = null;
+  /**
+   * a1925c02 #3: the journal generation the baseline above was taken under.
+   * `null` alongside a null baseline; reset with it (loadCampaign) and
+   * re-pinned on every slice. A generation mismatch at slice time means the
+   * journal was reset (and may have regrown past the baseline seq) — the
+   * whole new journal is sliced rather than a stale subset.
+   */
+  private journalBaselineGeneration: number | null = null;
   private onScenarioStart?: (sc: CampaignScenario, fdir: FDIRScenario) => void;
   private onCampaignComplete?: (progress: CampaignProgress) => void;
   private onAAR?: (aar: AARRecord) => void;
@@ -753,6 +817,49 @@ export class CampaignOrchestrator {
     this.injectDueAt = null;
     this.pendingInjectScenario = null;
     this.pausedAt = null;
+    // a1925c02 #4: a new campaign starts a new journal baseline epoch. Without
+    // this reset the previous campaign's tail seq would slice-filter the new
+    // campaign's first AAR (dropping its early events) — or, on a fresh
+    // campaign after a reset, whole-journal-slice a stale numbering. Nulling
+    // the baseline (and its generation) makes the first slice the whole
+    // journal, matching the "first scenario" contract.
+    //
+    // Journal-snapshot residuals F3 (supersedes the #6 pin's accepted
+    // whole-journal first slice): that pin's justification — "the store
+    // clears the journal on scenario selection" — was unwired, because
+    // CampaignRunner never selects a scenario before loadCampaign, so a
+    // prior solo run's events stamped into campaign scenario 1. Instead of
+    // making the runner reset operator console state on modal mount
+    // (outside campaign scope), seed the baseline HERE from the tail of the
+    // CURRENT-EPOCH journal when the injector exposes it (the production
+    // twinStore proxy does): the first slice is then `seq > seededTail`
+    // over the current epoch only, and pre-campaign events never stamp.
+    // A bare injector without the epoch provider keeps the legacy null
+    // baseline (whole full journal on the first completion).
+    this.journalBaselineSeq = null;
+    this.journalBaselineGeneration = null;
+    // Journal-snapshot residuals F3 (getter hardening): BOTH property reads
+    // live INSIDE the try — a throwing getter (disposed-store proxy) must
+    // degrade to the legacy null baseline just like a throwing provider CALL.
+    try {
+      const epochProvider = this.twin.getMissionEventsForCurrentEpoch;
+      const journalProvider = this.twin.getMissionEventJournal;
+      if (journalProvider && epochProvider) {
+        const epochJournal = epochProvider.call(this.twin);
+        if (epochJournal.length > 0) {
+          this.journalBaselineSeq = epochJournal[epochJournal.length - 1]!.seq;
+          const generationProvider = this.twin.getMissionEventJournalGeneration;
+          this.journalBaselineGeneration = generationProvider
+            ? generationProvider.call(this.twin)
+            : null;
+        }
+      }
+    } catch {
+      // A throwing epoch provider must not block campaign load; the
+      // null baseline keeps the legacy whole-journal first slice.
+      this.journalBaselineSeq = null;
+      this.journalBaselineGeneration = null;
+    }
 
     // D-25: the campaign DSL is validated before anything is installed. A document that does
     // not describe a campaign at all leaves the orchestrator empty (start() keeps throwing
@@ -1050,6 +1157,20 @@ export class CampaignOrchestrator {
     this.pendingInjectScenario = null;
     this.injectDueAt = null;
     if (!sc) return;
+    // G2 D1-enforcement: twinStore.injectFault now refuses a profile-excluded
+    // fault (warning toast + void early return), so an unconditional call here
+    // followed by the success log below would claim an injection that never
+    // happened. Consult the same gate BEFORE injecting: on a problem, log the
+    // refusal (naming the fault and why) and do NOT claim "Injected". The
+    // scenario itself still runs and completes exactly as before — this is log
+    // truthfulness only; scoring/completion are untouched.
+    const problem = faultSelectionProblem(sc.inject.fault);
+    if (problem) {
+      console.warn(
+        `[Campaign] Refused to inject ${sc.inject.fault} @ ${sc.at} — ${sc.title}: ${problem.message}`,
+      );
+      return;
+    }
     const params = normalizeInjectParams(sc.inject.parameters);
     if (Object.keys(params).length > 0) {
       this.twin.injectFault(sc.inject.fault, sc.inject.intensity, params);
@@ -1229,6 +1350,112 @@ export class CampaignOrchestrator {
       sc.at,
     );
 
+    // Evidence pack step 3 (store-only, never hashed): this scenario's slice
+    // of the console mission journal. The slice is every event with
+    // `seq > journalBaselineSeq` (the whole journal on the first completion),
+    // and the baseline advances to the slice's tail HERE — the single point
+    // an AAR is built — so each event is evidence for exactly one scenario.
+    //
+    // a1925c02 #1: hosting/following gate (same as the console producer,
+    // twinStore.ts). While this console hosts or follows a room, the slice is
+    // `[]` and NO snapshot is stamped — a room FOLLOW and a campaign were
+    // simultaneously possible, which stamped `[Room]` actor labels into a
+    // signed standalone AAR. The room's server RoomJournal is authoritative
+    // there. The baseline is NOT advanced while gated: those events belong to
+    // the room's record, and advancing would silently drop them from a later
+    // solo slice either way; leaving the baseline put keeps the gate's effect
+    // purely "no stamp while in a room" with no side effects after exit.
+    //
+    // a1925c02 #3: generation guard. The seq-reset guard below only fires when
+    // the tail seq is BELOW the baseline — a reset-and-regrow past the baseline
+    // silently truncated the slice. When the injector exposes a journal
+    // generation, a mismatch against the baseline's generation slices the
+    // WHOLE journal instead. When no generation provider exists, the legacy
+    // seq-tail guard is the only signal and is kept.
+    //
+    // Seq-reset guard (legacy/no-provider): if the journal's tail seq is BELOW
+    // the baseline (the store cleared the journal and restarted its counter
+    // mid-campaign, e.g. an operator spacecraft/scenario switch), the baseline
+    // refers to a dead numbering; the slice is then the whole (new) journal
+    // rather than an empty or stale-subset one. No provider (a bare injector)
+    // => no slice, no snapshot, record unchanged.
+    //
+    // Journal-snapshot residuals F1: when the injector exposes the
+    // current-epoch journal, the slice source is THAT view (conjoined with
+    // the seq baseline below), never the full journal. The hosting/following
+    // gate above only suppresses stamping WHILE in a room and deliberately
+    // does not advance the baseline, so a room-epoch event (seq > baseline)
+    // would otherwise slice into the first post-exit solo AAR. The epoch
+    // view excludes it by construction. Origin note: `getMissionEventJournal`
+    // remains required for the slice — an epoch provider without it has no
+    // sequenced full journal to baseline against and must not stamp.
+    let journalSlice = ((): readonly MissionEvent[] => {
+      // Journal-snapshot residuals F1 (guard): a provider that throws AFTER
+      // loadCampaign (store disposed mid-campaign) must degrade to the
+      // legacy no-stamp slice [] — mirroring F3's guarded load path — never
+      // wedging buildAAR before completeCurrentScenario records completion.
+      try {
+        const provider = this.twin.getMissionEventJournal;
+        if (!provider) return [];
+        if (this.twin.isHosting?.call(this.twin) || this.twin.isFollowing?.call(this.twin)) return [];
+        const epochProvider = this.twin.getMissionEventsForCurrentEpoch;
+        const journal = epochProvider ? epochProvider.call(this.twin) : provider.call(this.twin);
+        if (journal.length === 0) return journal;
+        const baselineSeq = this.journalBaselineSeq;
+        if (baselineSeq === null) return journal;
+        const generationProvider = this.twin.getMissionEventJournalGeneration;
+        if (generationProvider) {
+          const generation = generationProvider.call(this.twin);
+          if (this.journalBaselineGeneration !== null && generation !== this.journalBaselineGeneration) {
+            return journal;
+          }
+        }
+        const tailSeq = journal[journal.length - 1]!.seq;
+        if (tailSeq < baselineSeq) return journal;
+        return journal.filter((event) => event.seq > baselineSeq);
+      } catch (err) {
+        // Slice/baseline-rows reviewer, defect 2: degradation to [] is
+        // adjudicated correct, but the fully-silent catch was not — the
+        // baseline stays put, so this scenario's events fall through and
+        // stamp into the NEXT scenario's AAR with nothing saying why. Record
+        // the dropped slice through the module diagnostics sink (same
+        // "surfaced, never silent" contract as finiteOrFallback) instead of
+        // swallowing it.
+        const message = `journal slice read failed for scenario ${JSON.stringify(sc.scenario_id ?? sc.at)}: ${err instanceof Error ? err.message : String(err)} — no snapshot stamped for this scenario; the baseline was not advanced, so its events remain in the next slice`;
+        recordCampaignDiagnostics('buildAAR', [message]);
+        console.error(`[Campaign] ${message}`);
+        return [];
+      }
+    })();
+    if (journalSlice.length > 0) {
+      // Slice/baseline-rows reviewer, defect 1: this advance read used to sit
+      // OUTSIDE the slice IIFE's try/catch, so a generation provider healthy
+      // inside the slice but throwing here propagated out of buildAAR and
+      // wedged completeCurrentScenario before `completed.push` — the F1
+      // wedge via a narrower trigger. Guard it the same way (degrade to [],
+      // never throw). Reading the generation FIRST keeps the advance atomic:
+      // on a throw neither baseline field moves (no seq advanced under a
+      // stale generation), the slice is dropped, and the drop is diagnosed —
+      // its events remain for the next scenario's slice, with the reason
+      // recorded. Capturing the generation inside the IIFE instead was
+      // traced and rejected: it eliminates the second read, but then a
+      // provider that would throw on the advance read still advances the
+      // baseline on its healthy in-slice read — changing the specified
+      // no-advance-when-the-advance-read-fails semantics.
+      try {
+        const generationProvider = this.twin.getMissionEventJournalGeneration;
+        const generation = generationProvider ? generationProvider.call(this.twin) : null;
+        this.journalBaselineSeq = journalSlice[journalSlice.length - 1]!.seq;
+        this.journalBaselineGeneration = generation;
+      } catch (err) {
+        const message = `journal generation read failed for scenario ${JSON.stringify(sc.scenario_id ?? sc.at)}: ${err instanceof Error ? err.message : String(err)} — slice dropped, baseline not advanced; its events remain in the next slice`;
+        recordCampaignDiagnostics('buildAAR', [message]);
+        console.error(`[Campaign] ${message}`);
+        journalSlice = [];
+      }
+    }
+    const journalSnapshot = snapshotMissionJournal(journalSlice);
+
     return {
       // K2-10: AARRecord.scenarioId is a non-null `string`, but this path is reachable from a
       // campaign entry whose scenario_id was missing or empty (FEAT-8 fallback run) - the
@@ -1237,6 +1464,30 @@ export class CampaignOrchestrator {
       // collision-safe UNRESOLVED sentinel here instead.
       scenarioId: sc.scenario_id || unresolvedAarScenarioId(sc.at),
       scenarioTitle: sc.title,
+      // Evidence pack step 2 (store-only, never hashed): stamp the profile and
+      // scenario-pack identity that produced this run. `resolvedScenario` is
+      // already resolved above for the verdict budget — reuse it, never a
+      // second lookup. `undefined` keeps the key out entirely: the bundled
+      // default profile nulls `getActiveProfile()`, a bundled-library scenario
+      // carries no packId/source, and an unresolved entry has neither, so a
+      // default campaign record is byte-identical to a pre-step-2 one. No
+      // `spacecraftModelId` here: this orchestrator never reads twin state
+      // (see the TwinFaultInjector note at the top of this file).
+      profileId: getActiveProfile()?.id,
+      profileSchemaVersion: getActiveProfile()?.schemaVersion,
+      scenarioPackId: resolvedScenario?.packId,
+      scenarioSourceHash: resolvedScenario?.customYamlSource
+        ? sha256HexOfSource(resolvedScenario.customYamlSource)
+        : undefined,
+      // Evidence pack step 3 (store-only, never hashed): this scenario's
+      // mission-journal slice, computed above. `undefined` (no provider, or
+      // an empty slice) keeps the key out entirely.
+      journalSnapshot,
+      // Evidence pack step 7: opt NEW records into the marker-gated extended
+      // signing set (step-2 identity + step-4 timings + redacted journal).
+      // Historical records never gain the marker, so their issued digests are
+      // preserved forever — the marker is minted here, at completion, only.
+      certificateHashV2: true,
       startTime: this.progress!.scenarioStartAt!,
       endTime: Date.now(),
       durationSeconds,
@@ -1251,8 +1502,28 @@ export class CampaignOrchestrator {
       reactionTimeSeconds,
       stepsCompleted,
       totalSteps,
+      // Evidence pack step 4 (store-only, never hashed): the run's measured
+      // per-step seconds with ids (`ok` stripped — the record's shape has no
+      // such field), finite entries only, and the real rejected-command
+      // count. Undefined on the synthetic demo-fallback branch, so the keys
+      // stay out of those records entirely. `hesitationCount` below rides
+      // ONLY an explicit caller count — NEVER the rejected count, which the
+      // campaign score would otherwise subtract 5 pts per rejection for
+      // (scoring.ts `computeFdirScore('campaign', …)`).
+      stepCompletions: hasRealData
+        ? stepCompletions
+            ?.filter((c) => isFiniteNumber(c.seconds))
+            .map((c) => ({ id: c.id, seconds: c.seconds as number }))
+        : undefined,
+      rejectedCommands: hasRealData ? caller.rejectedCommands : undefined,
       hesitationCount: caller.hesitationCount,
       mistakes,
+      // Evidence pack: minted here, at completion, with the same format the
+      // console path uses (`OD-CERT-<last 6 digits of now>-TN26`,
+      // twinStore.handleScenarioComplete), so a campaign record can be stored,
+      // signed and hashed over the same number the certificate prints. Without
+      // it the campaign AAR was display-only: nothing durable, nothing signable.
+      certNumber: `OD-CERT-${String(Date.now()).slice(-6)}-TN26`,
       seniorBaselineComparison: {
         expertTimeSeconds,
         averageOperatorTimeSeconds: baseline.average_operator_time_seconds,

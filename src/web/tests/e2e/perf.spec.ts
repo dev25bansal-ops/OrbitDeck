@@ -43,11 +43,29 @@ const P95_BUDGET_EXPLICITLY_SET = process.env.PERF_P95_BUDGET_MS !== undefined;
 // evaluated. Degrading to the hard ceiling keeps a catastrophic regression out
 // (a 20x regression to ~950 ms p95 is still caught), but it is 5x looser than
 // the 200 ms budget, so an unreported skip is a silent hole in the gate. The
-// acknowledgement is an operator/CI decision: set PERF_ALLOW_DEGRADED_SKIP=1
-// to let this suite pass on a runner that cannot hold the strict budget.
-// Unset (the default), a degraded run fails loudly with the measured numbers
-// and the machine-readable status line attached to the test result.
-const PERF_ALLOW_DEGRADED_SKIP = process.env.PERF_ALLOW_DEGRADED_SKIP === '1';
+// acknowledgement is an operator decision: set PERF_ALLOW_DEGRADED_SKIP=1
+// LOCALLY to let this suite pass on a runner that cannot hold the strict
+// budget. Unset (the default), a degraded run fails loudly with the measured
+// numbers and the machine-readable status line attached to the test result.
+//
+// CI tightening: the waiver is NEVER effective when CI is set (GitHub Actions
+// sets CI=true). A workflow env that sets PERF_ALLOW_DEGRADED_SKIP=1 in CI
+// used to degrade the gate to the 1000 ms ceiling with no signal stronger
+// than a JSON attachment. Now a CI waiver request is refused loudly: the
+// spec logs ORBITDECK_PERF_WAIVER_REFUSED_IN_CI at collection time and the
+// degraded branch fails (failUnevaluatedBudget) unless the waiver is
+// effective — which in CI it never is. CI therefore either evaluates the
+// strict budget or goes red; it can no longer pass on the ceiling alone.
+// Local runs (CI unset) keep the PERF_ALLOW_DEGRADED_SKIP=1 escape hatch.
+const IN_CI = !!process.env.CI;
+const PERF_ALLOW_DEGRADED_SKIP_REQUESTED = process.env.PERF_ALLOW_DEGRADED_SKIP === '1';
+const PERF_ALLOW_DEGRADED_SKIP = PERF_ALLOW_DEGRADED_SKIP_REQUESTED && !IN_CI;
+if (PERF_ALLOW_DEGRADED_SKIP_REQUESTED && IN_CI) {
+  console.log(
+    'ORBITDECK_PERF_WAIVER_REFUSED_IN_CI PERF_ALLOW_DEGRADED_SKIP=1 is not effective ' +
+      'when CI is set: the strict p95 budget must be evaluated (or this run must fail).'
+  );
+}
 
 // K5-02: one stable-prefix line so a CI job can parse the outcome instead of
 // scraping prose. `budgetEvaluated: false` means the strict p95 budget was
@@ -87,7 +105,11 @@ function failUnevaluatedBudget(msg: string): never {
     `The strict p95 budget of ${P95_BUDGET_MS} ms was NOT evaluated on this run. ` +
     `Either fix the runner, or set PERF_ALLOW_DEGRADED_SKIP=1 to acknowledge that this ` +
     `environment is allowed to run without the strict budget (the ${P95_ABS_CEILING_MS} ms ` +
-    'hard ceiling was asserted instead). See the ' +
+    `hard ceiling was asserted instead). ` +
+    (IN_CI
+      ? 'ORBITDECK_PERF_WAIVER_REFUSED_IN_CI: PERF_ALLOW_DEGRADED_SKIP has no effect in CI. '
+      : '') +
+    'See the ' +
     GATE_STATUS_PREFIX +
     ' line above.'
   );

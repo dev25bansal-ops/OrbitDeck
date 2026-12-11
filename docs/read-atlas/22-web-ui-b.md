@@ -4,8 +4,8 @@ Slice: `src/web/src/components/{adoption,ai,campaign,ccsds,commercial,debrief,fl
 plus untracked redesign files. Read from the working tree, branch
 `spike/g2-fault-contribution`, 2026-12-03.
 
-- Enumerated files (git ls-files + git status --porcelain + find): **84** (81 tracked-of-which-53 modified, 3 untracked)
-- Files documented below: **84**
+- Enumerated files (git ls-files + git status --porcelain + find): **84** (81 tracked-of-which-53 modified, 3 untracked); Files documented below: **84** (original snapshot, 2026-12-03)
+- Files documented below (2026-12-11 remeasure): **92** on disk (85 tracked-of-which-34 modified, 7 untracked), every one headed below; the slice list above omits `firstDrill/`, whose 2 files are headed below
 - No CSS/assets live in these directories; `components/aar/evidence-report.css` belongs to reader 21.
 
 ---
@@ -65,6 +65,13 @@ plus untracked redesign files. Read from the working tree, branch
 - Contracts/invariants: unrecognised lines become paragraph text (never dropped — a malformed section must not render blank); `\r\n` normalisation; heading levels 1-4.
 - Cross-refs: only `markdown.tsx`; pinned via renderer tests in `adoptionProgramme.test.tsx`.
 - Observations: table row splitting is naive about escaped pipes (`\|`) — corpus doesn't use them today. Blockquote joins lines with spaces (fine for corpus).
+
+### src/web/src/components/adoption/markdownAnchors.test.tsx (128 lines) [untracked]
+- Purpose: pins the heading-anchor/TOC contract AdoptionWorkspace's rendering relies on — stable unique slug ids, TOC ↔ DOM parity, parseMarkdown backward compatibility, responsive tables.
+- Key exports/symbols: describes `extractToc`, `slugifyHeading`, `parseMarkdown heading blocks`, `Markdown heading anchors`, `responsive tables`; fixture SRC with duplicate "Install & Setup" headings and a fenced `# not a heading` line.
+- Contracts/invariants: extractToc lists {depth, text, slug} in order with dedup suffixes (`install-setup-1`); fenced-code #-lines ignored; a natural "setup-1" heading never collides with a suffixed duplicate (registry skips to `setup-2`); heading-free input → []; slugifyHeading lowercases, drops punctuation, collapses whitespace, strips inline markdown, transliterates common accents, falls back to "section"; heading blocks gain `slug` with old fields intact; rendered heading ids equal the TOC slugs and in-page `#slug` hrefs resolve; tables wrap in a horizontally scrollable container.
+- Cross-refs: `./markdownParse` (extractToc/parseMarkdown/slugifyHeading), `./markdown`; complements `adoptionProgramme.test.tsx`.
+- Observations: none.
 
 ---
 
@@ -162,6 +169,13 @@ plus untracked redesign files. Read from the working tree, branch
 - Contracts/invariants: wheel at 36 °C (above battery tier, below wheel crit) → `text-mcc-nominal`; above `critC` → `text-mcc-critical`; current just over trip (and below `THRESHOLDS.rw2Current.critAmps`) → critical; nominal → green; cell-2 at 38 °C (above warn 35, below emergency, below old 40) → ANOMALY on 0x201; nominal → VALID; absent cell-2 → UNVERIFIED + "Telemetry unavailable or invalid — no health verdict."; Data Rate label `Synthetic frame rate: 560 bps`, never `9.600 Mbps`/`2.048 Mbps` even at `rf.downlinkDataRateKbps=9600`.
 - Cross-refs: `@shared/fodThresholds`, `sim/physicsEngine.THRESHOLDS`, `types/satellite`.
 - Observations: `:290` asserts the trip constant is below the engine critical band — the panel turns red at 0.6 A while the engine calls critical only at `rw2Current.critAmps`; deliberate "trip vs critical" semantics but two surfaces can disagree in the band between them.
+
+### src/web/src/components/ccsds/CCSDSPacketInspectorModal.g2.test.tsx (693 lines) [untracked]
+- Purpose: G2 profile packet table — with a profile active the inspector draws frames from the profile's APID map instead of the bundled fallback, which the colocated suites pin byte-identical (28-octet frames, type bit 0, secHdr flag 1) and which run unmodified.
+- Key exports/symbols: fixture profile compiled through the REAL `compileSpacecraftProfile` + `setActiveProfile` (schema and inspector cannot silently disagree), complete SatelliteState literals (no `as unknown as`); describes `G2 inspector — profile packets: none…`, `ancillary arithmetic…`, `telecommand type bit + honesty label`, `prototype-named and bundled-name packets…`, `profile swap reconciles selection`, `synthetic frame rate…`, `filter options generated from the resolved table`.
+- Contracts/invariants: `none` secondary header → secHdrFlag 0, 22-octet frame that decodes to itself; `both` = 6 timecode octets + ancillaryOctets (ancillary-only carries secHdrLen = ancillaryOctets); at-max ancillary frames at exactly 0xFFFF with no length-field mask (incl. ancillary-only 65522); TC type bit from the entry with honest SPP-only/telemetry-only labelling — never "telemetry-only" for a TC table (shown packet, empty detail text), suffix withheld when the shown packet is TM; prototype-named packets (`constructor`, `__proto__`, `toString`) render PAYLOAD/UNVERIFIED without crashing and a bundled-name reuse gets no borrowed verdict arm; profile swap resets a stranded filter APID, drops stale packets, clears the active packet; synthetic rate derives from the generated packet (440 bps for the 22-octet none frame, labelled latest-packet not mixed-stream); filter options are the profile names, falling back to the bundled seven with no packets block.
+- Cross-refs: `CCSDSPacketInspectorModal`, `ccsdsFrameRules.crc16Ccitt`, `data/spacecraftProfile`, `data/channelResolver`. House rule: ZERO jest-dom matchers.
+- Observations: Math.random call 1 selects the APID (pinned roll order) — deliberate coupling to the generator, brittle to generator changes.
 
 ---
 
@@ -285,6 +299,22 @@ plus untracked redesign files. Read from the working tree, branch
 
 ---
 
+### src/web/src/components/firstDrill/FirstDrillHint.tsx (71 lines) [tracked]
+- Purpose: plain-language coach-mark for the first sample drill — "This is the injected fault", watch for the telemetry change, then open the alarm and work the checklist; console-gated so it never renders over the landing/adopt front door.
+- Key exports/symbols: `FirstDrillHint` (`visible`, `onDismiss`), `FirstDrillHintProps`; section `aria-label="First-drill hint"` with `data-testid="first-drill-hint"`; dismiss button `aria-label="Dismiss first-drill hint"`.
+- Contracts/invariants (header contract): CONTROLLED props — App owns `visible` (`isConsoleView(viewMode) && Boolean(activeScenario) && !dismissed`; truthiness alone would show it on landing because activeScenario defaults to the library's first scenario); the component also hides itself after a dismiss click so direct mounts (tests, previews) behave the same without a parent re-render; dismissal state lives here and in App only — never in twinStore, no persistence key invented (a reload may re-show it: honest session-scoped behaviour); copy carries NO numeric thresholds (the numbers live in the 01_ADCS-RW-001.yaml pack and would silently go stale here).
+- Cross-refs: App visibility seam; pinned by `FirstDrillHint.test.tsx`.
+- Observations: none.
+
+### src/web/src/components/firstDrill/FirstDrillHint.test.tsx (114 lines) [tracked]
+- Purpose: drill-entry + hint behaviour — one "Run a sample drill" action loads SCN-ADCS-01; the hint renders plain-language guidance naming the next action and dismisses honestly.
+- Key exports/symbols: renders the real `LandingView` read-only for the entry contract plus `FirstDrillHint` directly; describes `drill entry loads SCN-ADCS-01 with fault injectable by one action`, `FirstDrillHint`.
+- Contracts/invariants: the click calls `onStartSampleDrill` exactly once with `objectContaining({id: 'SCN-ADCS-01'})` (non-vacuous: landing corpus >200 chars asserted first and not-called before the click); SCN-ADCS-01 exists in SCENARIO_LIBRARY with code `ADCS-RW-001` and `resolveScenarioFault` returns no problem; hint names the checklist/alarm as the next action; dismiss click → `onDismiss` called and guidance gone; `visible=false` renders nothing (every "gone" paired with a "was present" control).
+- Cross-refs: `landing/LandingView`, `scenarios/scenarioLibrary`, `scenarios/faultRouting`.
+- Observations: asserted copy is written out as literal fixtures so a component copy change goes red here — deliberate duplication, per house test style.
+
+---
+
 ### src/web/src/components/fod/FlightOpsRulebookModal.tsx (245 lines) [modified]
 - Purpose: the FOD flight-operations rulebook — nine malfunction decision rules (ADCS/EPS/PROP/THERMAL/COMMS) with trigger conditions, FDIR actions and consequences, filterable by subsystem and searchable by title/ID/trigger.
 - Key exports/symbols: `FlightOpsRulebookModal` (`onClose`). Internal `rules` array (FOD-ADCS-01/02, EPS-01/02, PROP-01, THERMAL-01/02, COMMS-01/02); `EPS_CELL = FOD_THRESHOLDS.eps.batteryCell`. Testids: `rulebook-provenance`, `rulebook-subtitle`, `rulebook-card`, `rulebook-disclaimer`, `rulebook-validation`. Filter group `aria-label="Filter by subsystem"` with `aria-label="Filter by <SUBSYS> subsystem"` + `aria-pressed`; search `aria-label="Search malfunction rules by title, ID, or trigger"`; close `aria-label="Close flight operations rulebook"`.
@@ -370,12 +400,19 @@ plus untracked redesign files. Read from the working tree, branch
 - Cross-refs: `./viewRouting.LANDING_PILOT_HASH`, `lucide-react`.
 - Observations: `:39` `className="... focus-visible:-outline-offset-2"` — `-outline-offset-2` without an `outline-*` utility; likely a visual no-op. `:18` `mailto:` string manually composed — no `encodeURIComponent` for the address itself (validated regex disallows most URL-unsafe chars; `+` is fine in mailto pathname). Section states "Simulation only. No live spacecraft connection or flight qualification." — good honesty copy.
 
-### src/web/src/components/landing/SpacecraftFilm.tsx (144 lines) [untracked]
+### src/web/src/components/landing/SpacecraftFilm.tsx (171 lines) [modified]
 - Purpose: the hero's decorative spacecraft film — a local 9-second loop (`brief/spacecraft-orbit.mp4`, webp poster + legacy still fallback) that autoplays only when visible, motion is allowed and Save-Data is off, with a Play/Pause control and an "unavailable" status.
-- Key exports/symbols: `SpacecraftFilm`. testid `spacecraft-film`; control `aria-controls={filmId}` with visible "Play animation"/"Pause animation"; status "Video unavailable" (`role="status"`); poster `<img>` `fetchPriority="high"`, empty alt, width 1200/height 800, on error falls back to `spacecraft-plate.webp`; video `muted loop playsInline preload="none" aria-hidden="true"` with `data-has-frame`.
-- Contracts/invariants: no suite in this slice pins SpacecraftFilm directly (LandingView.test doesn't reference `spacecraft-film`) — the behaviours are internal: autoplay gated on `posterReady && intent==='auto' && !unavailable`, IntersectionObserver threshold 0.1, `document.hidden`, `prefers-reduced-motion`, `navigator.connection.saveData`; play() rejection flips intent to pause (leaves a real Play button); unmount pauses and bumps `playAttempt` so a late rejection cannot setIntent.
+- Key exports/symbols: `SpacecraftFilm`. testid `spacecraft-film`; control `aria-controls={filmId}` with visible "Play animation"/"Pause animation"; status "Preview unavailable — the animation could not load" (`role="status"`); poster `<img>` `fetchPriority="high"`, empty alt, width 1200/height 800, on error falls back to `spacecraft-plate.webp`; video `muted loop playsInline preload="none" aria-hidden="true"` with `data-has-frame`.
+- Contracts/invariants: pinned in `SpacecraftFilm.test.tsx` (below) for the failure-honesty paths only — fatal `play()` rejection and `<video>` `error` latch unavailable and drop the control; transient `NotAllowedError`/`AbortError` rejections stay retryable; the happy-path label follows the element's real `play`/`pause`/`ended` events. Still unpinned: the autoplay gate itself (`posterReady && intent==='auto' && !unavailable`, IntersectionObserver threshold 0.1, `document.hidden`, `prefers-reduced-motion`, `navigator.connection.saveData`) — the suite stubs reduced-motion precisely to suppress autoplay (see its entry below); `LandingView.test.tsx` still never queries `spacecraft-film`. Unmount pauses and bumps `playAttempt` so a late rejection cannot setIntent (no suite pins the unmount path).
 - Cross-refs: `public/brief/` assets (reader 23 owns public assets); `lucide-react`.
-- Observations: **untested** — no colocated suite and no mention in `LandingView.test.tsx`, so the entire autoplay/IO/error logic is unpinned; a redesign could break reduced-motion honouring silently. `:4-7` paths are hardcoded `brief/spacecraft-orbit.mp4` etc., which must exist in `public/brief/`. `:57-66` `play()` sets `video.src = FILM` only when no `src`; on `onError` the video is marked unavailable but the poster `<img>` remains visible — acceptable. `:140` "9-second loop" caption is a hardcoded claim about the asset's duration — drifts if the file is replaced.
+- Observations: partly tested since the original snapshot — the colocated `SpacecraftFilm.test.tsx` (below) now pins the failure-honesty paths, but autoplay/IO/Save-Data gating and the poster fallback chain remain unpinned, so a redesign could still break reduced-motion honouring silently; no mention in `LandingView.test.tsx` (still accurate). `:11-13` paths are hardcoded `brief/spacecraft-orbit.mp4` etc., which must exist in `public/brief/`. `:64-87` `play()` sets `video.src = FILM` only when no `src`; on `onError` the video is marked unavailable but the poster `<img>` remains visible — acceptable. `:167` "9-second loop" caption is a hardcoded claim about the asset's duration — drifts if the file is replaced.
+
+### src/web/src/components/landing/SpacecraftFilm.test.tsx (197 lines) [untracked]
+- Purpose: "must fail honestly" suite for the hero film — a fatal play() rejection or error event surfaces the unavailable state; transient rejections stay retryable; the happy-path label follows the element's real events.
+- Key exports/symbols: `stubReducedMotion()`, `stubPlayRejects(name)`, `stubPlayResolves()`; describe `SpacecraftFilm failure honesty`.
+- Contracts/invariants: NotSupportedError → "Preview unavailable" copy + status "could not load" and the live Play/Pause control is DROPPED (terminal for the instance — not merely relabelled); NotAllowedError/AbortError (it.each) → no unavailable latch, Play control retained, a later press succeeds (play called twice; the `play` event flips the label to "Pause animation"); video `error` event → unavailable + controls dropped; successful play → no unavailable state, label derives from play/pause element events (incl. the synthetic `ended` branch — inert under `loop`, unit-only pin); every negative is paired with a rendered-film/control non-vacuity control; autoplay kept out of the visitor-press cases by stubbing reduced-motion (autoplay requires `matches === false`).
+- Cross-refs: `./SpacecraftFilm`; mirrors the LandingView.test.tsx house style (no jest-dom matchers, plain textContent/null assertions).
+- Observations: jsdom lacks HTMLMediaElement.play()/pause() so per-test prototype stubs are required (the error-event case needs none); autoplay/IntersectionObserver/Save-Data gating itself stays unpinned — these tests stub reduced-motion precisely to suppress autoplay.
 
 ### src/web/src/components/landing/FaultRehearsalPreview.tsx (243 lines) [modified]
 - Purpose: the landing's interactive drill preview — three fixed sample telemetry presets (RW-2, EPS bus, star tracker) walked through nominal → faulted → recovered via one button, plus a fixed worked AAR example below.
@@ -500,6 +537,20 @@ plus untracked redesign files. Read from the working tree, branch
 - Contracts/invariants: every item in the component entry; house rule ZERO jest-dom matchers; `TelemetryRingBuffer` deliberately real (K4-18 constructs it).
 - Cross-refs: `MLAnomalyMonitorModal`, `layout/Modal`, `utils/telemetryRingBuffer`, `data/mlTrainedModelsMetadata.json`.
 - Observations: `:278` fixture `thermalNodes` repeats `node('OBC', 24)` three times — harmless for the vectors but a sloppy fixture (duplicate ids). `:601` another top-level `it` outside a describe (the D-43 pin). `:924-958` documents a previously-vacuous `every()` assertion and replaces it with `children.length === 0` — good pattern. `:659` dynamic mid-file `import mlTrainedModelsMetadata` — module-level import hoisted anyway, fine.
+
+### src/web/src/components/ml/eventAwareScoring.ts (609 lines) [untracked]
+- Purpose: event-aware scoring for the live ML anomaly monitor (display layer only) — per-event detection, the nominal false-alarm tax, chance-normalized coverage, and precision-weighted F0.5; adapted from ESA-ADB event concepts (Kotowski et al., arXiv:2406.17826; Huet affiliation/gaming critique, arXiv:2206.13167) and explicitly NOT the organizer formula or leaderboard-comparable.
+- Key exports/symbols: `AlarmSample`, `ContiguousEvent`, `WATCH_HISTORY_CAP` = 9000 (~1 h at the 400 ms beat), `groupContiguousEvents`/`groupAlarmEvents` (gapMergeTicks default 3, measured in tick numbers), `rangesOverlap`, `FAULT_SUBSYSTEMS`/`faultCoversSubsystem`, `aggregateNormalizedScore`, `effectiveEventQualityF05`/`aggregateEventQualityF05`, `EventAwareScore`, `f05Score`, `chanceCoverage`, `normalizeCoverage`, `scoreAlarmHistory(samples, {gapMergeTicks?, tickPeriodSec?})`.
+- Contracts/invariants: a true event counts detected only when an alarm tick falls INSIDE it (pre-event alarming and gap-merged span-crossing earn none); false alarms are alarm events with no actually-alarmed sample inside any true event, per nominal hour, with nominalAlarmRate alongside so dense spam fused into one event cannot hide; normalized = clamp((coverage − duty)/(1 − duty)) with duty 1 defined as 0, null (absent, never 0) until a true event is observed; coverage normalization alone honestly saturates at 1 for partial spammers — hence the headline eventQualityF05 (tickPrecision × distance-shaped affiliationRecall, β=0.5), always beside its tax; a faulted-but-silent subsystem contributes effective F0.5 = 0 to the headline mean while its per-subsystem score stays null; unknown tick discontinuities split events conservatively (skipped beats deliberately fuse — compensated by disclosure, pinned).
+- Cross-refs: consumed by `MLAnomalyMonitorModal` (existing verdicts + caller-supplied `faultActive` ground truth; no model changes); pinned by `eventAwareScoring.test.ts`.
+- Observations: scoreAlarmHistory rescans samples per event (fine at the 9,000 cap; would need indexing if the cap grows); the header's not-ESA-ADB-comparable framing is load-bearing copy for any UI labelling of these numbers.
+
+### src/web/src/components/ml/eventAwareScoring.test.ts (433 lines) [untracked]
+- Purpose: pins the anti-spam claim — the SAME synthetic fault run (ticks 40–49) built as precise / always-alarm / sparse+dense partial spam must score the spammers worse on the honest pair, never better.
+- Key exports/symbols: `run(alarmed)` builder; precise/alwaysSpam/sparseSpam/denseSpam/silent/lateOnly/preEventOnly/nominalOnlyNoFault fixtures; imports grouping, normalization and score functions + `WATCH_HISTORY_CAP`.
+- Contracts/invariants: grouping (contiguous true run 40–49 as one event; gap-merge ≤3 splits beyond it; absent tick and large tick-number jump split); detection-inside (alarmed@0 / fault-only@50 / alarmed@100 → missed + two false events; span-crossing earns no credit); silent-with-fault effective F0.5 = 0 and headline (1+0)/2 = 0.50 — absent only when NO subsystem has a true event; precise = 1 detected, normalized 1, F0.5 1, zero nominal tax vs always-alarm normalized 0 / F0.5 ≈0.12 / nominal rate 1, sparse-spam normalized 1 (pinned honest limit) taxed by F0.5 + false events, dense-spam fused count hidden but nominal rate exposes it, pairwise gate that spammers never outscore precise on F0.5; late-only partial credit with positive lead; pre-event-only no credit; no-true-event figures null not 0; empty history absent not perfect; cap exactly 9,000. House rule: ZERO jest-dom matchers.
+- Cross-refs: `./eventAwareScoring`.
+- Observations: the honest-limit test is a deliberate tripwire — if normalized coverage alone ever separates partial spammers it goes red and the module header must be revisited.
 
 ---
 
@@ -648,6 +699,13 @@ plus untracked redesign files. Read from the working tree, branch
 - Cross-refs: `ScenarioAuthoringModal`, mocked modules; imports `FlightTestTimeoutError` from the mocked module.
 - Observations: `:239` asserts the plural-less string "1 steps reachable" — the component interpolates `${report.steps.length}` without pluralisation; the test pins the grammar bug as-is (a redesign should be careful not to "fix" it without updating the test).
 
+### src/web/src/components/scenarios/ScenarioAuthoringModal.templates.test.tsx (186 lines) [untracked]
+- Purpose: guided first-run "Start from a template" row — every SCENARIO_TEMPLATES starter must be a valid canonical pack through the REAL loader, with pristine/dirty-editor click semantics.
+- Key exports/symbols: mocks at module boundaries only (toast, scenarioPackService, twinStore, packFlightTest) — the real modal, loader and fault routing run; `PASSING_REPORT` fixture mirroring the modal's initial document.
+- Contracts/invariants: all three templates (minimal drill, battery fault, attitude drift) pass `validateScenarioAgainstSchema` AND `compileScenario` with EMPTY loaderDiagnostics (a warning-only diagnostic still compiles, so non-null alone is not enough); pristine-editor click loads immediately (no arm); dirty-editor click only arms ("Click again to replace editor") — editor untouched after the first click, replaced after the second, and a further edit disarms the arm; editing after loading marks any flight-test verdict stale (pre-existing W59 behaviour re-verified).
+- Cross-refs: `ScenarioAuthoringModal` + `SCENARIO_TEMPLATES`, `scenarios/loader`, `sim/packFlightTest`.
+- Observations: `void showToast/publishMock/refreshMock` retain-mock no-ops (:54-56) — unnecessary under hoisted vi.mock, harmless.
+
 ---
 
 ### src/web/src/components/spaceweather/SpaceWeatherHUDModal.tsx (285 lines) [modified]
@@ -721,14 +779,14 @@ plus untracked redesign files. Read from the working tree, branch
 - Cross-refs: `MissionTheaterModal`, mocked `recharts`/`socketService`/`@shared/missionJournal`.
 - Observations: `:217` raw object with `t: NaN` bypasses JSON — documented as deliberate. The stand-in must track the component's dataKey names.
 
----
+### src/web/src/components/theater/MissionTheaterModal.seqOrder.test.tsx (251 lines) [untracked]
+- Purpose: wall-clock ordering hazard pin — Mission Theater must cut and anchor by gateway `seq`, never by `ts`/`wallClockMs` (hashed payload fields with no monotonicity guarantee under an NTP/manual clock step-back).
+- Key exports/symbols: hoisted verifier mocks (ok:true — verification not under test), fetch stub, recharts stand-in rendering each ReferenceLine's kind label + x anchor as data attributes; describes `stepped-back gateway clock · "up to now" is the seq prefix`, `…marker anchors follow seq, not wall time`, `mono-clock control…`.
+- Contracts/invariants: fixture steps the gateway clock back 1600 ms between seq 6 and 7 while mission time keeps increasing; scrubbing to a pre-step mirror shows exactly events with seq ≤ that mirror (no future-seq leak) and scrubbing past the step never makes shown markers vanish; a post-step event anchors at the first mirror with seq ≥ its own (clamped to first/last outside the window); the mono-clock control reproduces the previous wall-time behaviour, proving the pins discriminate the hazard rather than a broken harness. House rule: ZERO jest-dom matchers.
+- Cross-refs: `MissionTheaterModal`, `@shared/missionJournal` (mocked, chartIntegrity pattern), `socketService` room stub.
+- Observations: both pre-fix sites (eventsUpToNow upper-bound search, anchorIndex binary search over wallClockMs) broke under a stepped-back clock while the chain still verified — wall time remains display-only.
 
-### src/web/src/components/ui/ConsoleButton.tsx (52 lines) [modified]
-- Purpose: the shared small-console button primitive — token-derived styles, `sm`/`md` heights, and a pressed/selected visual state that mirrors into `aria-pressed`.
-- Key exports/symbols: `ConsoleButton` (`React.ButtonHTMLAttributes<HTMLButtonElement>` + `active?: boolean` + `size?: 'sm'|'md'`), default export. `type` defaults to `'button'`. Class composition via `cn`.
-- Contracts/invariants (pinned in `uiPrimitives.test.tsx`): renders a real `<button>`; default `type="button"` (override allowed); `active` mirrors into `aria-pressed="true"`, absent when off; a caller-supplied `aria-pressed` (true or false) always wins; disabled does not fire onClick; disabled styling classes present; arbitrary props forwarded; className merged last with base `od-control font-sans` retained; `sm` uses `min-h-8 text-[13px]`, `md` `min-h-10 text-sm`; `active` never leaks to the DOM.
-- Cross-refs: `lib/cn`. Suite says "no current consumer (grep: zero call sites)" — a primitive pinned ahead of adoption.
-- Observations: `:39` `rest['aria-pressed'] ?? (active || undefined)` — spread `{...rest}` at `:48` happens AFTER the explicit `aria-pressed`, so the explicit prop wins; with the caller override already handled at `:39`, the spread order is redundant but harmless.
+---
 
 ### src/web/src/components/ui/SeverityChip.tsx (58 lines) [modified]
 - Purpose: the shared alarm-severity lamp — a compact `EMRG`/`CRIT`/`CAUT` chip with full severity names for assistive tech.
@@ -737,12 +795,12 @@ plus untracked redesign files. Read from the working tree, branch
 - Cross-refs: `lib/cn`. The header says the chip was previously copy-pasted across MasterAlarmPanel, AlarmHistoryModal, VoiceLoop, GoNoGoPoll, CommandConsole.
 - Observations: `:45` uses `title` for the full name plus `sr-only` — duplicated name surfaces (tooltip and SR) but fine. `:19-24` module-private class map; consumers who needed only classes cannot import it (the header says the map "and the label map are exported" — the code does NOT export either; stale header).
 
-### src/web/src/components/ui/uiPrimitives.test.tsx (179 lines) [modified]
-- Purpose: W59 regression suite pinning the defaults of the two shared primitives (blast radius = whole console).
-- Key exports/symbols: describes `ui/ConsoleButton — defaults that every caller inherits`, `ui/SeverityChip — accessible by default`.
-- Contracts/invariants: as listed for both components above.
-- Cross-refs: `ConsoleButton`, `SeverityChip`.
-- Observations: `:148-152` inside the severity loop uses `render` for each case then `unmount()` — correct; `getByText(label)` after multiple renders would be ambiguous but unmount precedes — fine as written.
+### src/web/src/components/ui/uiPrimitives.test.tsx (65 lines) [modified]
+- Purpose: W59 regression suite pinning the defaults of the shared primitive (blast radius = whole console). `ui/ConsoleButton` was deleted as a zero-consumer primitive (Q10, see the file header) and its pinning tests were deleted with it; `SeverityChip` is now the sole `ui/` primitive.
+- Key exports/symbols: one describe, `ui/SeverityChip — accessible by default` (the former `ui/ConsoleButton — defaults that every caller inherits` describe is gone with the component).
+- Contracts/invariants: as listed for `SeverityChip` above.
+- Cross-refs: `SeverityChip` only. (Deleted: `ConsoleButton` — no file on disk, no `git ls-files` entry; grep-proven zero-consumer per the Q10 header.)
+- Observations: `:32-37` inside the severity loop uses `render` for each case then `unmount()` — correct; `getByText(label)` after multiple renders would be ambiguous but unmount precedes — fine as written.
 
 ---
 
@@ -750,7 +808,7 @@ plus untracked redesign files. Read from the working tree, branch
 
 Ranked most severe first. `path:line` cites the working-tree file.
 
-1. **LandingView's `SpacecraftFilm` autoplay/IO/error logic is entirely untested.** `src/web/src/components/landing/SpacecraftFilm.tsx:23-90` — no colocated suite exists and `LandingView.test.tsx` never queries `data-testid="spacecraft-film"`. Reduced-motion honouring, Save-Data gating, viewport-lazy `play()`, the play-rejection→pause path, and the poster fallback chain are all unpinned; a redesign can silently break motion accessibility with every gate green.
+1. **LandingView's `SpacecraftFilm` autoplay gate is untested; its failure-honesty paths are pinned.** `src/web/src/components/landing/SpacecraftFilm.tsx:38-97` — the colocated `SpacecraftFilm.test.tsx` now pins fatal/transient `play()` rejection, the `<video>` `error` latch, and event-driven Play/Pause labels, but reduced-motion honouring, Save-Data gating, viewport-lazy `play()`, and the poster fallback chain (`:127-138`) remain unpinned (the suite stubs reduced-motion to suppress autoplay); `LandingView.test.tsx` still never queries `data-testid="spacecraft-film"`. A redesign can silently break motion accessibility with every gate green.
 
 2. **`load()` in ScenarioAuthoringModal gates on the debounced validation, not the fresh one.** `src/web/src/components/scenarios/ScenarioAuthoringModal.tsx:189-192` computes `validationNow().compiled` but then checks `!yamlValidation.valid` (the 300 ms-debounced state) — a just-typed valid edit is refused, and the error toast quotes the stale `yamlValidation.error` rather than the fresh one.
 

@@ -2,8 +2,32 @@ cmake_minimum_required(VERSION 3.16)
 project(orbitdeck_twin VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
+# CMAKE_CXX_STANDARD_REQUIRED ON already forces the -std flag; keep it, but do
+# NOT rely on the bare set(...) for editor tooling (see below).
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# LSP / clangd compile database (fixes the false "6 errors" in editors):
+# Without compile_commands.json, clangd (the C++ LSP) falls back to its
+# generic command: -std=c++14, no -DORBITDECK_TWIN_EXPORTS, MSVC target.
+# That reproduces 11 errors on orbitdeck_twin_model.cpp alone:
+#   1x `no member named 'clamp' in namespace 'std'` (line 235; std::clamp is
+#      C++17, the fallback parses as C++14), and
+#   10x `dllimport cannot be applied to non-inline function definition`
+#      (lines 357-401; without ORBITDECK_TWIN_EXPORTS the header declares the
+#      facade dllimport, which is illegal on the definitions in the .cpp).
+# The code itself is correct — g++ -std=gnu++17 -DORBITDECK_TWIN_EXPORTS and
+# clang++ -std=c++17 -DORBITDECK_TWIN_EXPORTS both parse clean. Exporting the
+# compilation database makes clangd/clang-tidy use the real flags (C++17,
+# -DORBITDECK_TWIN_EXPORTS for the library TU, -I<source dir>) so the
+# diagnostics disappear without touching production code or behaviour.
+# Only enable when this project is the top level (subproject consumers keep
+# their own setting). A .clangd fallback (CompileFlags) in this directory
+# covers the no-build-tree case with the same flags.
+if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME)
+  set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
+      "Export compile_commands.json for clangd/clang-tidy (LSP)" FORCE)
+endif()
 
 # I5: Compiled twin fallback — builds when MATLAB Production Server not available
 # Target: liborbitdeck_twin.so (Linux) / orbitdeck_twin.dll (Windows)

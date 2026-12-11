@@ -110,6 +110,183 @@ describe('WEB-B17 (c): probe contract + worker input gate', () => {
     expect(MODEL_URL_PATTERN.test('/models/onnx/a b.onnx')).toBe(false);
   });
 
+  it('accepts root-absolute and multi-segment deploy prefixes, and refuses everything else', () => {
+    // The service resolves `${BASE_URL}models/onnx/<file>` against
+    // document.baseURI and hands over the root-absolute pathname, so the
+    // worker gate accepts '/models/onnx/...' at the root and ANY mount
+    // depth — '/demo/...', '/a/b/...', HF Spaces '/spaces/<user>/<space>/...'.
+    // A relative './models/onnx/...' is deliberately refused: resolved
+    // inside the worker it would land under the worker chunk's assets/
+    // directory (dist/assets/mlInference.worker-*.js), not the models path.
+    expect(isExpectedModelUrl('/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/demo/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/demo/models/onnx/detector_sensor_solar.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/a/b/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/spaces/alice/orbitdeck/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('./models/onnx/detector_adcs.onnx')).toBe(false);
+    // Traversal / nesting / doubling must stay refused under every prefix.
+    expect(isExpectedModelUrl('/demo/models/onnx/../../secret.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/a/b/models/onnx/../../secret.onnx')).toBe(false);
+    expect(isExpectedModelUrl('//models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/demo//models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/a//b/models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/./models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/%2e%2e/models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('/models/onnx/.detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('../models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(isExpectedModelUrl('models/onnx/detector_adcs.onnx')).toBe(false);
+    // The second gate half (feature width) is prefix-agnostic.
+    expect(() => assertInferenceInput('/demo/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
+    expect(() => assertInferenceInput('/a/b/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
+    expect(() => assertInferenceInput('./models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).toThrow(/model URL/i);
+  });
+
+  it('refuses backslash, query and fragment smuggling in a mount segment (paths the old class admitted)', () => {
+    // Pre-fix the segment class was `[^/%\s]`, which ADMITS `\`, `?` and `#`:
+    // `/\evil.com/models/onnx/x.onnx` passed and `new URL(that, workerUrl)`
+    // resolved CROSS-ORIGIN (WHATWG URL treats `\` as `/` in special schemes),
+    // so the worker would fetch an attacker ONNX. `?`/`#` truncated the tail
+    // the same way (`/a?b/models/onnx/…` resolves with `b/models/…` as query).
+    const evil = [
+      '/\\evil.com/models/onnx/x.onnx',
+      '/a?b/models/onnx/x.onnx',
+      '/a#b/models/onnx/x.onnx',
+      '/a\\b/models/onnx/x.onnx',
+      '/\\evil.com/models/onnx/detector_adcs.onnx',
+      '/demo\\models/onnx/detector_adcs.onnx',
+    ];
+    for (const u of evil) {
+      expect(MODEL_URL_PATTERN.test(u), u).toBe(false);
+      expect(isExpectedModelUrl(u), u).toBe(false);
+    }
+    // Proof the hazard is real (so the refusal above is not vacuous): the
+    // backslash spelling really did resolve off-origin pre-fix.
+    expect(new URL('/\\evil.com/models/onnx/x.onnx', 'http://localhost/assets/w.js').origin)
+      .toBe('http://evil.com');
+    // Legit mounts keep passing — including dotted and scoped segments.
+    for (const u of [
+      '/demo/models/onnx/detector_adcs.onnx',
+      '/a/b/models/onnx/detector_adcs.onnx',
+      '/spaces/u/s/models/onnx/detector_adcs.onnx',
+      '/my.app/models/onnx/detector_adcs.onnx',
+      '/@scope/models/onnx/detector_adcs.onnx',
+    ]) {
+      expect(isExpectedModelUrl(u), u).toBe(true);
+    }
+    expect(() => assertInferenceInput('/\\evil.com/models/onnx/x.onnx', new Float32Array(MAX_FEATURES)))
+      .toThrow(/model URL/i);
+  });
+
+  it('accepts percent-encoded mount segments end-to-end, and refuses encoded separators / malformed escapes', () => {
+    // The service hands over `new URL(...).pathname`, which is
+    // PERCENT-ENCODED: a mount segment with a non-ASCII or space character
+    // arrives as `/caf%C3%A9/…` / `/my%20app/…`. Pre-fix the `%` exclusion
+    // refused those wholesale → silent z-score fallback under such a mount.
+    for (const u of [
+      '/caf%C3%A9/models/onnx/detector_adcs.onnx',
+      '/my%20app/models/onnx/detector_adcs.onnx',
+      '/caf%C3%A9/demo/models/onnx/detector_adcs.onnx',
+    ]) {
+      expect(isExpectedModelUrl(u), u).toBe(true);
+    }
+    // The gate is a VALIDATOR: encoded separators, encoded dot segments,
+    // double-encoding and malformed escapes REFUSE, never throw.
+    for (const u of [
+      '/a%2fb/models/onnx/detector_adcs.onnx',
+      '/a%5cb/models/onnx/detector_adcs.onnx',
+      '/%2e%2e/models/onnx/detector_adcs.onnx',
+      '/a%252fb/models/onnx/detector_adcs.onnx',
+      '/caf%zz/models/onnx/detector_adcs.onnx',
+      '/caf%/models/onnx/detector_adcs.onnx',
+      '/caf%C3/models/onnx/detector_adcs.onnx',
+      '/a%3fb/models/onnx/detector_adcs.onnx',
+      '/a%23b/models/onnx/detector_adcs.onnx',
+    ]) {
+      expect(() => isExpectedModelUrl(u), u).not.toThrow();
+      expect(isExpectedModelUrl(u), u).toBe(false);
+    }
+    // The raw exported pattern still refuses every `%` segment (existing
+    // test style pins against the constant); acceptance lives in the gate.
+    expect(MODEL_URL_PATTERN.test('/caf%C3%A9/models/onnx/detector_adcs.onnx')).toBe(false);
+    expect(() => assertInferenceInput('/caf%C3%A9/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
+    expect(() => assertInferenceInput('/my%20app/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
+    expect(() => assertInferenceInput('/a%2fb/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES)))
+      .toThrow(/model URL/i);
+  });
+
+  it('refuses encoded C0 controls and Unicode whitespace in a mount segment (decoded-space-only contract)', () => {
+    // DECODED_SEGMENT_PATTERN admitted everything except \t\n\v\f\r + /%\\?#,
+    // so %00 (NUL), %1F, %7F (DEL), %C2%85 (NEL), %C2%A0 (NBSP) and %E2%80%A8
+    // (LINE SEPARATOR) decoded-segment-passed while their LITERAL spellings
+    // were refused by plain \s — breaking decode equivalence and the stated
+    // "whitespace OTHER than the space refused" contract. Same-origin, no
+    // smuggle: this is contract honesty + loud refusal, not a breach fix.
+    const refused = [
+      '/a%00b/models/onnx/detector_adcs.onnx', // NUL
+      '/a%1fb/models/onnx/detector_adcs.onnx', // C0 US
+      '/a%7fb/models/onnx/detector_adcs.onnx', // DEL
+      '/a%C2%85b/models/onnx/detector_adcs.onnx', // NEL U+0085
+      '/a%C2%A0b/models/onnx/detector_adcs.onnx', // NBSP U+00A0
+      '/a%E2%80%A8b/models/onnx/detector_adcs.onnx', // LINE SEPARATOR U+2028
+      '/a%E2%80%A9b/models/onnx/detector_adcs.onnx', // PARAGRAPH SEPARATOR U+2029
+      '/a%E1%9A%80b/models/onnx/detector_adcs.onnx', // OGHAM SPACE MARK U+1680
+      '/a%E2%80%80b/models/onnx/detector_adcs.onnx', // EN QUAD U+2000
+      '/a%E2%80%AFb/models/onnx/detector_adcs.onnx', // NARROW NBSP U+202F
+      '/a%E2%81%9Fb/models/onnx/detector_adcs.onnx', // MEDIUM MATH SPACE U+205F
+      '/a%E3%80%80b/models/onnx/detector_adcs.onnx', // IDEOGRAPHIC SPACE U+3000
+      '/a%EF%BB%BFb/models/onnx/detector_adcs.onnx', // BOM/ZWNBSP U+FEFF
+      '/a%09b/models/onnx/detector_adcs.onnx', // TAB (already refused; pin stays)
+    ];
+    for (const u of refused) {
+      expect(() => isExpectedModelUrl(u), u).not.toThrow();
+      expect(isExpectedModelUrl(u), u).toBe(false);
+    }
+    // Decode equivalence: the literal NBSP spelling was ALWAYS refused by
+    // plain \s; its %C2%A0 spelling must refuse too (above). Literal
+    // C0/DEL/NEL spellings are refused by the plain classes too now (next
+    // test) — earlier they passed while their encoded spellings refused.
+    expect(isExpectedModelUrl('/a b/models/onnx/detector_adcs.onnx')).toBe(false);
+    // The one admitted decoded whitespace stays admitted: %20 -> space.
+    expect(isExpectedModelUrl('/my%20app/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(() => assertInferenceInput('/a%C2%A0b/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES)))
+      .toThrow(/model URL/i);
+  });
+
+  it('refuses literal (non-encoded) C0 controls, DEL and NEL in a mount segment (plain classes)', () => {
+    // The plain segment classes excluded `\s` but not the non-whitespace
+    // C0/DEL/NEL characters, so literal \x00/\x1F/\x7F/\u0085 passed
+    // MODEL_URL_PATTERN and the non-% branch of isExpectedModelUrl while
+    // their percent-encoded spellings (%00/%1F/%7F/%C2%85, pinned above)
+    // refused — decode equivalence broken exactly as the decoded half was
+    // fixed. Production-unreachable (the sole producer hands over
+    // URL.pathname, which percent-encodes these), but the validator must
+    // not admit what it refuses encoded. Both classes are pinned, and the
+    // gate stays never-throw for every literal spelling.
+    const refused = [
+      '/a\x00b/models/onnx/detector_adcs.onnx', // NUL
+      '/a\x1fb/models/onnx/detector_adcs.onnx', // C0 US
+      '/a\x7fb/models/onnx/detector_adcs.onnx', // DEL
+      '/a\u0085b/models/onnx/detector_adcs.onnx', // NEL U+0085
+      '/a b/models/onnx/detector_adcs.onnx', // NBSP U+00A0 (already refused by \s; pin stays)
+      '/a\x00b/demo/models/onnx/detector_adcs.onnx', // control in a deeper prefix segment
+    ];
+    for (const u of refused) {
+      expect(() => isExpectedModelUrl(u), u).not.toThrow();
+      expect(isExpectedModelUrl(u), u).toBe(false);
+      expect(MODEL_URL_PATTERN.test(u), u).toBe(false);
+    }
+    // Accepted corpus unaffected: café / %C3%A9 / %41 / %20 all still pass —
+    // including the literal café spelling via MODEL_URL_PATTERN, which a
+    // blanket non-ASCII ban would have broken.
+    expect(isExpectedModelUrl('/café/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(MODEL_URL_PATTERN.test('/café/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/caf%C3%A9/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/a%41b/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(isExpectedModelUrl('/my%20app/models/onnx/detector_adcs.onnx')).toBe(true);
+    expect(() => assertInferenceInput('/a\x00b/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES)))
+      .toThrow(/model URL/i);
+  });
+
   it('a wrong-width feature vector is refused before it reaches ORT', () => {
     expect(() => assertInferenceInput('/models/onnx/detector_adcs.onnx', new Float32Array(MAX_FEATURES))).not.toThrow();
     // The old worker built the tensor from `features.length`, so a 3-element

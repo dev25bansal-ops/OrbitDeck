@@ -72,6 +72,128 @@
         }
       }
     },
-    "success_criteria": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+    "success_criteria": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "exercise": {
+      "type": "object",
+      "description": "Optional exercise-control overlay. Advisory metadata only in v1: approval_status is NOT a run gate. baseline_pin is advisory — the runtime scenarioSourceHash always wins. Unknown keys inside the block are permitted (the document schema is additionalProperties:true); the runtime rules (approval_status enum, exercise_id === scenario_id, objective test_case_refs ⊆ step ids, witnessed_proof/marker_evidence steps ⊆ step ids (NOT freeform labels), anomaly inject_ref resolving to inject.fault_type, criterion_ref ∈ success_criteria, rubric scale === 5 and acceptable_min >= unacceptable_below) are enforced by exerciseErrors in src/shared/scenarioSchema.ts.",
+      "required": ["exercise_id", "approval_status"],
+      "properties": {
+        "exercise_id": { "type": "string" },
+        "approved_by": { "type": "string", "minLength": 1 },
+        "approval_status": { "enum": ["draft", "approved", "suspended"] },
+        "authority": {
+          "type": "object",
+          "properties": {
+            "exercise_director": { "type": "string" },
+            "command_chain": { "type": "array", "items": { "type": "string" } },
+            "abort_authority": { "type": "string" },
+            "abort_conditions": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "description": { "type": "string" }
+            }
+          }
+        },
+        "objectives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "statement"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "statement": { "type": "string", "minLength": 1 },
+              "test_case_refs": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "anomalies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["inject_ref"],
+            "properties": {
+              "inject_ref": { "type": "string", "minLength": 1 },
+              "inject_authority": { "type": "string" }
+            }
+          }
+        },
+        "success_criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["criterion_ref"],
+            "properties": {
+              "criterion_ref": { "type": "string" },
+              "witnessed_proof": {
+                "type": "object",
+                "properties": {
+                  "steps": { "type": "array", "items": { "type": "string" } },
+                  "telemetry": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["parameter"],
+                      "properties": {
+                        "parameter": { "type": "string", "minLength": 1 },
+                        "op": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                        "value": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "rerun_rule": { "type": "string" }
+            }
+          }
+        },
+        "baseline_pin": {
+          "type": "object",
+          "properties": {
+            "derived": { "enum": ["scenarioSourceHash"] }
+          }
+        },
+        "simulation_limitations": { "type": "array", "items": { "type": "string" } },
+        "rubric": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["scale", "acceptable_min", "unacceptable_below"],
+            "properties": {
+              "element": { "type": "string" },
+              "marker_evidence": {
+                "type": "object",
+                "properties": {
+                  "steps": { "type": "array", "items": { "type": "string" } },
+                  "telemetry": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["parameter"],
+                      "properties": {
+                        "parameter": { "type": "string", "minLength": 1 },
+                        "op": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                        "value": {}
+                      }
+                    }
+                  }
+                }
+              },
+              "scale": { "const": 5 },
+              "acceptable_min": { "type": "number" },
+              "unacceptable_below": { "type": "number" },
+              "explanation_required": { "type": "boolean" },
+              "retest_rule": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
   }
 }

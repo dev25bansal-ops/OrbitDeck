@@ -14,6 +14,7 @@ import {
   isRw2Node,
   isRw3Node,
   isRw4Node,
+  isBeaconNode,
   dishReflectorNodeRank,
   isDishReflectorNode,
   DISH_REFLECTOR_NODE_NAMES,
@@ -40,11 +41,306 @@ import { getThermalColorInto } from '../../src/components/3d/proceduralTextures'
 import { useTelemetryStore, selectXray, type TelemetrySnapshot } from '../../src/state/telemetryStore';
 
 /**
+ * W104 binary contract (strengthened, audit LOW): presence-only checking
+ * (`nodeNames.has(name)`) passed three failure shapes that break the
+ * shipped path silently — (1) a Blender export duplicating a name such as
+ * BUS (`prepareGltfScene`'s traversal assignments at
+ * satelliteGltfPipeline.ts:437-451 OVERWRITE, so `busMat` binds whichever
+ * duplicate is traversed LAST and the fault/thermal tint lands on the
+ * wrong mesh), (2) the name kept on a non-mesh/empty node (no material
+ * ever binds), and (3) the name kept on a mesh with no POSITION geometry.
+ * The assertions below pin, per required node: EXACTLY ONE node carries
+ * the name, and that node is renderable. That exact-name census is NOT
+ * enough on its own: `prepareGltfScene` binds several parts through
+ * PREDICATES (regexes / whole-segment tokens), and a shipped sibling that
+ * also matches a predicate overwrites the intended binding last-match-wins.
+ * The predicate-match census in `assertW104ContractNodes` below therefore
+ * counts, per production binding predicate, the nodes that predicate would
+ * bind in each shipped GLB and pins it to exactly the intended node — so
+ * the shipped `LED_BEACON` + `LED_BEACON_COLLAR` pair (TWO `/LED_BEACON/i`
+ * matches, the collar traversed last, flashing the collar while the LED
+ * sphere's material is never written) reds until the beacon binding is the
+ * exact-name `isBeaconNode` imported from production.
+ *
+ * Measured exception: SOLAR_ARRAY_PORT / SOLAR_ARRAY_STARBOARD are group
+ * PIVOTS in both shipped GLBs (`mesh` undefined, 60 children each) and
+ * production discovery binds the pivot node itself, never its material
+ * (satelliteGltfPipeline.ts:353-356), so they are pinned as exactly-one
+ * non-mesh node WITH children. The other ten are mesh nodes with
+ * POSITION primitives in both shipped binaries.
+ *
+ * `requiredContractNodes` is the copy `w104ContractParity.test.ts`
+ * parses out of this file (its regex takes the FIRST assignment of that
+ * name), so keep it a single plain `const … = [ … ];` with exactly the
+ * 12 contract names — a second assignment under the same name would be
+ * invisible to (or hijack) that parity parser.
+ */
+const requiredContractNodes = [
+  'BUS',
+  'RADIATOR',
+  'RW_1',
+  'RW_2',
+  'RW_3',
+  'RW_4',
+  'SOLAR_ARRAY_PORT',
+  'SOLAR_ARRAY_STARBOARD',
+  'ST_1_LENS',
+  'ST_2_LENS',
+  'DISH',
+  'LED_BEACON',
+];
+
+/** Required nodes that are MESH nodes in both shipped GLBs. */
+const meshContractNodes = [
+  'BUS',
+  'RADIATOR',
+  'RW_1',
+  'RW_2',
+  'RW_3',
+  'RW_4',
+  'ST_1_LENS',
+  'ST_2_LENS',
+  'DISH',
+  'LED_BEACON',
+];
+
+/** Required nodes that are group pivots (children, no mesh) in both GLBs. */
+const groupContractNodes = ['SOLAR_ARRAY_PORT', 'SOLAR_ARRAY_STARBOARD'];
+
+/**
+ * Predicate-match census (the LED_BEACON_COLLAR guard): for each production
+ * binding predicate in `prepareGltfScene`, exactly the intended node(s) may
+ * match in a shipped GLB. Predicates are IMPORTED from production where the
+ * module exports them (`isBeaconNode`, `dishReflectorNodeRank`); the rest are
+ * replicated faithfully (marked INLINE) with the production line cited, since
+ * those predicates are inline regexes with no exported function to import.
+ * A sibling shipped node matching a predicate reds here even when the
+ * exact-name census above stays green — `LED_BEACON_COLLAR` matches the old
+ * `/LED_BEACON/i` beacon regex but not the production `isBeaconNode` pin
+ * below, which is exactly the steal this census exists to catch.
+ *
+ * Panel predicates are the genuine multi-match intent (`PANEL_PORT_1..3` /
+ * `PANEL_STARBOARD_1..3` each push one entry), so their census pins the full
+ * intended name set, not a singleton. Everything else is a singleton
+ * last-match-wins binding, so any extra predicate match is a steal.
+ */
+const productionBindingCensus: ReadonlyArray<{
+  label: string;
+  intended: readonly string[];
+  matches: (name: string) => boolean;
+}> = [
+  // INLINE replication of the pivot regexes (satelliteGltfPipeline.ts:353-356
+  // in prepareGltfScene — no exported predicate exists). Pivots bind BEFORE
+  // the isMesh gate, so the census counts ALL nodes, mesh or not.
+  {
+    label: "solarPort pivot: /SOLAR_ARRAY_PORT/i",
+    intended: ['SOLAR_ARRAY_PORT'],
+    matches: (name) => /SOLAR_ARRAY_PORT/i.test(name),
+  },
+  {
+    label: "solarStarboard pivot: /SOLAR_ARRAY_STARBOARD/i",
+    intended: ['SOLAR_ARRAY_STARBOARD'],
+    matches: (name) => /SOLAR_ARRAY_STARBOARD/i.test(name),
+  },
+  // IMPORTED production predicate: dishReflectorNodeRank (whole-segment
+  // preference rank) — the reflector binding keeps only the BEST rank seen,
+  // so the census pins exactly one rank-0 node named DISH; a second
+  // rank>=0 node of any rank would be traversal-order dependent.
+  {
+    label: 'dishMesh reflector: dishReflectorNodeRank(name) === 0',
+    intended: ['DISH'],
+    matches: (name) => dishReflectorNodeRank(name) === 0,
+  },
+  // INLINE replication of the star-tracker lens arms (prepareGltfScene:
+  // `/ST_1_LENS/i.test(name) || name === 'ST_1'`, likewise ST_2) — the
+  // regex-or-exact shape is intentional (a bare ST_1 node is also a lens
+  // carrier); neither shipped GLB carries a bare ST_1/ST_2 node.
+  {
+    label: "st1Mat: /ST_1_LENS/i || name === 'ST_1'",
+    intended: ['ST_1_LENS'],
+    matches: (name) => /ST_1_LENS/i.test(name) || name === 'ST_1',
+  },
+  {
+    label: "st2Mat: /ST_2_LENS/i || name === 'ST_2'",
+    intended: ['ST_2_LENS'],
+    matches: (name) => /ST_2_LENS/i.test(name) || name === 'ST_2',
+  },
+  // IMPORTED production predicate: isBeaconNode — the exact-name pin this
+  // census exists for. NOT a mirror of the old `/LED_BEACON/i` regex.
+  {
+    label: "beaconMat: isBeaconNode (production, exact 'LED_BEACON')",
+    intended: ['LED_BEACON'],
+    matches: isBeaconNode,
+  },
+  // INLINE replication of the anchored panel regexes (prepareGltfScene:
+  // `/PANEL_PORT_[123]$/i`, `/PANEL_STARBOARD_[123]$/i`) — genuine
+  // multi-match intent: each of the three panels per wing pushes one
+  // material, so the census pins the full intended set (3 per wing).
+  {
+    label: "portPanelMats: /PANEL_PORT_[123]$/i (multi-match by design)",
+    intended: ['PANEL_PORT_1', 'PANEL_PORT_2', 'PANEL_PORT_3'],
+    matches: (name) => /PANEL_PORT_[123]$/i.test(name),
+  },
+  {
+    label: "starboardPanelMats: /PANEL_STARBOARD_[123]$/i (multi-match by design)",
+    intended: ['PANEL_STARBOARD_1', 'PANEL_STARBOARD_2', 'PANEL_STARBOARD_3'],
+    matches: (name) => /PANEL_STARBOARD_[123]$/i.test(name),
+  },
+];
+
+function assertProductionBindingCensus(gltf: GlbLike, label: string, onlyLabel?: string): void {
+  const names = (gltf.nodes ?? []).map((n) => n.name ?? '');
+  for (const binding of productionBindingCensus) {
+    if (onlyLabel !== undefined && binding.label !== onlyLabel) continue;
+    const matched = names.filter((name) => binding.matches(name));
+    expect(
+      [...matched].sort(),
+      `${label}: production binding '${binding.label}' must match exactly [${binding.intended.join(', ')}] — ` +
+        `found [${matched.join(', ')}]. A shipped sibling matching this predicate overwrites the intended ` +
+        `binding last-match-wins (the LED_BEACON_COLLAR steal); tighten the production predicate to the ` +
+        `intended node or extend the census intended set deliberately`,
+    ).toEqual([...binding.intended].sort());
+  }
+}
+
+interface GlbNodeLike {
+  name?: string;
+  mesh?: number;
+  children?: number[];
+}
+interface GlbMeshLike {
+  primitives?: Array<{ attributes?: Record<string, number> }>;
+}
+interface GlbLike {
+  nodes?: GlbNodeLike[];
+  meshes?: GlbMeshLike[];
+}
+
+function glbNodesNamed(gltf: GlbLike, name: string): GlbNodeLike[] {
+  return (gltf.nodes ?? []).filter((n) => n.name === name);
+}
+
+function assertExactlyOneMeshNode(gltf: GlbLike, name: string, label: string): void {
+  const matches = glbNodesNamed(gltf, name);
+  expect(
+    matches.length,
+    `${label}: contract node '${name}' must occur EXACTLY ONCE (found ${matches.length}) — duplicates make prepareGltfScene bind the last-traversed node's material`,
+  ).toBe(1);
+  const node = matches[0];
+  expect(
+    typeof node.mesh,
+    `${label}: contract node '${name}' must be a MESH node (no mesh ref — a name on an empty/non-mesh node binds no material)`,
+  ).toBe('number');
+  const primitives = gltf.meshes?.[node.mesh as number]?.primitives ?? [];
+  expect(
+    primitives.some((p) => typeof p.attributes?.POSITION === 'number'),
+    `${label}: contract node '${name}' mesh must carry POSITION geometry`,
+  ).toBe(true);
+}
+
+function assertExactlyOneGroupNode(gltf: GlbLike, name: string, label: string): void {
+  const matches = glbNodesNamed(gltf, name);
+  expect(
+    matches.length,
+    `${label}: contract node '${name}' must occur EXACTLY ONCE (found ${matches.length})`,
+  ).toBe(1);
+  const node = matches[0];
+  expect(
+    typeof node.mesh,
+    `${label}: contract node '${name}' is a solar-array group pivot and must NOT carry a mesh ref`,
+  ).not.toBe('number');
+  expect(
+    node.children?.length ?? 0,
+    `${label}: contract node '${name}' pivot must have children`,
+  ).toBeGreaterThan(0);
+}
+
+function assertW104ContractNodes(gltf: GlbLike, required: readonly string[], label: string): void {
+  // Anti-drift: the mesh/group partition must cover exactly the
+  // parity-parsed required list — a node added to one and not the other
+  // fails here instead of silently escaping the mesh check.
+  expect(
+    [...meshContractNodes, ...groupContractNodes].sort(),
+    `${label}: mesh/group partition must equal the required contract list exactly`,
+  ).toEqual([...required].sort());
+  for (const name of meshContractNodes) assertExactlyOneMeshNode(gltf, name, label);
+  for (const name of groupContractNodes) assertExactlyOneGroupNode(gltf, name, label);
+  // Predicate-match census: exact-name uniqueness above does NOT guard the
+  // regex/predicate bindings in prepareGltfScene — a shipped sibling that
+  // also matches a production predicate (LED_BEACON_COLLAR) reds here.
+  // The synthetic falsification fixture carries only the 12 contract nodes
+  // (no PANEL_* nodes), so when the fixture has no PANEL_* node at all the
+  // census is scoped to the beacon arm ONLY — pivot, dish, ST and panel arms
+  // all skip — exactly the arm the falsification below exercises. The shipped
+  // GLBs carry all six panels and always run the full census, so coverage of
+  // the other arms is intact there; a synthetic-green here proves the beacon
+  // arm only, never the pivot/dish/ST arms.
+  const hasPanelNode = (gltf.nodes ?? []).some((n) => /^PANEL_(PORT|STARBOARD)_[123]$/i.test(n.name ?? ''));
+  assertProductionBindingCensus(
+    gltf,
+    label,
+    hasPanelNode ? undefined : productionBindingCensus.find((b) => b.label.startsWith('beaconMat'))!.label,
+  );
+}
+
+/** Minimal GLB framing (header + one JSON chunk), mirroring the parse in
+ *  the LOD0 contract test below — enough for the falsification fixtures.
+ *  Shipped .glb files are never written. */
+function buildSyntheticGlb(gltfJson: unknown): Buffer {
+  const json = Buffer.from(JSON.stringify(gltfJson), 'utf8');
+  const paddedLen = Math.ceil(json.length / 4) * 4;
+  const jsonChunk = Buffer.alloc(paddedLen, 0x20);
+  json.copy(jsonChunk);
+  const buf = Buffer.alloc(12 + 8 + paddedLen);
+  buf.write('glTF', 0, 'ascii');
+  buf.writeUInt32LE(2, 4);
+  buf.writeUInt32LE(buf.length, 8);
+  buf.writeUInt32LE(paddedLen, 12);
+  buf.write('JSON', 16, 'ascii');
+  jsonChunk.copy(buf, 20);
+  return buf;
+}
+
+function parseGlbJson(buf: Buffer): GlbLike {
+  const jsonLen = buf.readUInt32LE(12);
+  return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as GlbLike;
+}
+
+/**
+ * Synthetic contract GLB: one mesh node per mesh-contract name (mesh i
+ * gets POSITION geometry) plus the two solar pivots. `mutate` applies
+ * the defect under test.
+ */
+function syntheticContractGltf(mutate: (nodes: GlbNodeLike[]) => void): GlbLike {
+  const nodes: GlbNodeLike[] = [
+    ...meshContractNodes.map((name, i) => ({ name, mesh: i })),
+    { name: 'SOLAR_ARRAY_PORT', children: [0] },
+    { name: 'SOLAR_ARRAY_STARBOARD', children: [0] },
+  ];
+  mutate(nodes);
+  return {
+    nodes,
+    meshes: meshContractNodes.map(() => ({ primitives: [{ attributes: { POSITION: 0 } }] })),
+  };
+}
+
+/**
  * W104: the Blender glTF pipeline wires fault shaders and real-time telemetry by NODE NAME.
  * These pin the matching contract — a renamed node in Blender silently loses its fault shader
  * or kinematics, so the matcher's behavior is a product contract, not an implementation detail.
+ *
+ * SCOPE (audit LOW, honest labelling): the `isRw1Node`…`isRw4Node` helpers
+ * pinned below have NO production caller — `prepareGltfScene` discovers
+ * rotors by exact `name === 'RW_<slot>'` (satelliteGltfPipeline.ts:365-368)
+ * then a whole-segment fallback (:369-372), so mutating these regexes goes
+ * red here while the shipped path is unchanged. This suite is therefore a
+ * HELPER-UNIT suite, not a W104-contract suite. The production discovery
+ * behaviour is pinned against `prepareGltfScene` in the A1(b) suite below
+ * ('A1(b) RW exact-name discovery with regex fallback'), and the
+ * divergence pin at the end of this describe proves the two matchers
+ * disagree exactly where production relies on the fallback.
  */
-describe('W104 glTF node-name contract', () => {
+describe('W104 glTF node-name contract (HELPER-UNIT only — production discovery is pinned in the A1(b) suite below)', () => {
   it('matches RW-1 nodes in documented naming variants', () => {
     for (const name of ['RW_1', 'RW1', 'RW-1', 'RW 1', 'RW_1_HOUSING', 'Bus/RW_1']) {
       expect(isRw1Node(name), name).toBe(true);
@@ -82,6 +378,28 @@ describe('W104 glTF node-name contract', () => {
     expect(isRw4Node('RW_2')).toBe(false);
     expect(isRw4Node('RW_3')).toBe(false);
     expect(isRw4Node('RW_40')).toBe(false);
+  });
+
+  it('helpers DIVERGE from production discovery exactly on sub-parts and paths (the false-confidence pin)', () => {
+    // Production discovery (prepareGltfScene → isStatefulRwNode /
+    // isRwFallbackNode, satelliteGltfPipeline.ts:105-118,365-372): exact
+    // `RW_<slot>` wins; otherwise a WHOLE-SEGMENT rotor token
+    // (`Bus/RW_1`, `RW 1`, `RW_1.001`) — suffixed sub-parts never bind.
+    // The raw helpers above match every one of these names. If a future
+    // change makes production use the raw helpers (or vice versa), one
+    // side of this pin fails and forces the scope note above to be
+    // rewritten instead of silently rotting.
+    const divergent = ['RW_1_HOUSING', 'RW_2_FIN', 'RW_1_HUB', 'sat.RW_2_body'];
+    for (const name of divergent) {
+      expect(isRw1Node(name) || isRw2Node(name) || isRw3Node(name) || isRw4Node(name), name).toBe(true);
+      expect(hasPerMeshMaterialState(name), name).toBe(false);
+    }
+    // Both matchers agree on the names production actually binds.
+    for (const name of ['RW_1', 'RW_2', 'RW_3', 'RW_4']) {
+      expect(hasPerMeshMaterialState(name), name).toBe(true);
+    }
+    expect(hasPerMeshMaterialState('Bus/RW_1')).toBe(true);
+    expect(hasPerMeshMaterialState('RW 1')).toBe(true);
   });
 });
 
@@ -162,28 +480,111 @@ describe('W104 glTF binary asset node-contract verification', () => {
 
     const buf = fs.readFileSync(glbPath);
     expect(buf.length).toBeGreaterThan(1000);
-    const jsonLen = buf.readUInt32LE(12);
-    const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
-    const nodeNames = new Set((gltf.nodes || []).map((n: { name?: string }) => n.name));
+    const gltf = parseGlbJson(buf);
 
-    const requiredContractNodes = [
-      'BUS',
-      'RADIATOR',
-      'RW_1',
-      'RW_2',
-      'RW_3',
-      'RW_4',
-      'SOLAR_ARRAY_PORT',
-      'SOLAR_ARRAY_STARBOARD',
-      'ST_1_LENS',
-      'ST_2_LENS',
-      'DISH',
-      'LED_BEACON',
-    ];
+    assertW104ContractNodes(gltf, requiredContractNodes, 'satellite.glb');
+  });
 
-    for (const node of requiredContractNodes) {
-      expect(nodeNames.has(node), `Required contract node '${node}' not found in satellite.glb`).toBe(true);
-    }
+  it('strengthened pins FAIL on synthetic duplicated / non-mesh / empty-mesh contract GLBs (falsification)', () => {
+    // Baseline: the synthetic contract satisfies the strengthened checks
+    // end-to-end (GLB bytes → parse → assertions), so the reds below are
+    // caused by the mutations and nothing else. Honest scoping: on this
+    // synthetic fixture the predicate census inside assertW104ContractNodes
+    // runs the beacon arm ONLY (no PANEL_* node, see the scoping comment
+    // there), so this baseline proves the exactly-one mesh/group checks plus
+    // the beacon arm end-to-end — the pivot/dish/ST/panel arms are proven by
+    // the shipped-GLB full census, not by this fixture.
+    const baselineBuf = buildSyntheticGlb(syntheticContractGltf(() => {}));
+    assertW104ContractNodes(parseGlbJson(baselineBuf), requiredContractNodes, 'synthetic-baseline.glb');
+
+    // (1) Duplicated BUS: presence-only `nodeNames.has('BUS')` passes this,
+    // but prepareGltfScene binds busMat from the LAST traversal match —
+    // exactly-one must RED.
+    const dupBus = parseGlbJson(buildSyntheticGlb(
+      syntheticContractGltf((_nodes) => {
+        // second BUS appended after the pushed nodes, pointing at mesh 0
+      }),
+    ));
+    dupBus.nodes!.push({ name: 'BUS', mesh: 0 });
+    expect(() => assertExactlyOneMeshNode(dupBus, 'BUS', 'synthetic-dup-bus.glb')).toThrow(/EXACTLY ONCE/);
+
+    // (2) BUS kept on a non-mesh node (name present, no mesh ref): the
+    // node binds no material — must RED on the mesh requirement.
+    const nonMeshBus = syntheticContractGltf((nodes) => {
+      delete nodes.find((n) => n.name === 'BUS')!.mesh;
+    });
+    expect(() => assertExactlyOneMeshNode(nonMeshBus, 'BUS', 'synthetic-nonmesh-bus.glb')).toThrow(/MESH node/);
+
+    // (3) BUS mesh with no POSITION primitive must RED.
+    const emptyBus = syntheticContractGltf(() => {});
+    emptyBus.meshes![0] = { primitives: [{ attributes: {} }] };
+    expect(() => assertExactlyOneMeshNode(emptyBus, 'BUS', 'synthetic-empty-bus.glb')).toThrow(/POSITION/);
+
+    // (4) Duplicated group pivot must RED as well, and a pivot that
+    // gains a mesh ref is no longer the shipped pivot shape.
+    const dupPivot = syntheticContractGltf(() => {});
+    dupPivot.nodes!.push({ name: 'SOLAR_ARRAY_PORT', children: [0] });
+    expect(() => assertExactlyOneGroupNode(dupPivot, 'SOLAR_ARRAY_PORT', 'synthetic-dup-pivot.glb')).toThrow(/EXACTLY ONCE/);
+    const meshPivot = syntheticContractGltf((nodes) => {
+      nodes.find((n) => n.name === 'SOLAR_ARRAY_PORT')!.mesh = 0;
+    });
+    expect(() => assertExactlyOneGroupNode(meshPivot, 'SOLAR_ARRAY_PORT', 'synthetic-mesh-pivot.glb')).toThrow(/must NOT carry a mesh/);
+  });
+
+  it('predicate census FAILS on the pre-fix LED_BEACON regex steal (synthetic LED_BEACON_COLLAR sibling)', () => {
+    // The shipped shape: LED_BEACON (mesh, LED_BEACON_MAT) followed in
+    // scene order by LED_BEACON_COLLAR (mesh, DARK_CARBON). Under the OLD
+    // production predicate `/LED_BEACON/i` BOTH nodes match and the collar,
+    // traversed last, wins `beaconMat` — the exact-name census above stays
+    // green (LED_BEACON occurs exactly once), so only the predicate census
+    // can see the steal. Falsification, both directions:
+    //  (a) the census mechanism fed the OLD regex predicate reds on this
+    //      GLB's node names (the pre-fix behaviour, reproduced exactly);
+    //  (b) the census pinning the PRODUCTION predicate (`isBeaconNode`,
+    //      imported above) stays green on the same GLB — the collar no
+    //      longer matches, which is the fix.
+    const steal = syntheticContractGltf(() => {});
+    steal.nodes!.push({ name: 'LED_BEACON_COLLAR', mesh: 0 });
+    const beaconArm = productionBindingCensus.find((b) => b.label.startsWith('beaconMat'))!;
+    const names = (steal.nodes ?? []).map((n) => n.name ?? '');
+    // (a) old regex: two matches where exactly one is intended -> RED.
+    const oldRegexMatches = names.filter((name) => /LED_BEACON/i.test(name)).sort();
+    expect(oldRegexMatches).toEqual(['LED_BEACON', 'LED_BEACON_COLLAR']);
+    expect(oldRegexMatches).not.toEqual([...beaconArm.intended].sort());
+    // (b) production predicate: exactly the intended node matches -> green.
+    expect(() => assertProductionBindingCensus(steal, 'synthetic-beacon-steal.glb', beaconArm.label)).not.toThrow();
+    expect(names.filter(isBeaconNode)).toEqual(['LED_BEACON']);
+  });
+
+  it('prepareGltfScene binds beaconMat to the LED_BEACON node, not a LED_BEACON_COLLAR sibling traversed after it', () => {
+    const scene = new THREE.Scene();
+    const ledMat = new THREE.MeshStandardMaterial({ name: 'LED_BEACON_MAT' });
+    // Branch-free collar material name: DARK_CARBON would route through the
+    // procedural carbon-fibre canvas texture in prepareGltfScene, which the
+    // happy-dom canvas stub cannot serve. The bind under test is by NODE
+    // name, not material name — PLAIN_MAT exercises the same path.
+    const collarMat = new THREE.MeshStandardMaterial({ name: 'PLAIN_MAT' });
+    const led = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), ledMat);
+    led.name = 'LED_BEACON';
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), collarMat);
+    collar.name = 'LED_BEACON_COLLAR';
+    scene.add(led, collar);
+    const parts = prepareGltfScene(scene);
+    // beaconMat is the LED node's own prepared clone (private: both names
+    // are per-mesh-state), never the collar's clone traversed last.
+    const preparedLed: THREE.Mesh[] = [];
+    const preparedCollar: THREE.Mesh[] = [];
+    parts.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.name === 'LED_BEACON') preparedLed.push(mesh);
+      if (mesh.name === 'LED_BEACON_COLLAR') preparedCollar.push(mesh);
+    });
+    expect(parts.beaconMat).not.toBeNull();
+    expect(parts.beaconMat).toBe(preparedLed[0].material);
+    expect(parts.beaconMat).not.toBe(preparedCollar[0].material);
+    expect(isBeaconNode('LED_BEACON')).toBe(true);
+    expect(isBeaconNode('LED_BEACON_COLLAR')).toBe(false);
   });
 });
 
@@ -545,24 +946,7 @@ describe('Wave 52 glTF LOD chain contract (audit 3.3)', () => {
       return;
     }
 
-    const requiredContractNodes = [
-      'BUS',
-      'RADIATOR',
-      'RW_1',
-      'RW_2',
-      'RW_3',
-      'RW_4',
-      'SOLAR_ARRAY_PORT',
-      'SOLAR_ARRAY_STARBOARD',
-      'ST_1_LENS',
-      'ST_2_LENS',
-      'DISH',
-      'LED_BEACON',
-    ];
-    const nodeNames = new Set((lod1.nodes || []).map((n: { name?: string }) => n.name));
-    for (const node of requiredContractNodes) {
-      expect(nodeNames.has(node), `Required contract node '${node}' not found in satellite-lod1.glb`).toBe(true);
-    }
+    assertW104ContractNodes(lod1, requiredContractNodes, 'satellite-lod1.glb');
 
     const lod0 = read('satellite.glb')!;
     expect(countGlbTriangles(lod1)).toBeLessThan(countGlbTriangles(lod0));

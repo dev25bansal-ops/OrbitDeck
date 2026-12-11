@@ -9,7 +9,7 @@
 //   BUS, BUS_RAIL_*, RADIATOR, RADIATOR_TRIM, RADIATOR_LOUVER_*
 //   SOLAR_ARRAY_PORT, SOLAR_ARRAY_STARBOARD, PANEL_*
 //   RW_1..RW_4 (rotors — dynamic spin), RW_1_HOUSING..RW_4_HOUSING
-//   ST_1, ST_2, ST_1_LENS, ST_2_LENS, GPS_*, ANTENNA_*, LED_BEACON
+//   ST_1_LENS, ST_2_LENS, GPS_*, ANTENNA_*, LED_BEACON
 //   PAYLOAD_CAMERA, PAYLOAD_BAFFLE, PAYLOAD_LENS, PAYLOAD_SPIDER_*
 //   DISH, DISH_FEED_STRUT, DISH_FEED_HORN, DISH_GIMBAL, DISH_TRIPOD_*
 //   THRUSTER_1..4, BOOM_MAG, TORQUER_X/Y/Z
@@ -54,16 +54,39 @@ namespace OrbitDeck.SrdViewer
                  "distinct view of the same twin, not a different twin.")]
         public bool thermalMode = false;
 
-        // Only the carrier-LED needs its renderer list kept (the other faulted
-        // nodes are retinted in place via their own Renderer, and the rest keep
-        // their authored materials). Everything else is a direct Transform ref.
+        // The nodes that are retinted per frame (fault indicators in
+        // ApplyFault + the FLIR colours in ApplyThermal) keep their CHILD
+        // Renderer[] here, resolved once per bind — the same pattern the
+        // carrier-LED has always used (_ledRenderers). GetComponentsInChildren
+        // allocates a fresh Renderer[] on every call, so re-resolving these
+        // subtrees in Update/ApplyFault/ApplyThermal allocated several arrays
+        // (plus a MaterialPropertyBlock per renderer) every frame. Everything
+        // else is a direct Transform ref.
         private Transform _bus;
         private Transform _radiator;
         private Transform _rw1, _rw2, _rw3, _rw4;
         private Transform _st1, _st2;
         private Transform _solarPort, _solarStarboard;
         private Transform _dish;
+        private Renderer[] _busRenderers;
+        private Renderer[] _radiatorRenderers;
+        private Renderer[] _rw2Renderers;
+        private Renderer[] _rw4Renderers;
+        private Renderer[] _st1Renderers;
+        private Renderer[] _st2Renderers;
         private Renderer[] _ledRenderers;
+
+        // One reused MaterialPropertyBlock for every tint write. The writes
+        // are strictly sequential and immediate — GetPropertyBlock into the
+        // block, mutate, SetPropertyBlock onto the renderer — and nothing
+        // retains the block across renderers, across nodes, or across frames:
+        // SetPropertyBlock copies the values into the renderer's own property
+        // block. Reusing one instance therefore yields byte-identical writes
+        // and removes the per-renderer-per-frame allocation. (Instance field,
+        // not static: the block is only touched from this component's own
+        // Update/ApplyState path, and per-instance keeps multiple renderer
+        // components independent.)
+        private readonly MaterialPropertyBlock _propBlock = new MaterialPropertyBlock();
 
         private float _rw1Accum, _rw2Accum, _rw3Accum, _rw4Accum;
 
@@ -187,14 +210,50 @@ namespace OrbitDeck.SrdViewer
                 if (string.IsNullOrEmpty(t.name)) continue;
                 switch (t.name)
                 {
-                    case "BUS": if (_bus == null) _bus = t; break;
-                    case "RADIATOR": if (_radiator == null) _radiator = t; break;
+                    case "BUS":
+                        if (_bus == null)
+                        {
+                            _bus = t;
+                            _busRenderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
+                    case "RADIATOR":
+                        if (_radiator == null)
+                        {
+                            _radiator = t;
+                            _radiatorRenderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
                     case "RW_1": if (_rw1 == null) _rw1 = t; break;
-                    case "RW_2": if (_rw2 == null) _rw2 = t; break;
+                    case "RW_2":
+                        if (_rw2 == null)
+                        {
+                            _rw2 = t;
+                            _rw2Renderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
                     case "RW_3": if (_rw3 == null) _rw3 = t; break;
-                    case "RW_4": if (_rw4 == null) _rw4 = t; break;
-                    case "ST_1_LENS": if (_st1 == null) _st1 = t; break;
-                    case "ST_2_LENS": if (_st2 == null) _st2 = t; break;
+                    case "RW_4":
+                        if (_rw4 == null)
+                        {
+                            _rw4 = t;
+                            _rw4Renderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
+                    case "ST_1_LENS":
+                        if (_st1 == null)
+                        {
+                            _st1 = t;
+                            _st1Renderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
+                    case "ST_2_LENS":
+                        if (_st2 == null)
+                        {
+                            _st2 = t;
+                            _st2Renderers = t.GetComponentsInChildren<Renderer>(true);
+                        }
+                        break;
                     case "DISH": if (_dish == null) _dish = t; break;
                     case "LED_BEACON":
                         if (_ledRenderers == null)
@@ -302,15 +361,15 @@ namespace OrbitDeck.SrdViewer
                     {
                         double p = PulsePhase(tSec, RW2_PULSE_FREQ, 2.0 * Math.PI);
                         double inten = PulseIntensity(p, RW2_PULSE_BASE, RW2_PULSE_AMP);
-                        WriteColor(_rw2, ColorRw2Red, ColorRedDeep, (float)inten);
+                        WriteColor(_rw2Renderers, ColorRw2Red, ColorRedDeep, (float)inten);
                     }
                     else if (rw2.status == "warning")
                     {
-                        WriteColor(_rw2, ColorRw2Amber, ColorAmber900, EMISSIVE_HALF);
+                        WriteColor(_rw2Renderers, ColorRw2Amber, ColorAmber900, EMISSIVE_HALF);
                     }
                     else
                     {
-                        WriteColor(_rw2, ColorRw2Slate, ColorBlack, 0f);
+                        WriteColor(_rw2Renderers, ColorRw2Slate, ColorBlack, 0f);
                     }
                 }
             }
@@ -320,9 +379,9 @@ namespace OrbitDeck.SrdViewer
             if (rw4 != null && _rw4 != null)
             {
                 if (rw4.isActive)
-                    WriteColor(_rw4, ColorGreenAct, ColorIndigo, 0.6f);
+                    WriteColor(_rw4Renderers, ColorGreenAct, ColorIndigo, 0.6f);
                 else
-                    WriteColor(_rw4, ColorHousing, ColorBlack, 0f);
+                    WriteColor(_rw4Renderers, ColorHousing, ColorBlack, 0f);
             }
 
             // 7. Star Tracker 1 & 2 Lock Loss (SatelliteModelGLTF.tsx:487-515).
@@ -336,11 +395,11 @@ namespace OrbitDeck.SrdViewer
                 {
                     double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
                     double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
-                    WriteTrackerColor(_st1, ColorRedCrit, (float)inten);
+                    WriteTrackerColor(_st1Renderers, ColorRedCrit, (float)inten);
                 }
                 else
                 {
-                    WriteTrackerColor(_st1, ColorSkyBlue, 0.3f);
+                    WriteTrackerColor(_st1Renderers, ColorSkyBlue, 0.3f);
                 }
             }
             var st2 = s.Tracker(2);
@@ -350,11 +409,11 @@ namespace OrbitDeck.SrdViewer
                 {
                     double p = PulsePhase(tSec, ST_PULSE_FREQ, 2.0 * Math.PI);
                     double inten = PulseIntensity(p, ST_PULSE_BASE, ST_PULSE_AMP);
-                    WriteTrackerColor(_st2, ColorRedCrit, (float)inten);
+                    WriteTrackerColor(_st2Renderers, ColorRedCrit, (float)inten);
                 }
                 else
                 {
-                    WriteTrackerColor(_st2, ColorSkyBlue, 0.3f);
+                    WriteTrackerColor(_st2Renderers, ColorSkyBlue, 0.3f);
                 }
             }
 
@@ -415,12 +474,12 @@ namespace OrbitDeck.SrdViewer
             if (_bus != null)
             {
                 Color c = SrdFlirPalette.ForTemperature(obcTemp);
-                WriteColor(_bus, c, c, 0.45f);
+                WriteColor(_busRenderers, c, c, 0.45f);
             }
             if (_radiator != null)
             {
                 Color c = SrdFlirPalette.ForTemperature(radTemp);
-                WriteColor(_radiator, c, c, 0.45f);
+                WriteColor(_radiatorRenderers, c, c, 0.45f);
             }
             // BAT drives the radiator (thermally coupled plates); PROPULSION
             // tints the bus (tank inside the bus volume) — same coupling the web
@@ -429,13 +488,13 @@ namespace OrbitDeck.SrdViewer
             if (_radiator != null && !float.IsNaN(bat))
             {
                 Color c = SrdFlirPalette.ForTemperature(bat);
-                WriteColor(_radiator, c, c, 0.45f);
+                WriteColor(_radiatorRenderers, c, c, 0.45f);
             }
             float prop = ThermalTempOrNull(s, "PROPULSION");
             if (_bus != null && !float.IsNaN(prop))
             {
                 Color c = SrdFlirPalette.ForTemperature(prop);
-                WriteColor(_bus, c, c, 0.45f);
+                WriteColor(_busRenderers, c, c, 0.45f);
             }
             // RW-2: RW_BOX if finite, else own temp if finite, else OBC ambient
             // (SatelliteModelGLTF.tsx:452, 599-613 — section 9 OVERWRITES section 5's
@@ -453,7 +512,7 @@ namespace OrbitDeck.SrdViewer
             if (_rw2 != null)
             {
                 Color c = SrdFlirPalette.ForTemperature(rw2Temp);
-                WriteColor(_rw2, c, c, 0.45f);
+                WriteColor(_rw2Renderers, c, c, 0.45f);
             }
         }
 
@@ -487,33 +546,23 @@ namespace OrbitDeck.SrdViewer
         // premultiplied into the emissive RGB with alpha 1: URP's
         // SurfaceInput.hlsl samples `_EmissionColor.rgb` only (alpha is
         // discarded) and glTFast's `emissiveFactor` has no intensity channel.
-        private static void WriteColor(Transform t, Color baseColor, Color emissive, float intensity)
-        {
-            if (t == null) return;
-            // The web tints a node via a SHARED material, so EVERY mesh under the
-            // node colors at once (BUS is a dozen MLI meshes, RADIATOR a set of
-            // panels). Unity property-blocks are per-renderer, so we must write to
-            // every child renderer — GetComponentInChildren (first only) would
-            // leave the rest un-tinted.
-            WriteColor(t.GetComponentsInChildren<Renderer>(true), baseColor, emissive, intensity);
-        }
-
         // Star-tracker lock indicators: the web twin only ever sets emissive /
         // emissiveIntensity on a tracker lens and NEVER touches `color`, so
         // the authored albedo survives. WriteTrackerColor honours that by
         // writing emissive only — a ColorBlack base would paint the lens
-        // opaque black (regression guard 2026-10-20).
-        private static void WriteTrackerColor(Transform t, Color emissive, float intensity)
+        // opaque black (regression guard 2026-10-20). The child Renderer[] is
+        // resolved once per bind (see _st1Renderers/_st2Renderers) and the
+        // shared _propBlock is reused across renderers — see its declaration
+        // for why that is safe.
+        private void WriteTrackerColor(Renderer[] renderers, Color emissive, float intensity)
         {
-            if (t == null) return;
-            var renderers = t.GetComponentsInChildren<Renderer>(true);
             if (renderers == null) return;
             Color premultiplied = new Color(
                 emissive.r * intensity, emissive.g * intensity, emissive.b * intensity, 1f);
             foreach (var r in renderers)
             {
                 if (r == null) continue;
-                var block = new MaterialPropertyBlock();
+                var block = _propBlock;
                 r.GetPropertyBlock(block);
                 block.SetColor("_EmissionColor", premultiplied);
                 block.SetColor("emissiveFactor", premultiplied);
@@ -521,7 +570,7 @@ namespace OrbitDeck.SrdViewer
             }
         }
 
-        private static void WriteColor(Renderer[] renderers, Color baseColor, Color emissive, float intensity)
+        private void WriteColor(Renderer[] renderers, Color baseColor, Color emissive, float intensity)
         {
             if (renderers == null) return;
             Color premultiplied = new Color(
@@ -529,7 +578,7 @@ namespace OrbitDeck.SrdViewer
             foreach (var r in renderers)
             {
                 if (r == null) continue;
-                var block = new MaterialPropertyBlock();
+                var block = _propBlock;
                 r.GetPropertyBlock(block);
                 // URP Lit names (procedural fallback materials) ...
                 block.SetColor("_BaseColor", baseColor);
@@ -606,6 +655,13 @@ namespace OrbitDeck.SrdViewer
 
         private void Update()
         {
+            // [ExecuteAlways] also runs Update in edit mode; without this guard
+            // an edit-mode frame would mutate the scene (ApplyState writes
+            // rotations + property blocks). OnValidate does not depend on
+            // edit-mode Update — it re-resolves bindings directly — so
+            // skipping here only stops the mutation. Tests drive ApplyState
+            // directly and are unaffected.
+            if (!Application.isPlaying) return;
             var s = CurrentDisplayedState;
             if (s != null) ApplyState(s);
         }
@@ -628,6 +684,9 @@ namespace OrbitDeck.SrdViewer
             _st1 = null; _st2 = null;
             _solarPort = null; _solarStarboard = null;
             _dish = null;
+            _busRenderers = null; _radiatorRenderers = null;
+            _rw2Renderers = null; _rw4Renderers = null;
+            _st1Renderers = null; _st2Renderers = null;
             _ledRenderers = null;
         }
     }

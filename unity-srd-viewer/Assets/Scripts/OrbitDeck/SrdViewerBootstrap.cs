@@ -204,7 +204,14 @@ namespace OrbitDeck.SrdViewer
             {
                 Debug.LogError("[SRD] 'Universal Render Pipeline/Unlit' not found — " +
                                "orbit ring will render magenta/solid.");
-                return new Material(Shader.Find("Sprites/Default"));
+                var fallback = Shader.Find("Sprites/Default");
+                if (fallback == null)
+                {
+                    Debug.LogWarning("[SRD] 'Sprites/Default' fallback also not found — " +
+                                     "skipping orbit-ring material assignment.");
+                    return null;
+                }
+                return new Material(fallback);
             }
             var mat = new Material(sh);
             mat.SetColor("_BaseColor", c);
@@ -233,7 +240,14 @@ namespace OrbitDeck.SrdViewer
             {
                 Debug.LogError("[SRD] 'Universal Render Pipeline/Lit' not found — " +
                                "placeholder cubes will render magenta.");
-                return new Material(Shader.Find("Sprites/Default"));
+                var fallback = Shader.Find("Sprites/Default");
+                if (fallback == null)
+                {
+                    Debug.LogWarning("[SRD] 'Sprites/Default' fallback also not found — " +
+                                     "skipping placeholder material assignment.");
+                    return null;
+                }
+                return new Material(fallback);
             }
             // CreatePrimitive's default is the built-in Standard shader (no URP
             // pass -> magenta under URP). Replace it with an opaque URP Lit.
@@ -272,7 +286,9 @@ namespace OrbitDeck.SrdViewer
             // shared WHITE-base material + per-label `tm.color` (set here and in
             // Update()) gives each label its own color. One shared material across
             // all four labels.
-            r.sharedMaterial = UnlitWhite();
+            var mat = UnlitWhite();
+            if (mat != null) r.sharedMaterial = mat;
+            else Debug.LogWarning("[SRD] HUD label '" + name + "' left without URP Unlit material (shader missing).");
             return tm;
         }
 
@@ -281,7 +297,7 @@ namespace OrbitDeck.SrdViewer
         private void Update()
         {
             if (!showHud) return;
-            var s = connection != null ? connection.LastState : null;
+            var s = renderer != null ? renderer.CurrentDisplayedState : null;
 
             if (missionClockText != null)
             {

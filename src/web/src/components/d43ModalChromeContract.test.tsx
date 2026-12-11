@@ -173,7 +173,7 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
 
   it('MissionDebriefModal inside the shared Modal mounts exactly one dialog', () => {
     const { container } = render(
-      <Modal title="Mission Debrief — Counterfactual Branching">
+      <Modal title="Mission debrief">
         <MissionDebriefModal onClose={noop} />
       </Modal>
     );
@@ -188,7 +188,7 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
 
   it('MissionTheaterModal inside the shared Modal mounts exactly one dialog', () => {
     const { container } = render(
-      <Modal title="Mission Theater — Room Session Replay">
+      <Modal title="Mission theater">
         <MissionTheaterModal onClose={noop} />
       </Modal>
     );
@@ -210,7 +210,7 @@ describe('D-43 modal chrome contract (one dialog role, host-owned)', () => {
 
   it('MultiplayerRoomModal inside the shared Modal nests (host + body) instead of two siblings', () => {
     const { container } = render(
-      <Modal title="Multiplayer Training Room — Instructor / Trainee Session">
+      <Modal title="Multiplayer training room">
         <MultiplayerRoomModal onClose={noop} />
       </Modal>
     );

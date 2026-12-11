@@ -88,6 +88,55 @@ function makeState(over: Partial<SatelliteState> = {}): SatelliteState {
 
 let root: SceneRoot;
 
+/**
+ * Module-scope probes (W60 seam fix). Each test previously defined its `Probe`
+ * inline: a fresh component type per test, and — worse — `root.update(
+ * React.createElement(Probe))` in test 3 handed the reconciler a NEW element
+ * type whose fresh inline `onSelect: () => {}` also defeated `SatelliteModel`'s
+ * `React.memo`, so the memoised model re-rendered and re-registered a fresh
+ * `useFrame` closure into the mock harness on every update. One stable probe
+ * component per ref + one module-level `onSelect` keeps `update()` a memo
+ * bail-out (same element reference after the first mount), so the update
+ * exercises the live-tree path without churning the frame registry.
+ */
+const selectNoop = () => {};
+const Probe1 = React.createRef<THREE.Group>();
+const Probe2 = React.createRef<THREE.Group>();
+const Probe3 = React.createRef<THREE.Group>();
+// Stable per-probe store refs: a fresh `{ current: … }` per render would defeat
+// `SatelliteModel`'s memo just as surely as a fresh `onSelect` does.
+const stateRef1 = { current: makeState() };
+const stateRef2 = { current: makeState() };
+const stateRef3 = { current: makeState() };
+
+const SatelliteProbe1 = () =>
+  React.createElement('group', { ref: Probe1 },
+    React.createElement(SatelliteModel, {
+      stateRef: stateRef1,
+      shadingMode: 'standard' as const,
+      showVectors: false,
+      onSelect: selectNoop,
+    }),
+  );
+const SatelliteProbe2 = () =>
+  React.createElement('group', { ref: Probe2 },
+    React.createElement(SatelliteModel, {
+      stateRef: stateRef2,
+      shadingMode: 'standard' as const,
+      showVectors: false,
+      onSelect: selectNoop,
+    }),
+  );
+const SatelliteProbe3 = () =>
+  React.createElement('group', { ref: Probe3 },
+    React.createElement(SatelliteModel, {
+      stateRef: stateRef3,
+      shadingMode: 'standard' as const,
+      showVectors: false,
+      onSelect: selectNoop,
+    }),
+  );
+
 beforeEach(async () => {
   root = await createSceneRoot();
   h.r!.reset();
@@ -102,24 +151,14 @@ afterEach(() => {
 
 describe('SatelliteModel — mounted through the real scene root', () => {
   it('commits without the host-config catalog throwing (cone + circle geometries registered)', () => {
-    const stateRef = { current: makeState() };
-    const ref = React.createRef<THREE.Group>();
     // The model renders its own <group ref={groupRef}> as its root host
     // element, so wrapping it and reading OUR probe's first child observes the
-    // same object React handed the model.
-    const Probe = () =>
-      React.createElement('group', { ref },
-        React.createElement(SatelliteModel, {
-          stateRef,
-          shadingMode: 'standard',
-          showVectors: false,
-          onSelect: () => {},
-        }),
-      );
+    // same object React handed the model. Probe is module-scope (see above)
+    // so its identity — and SatelliteModel's memo — stay stable across commits.
     // RED before the catalog fix: this threw synchronously inside the commit,
     // "r3fHostConfig: no geometry registered for <coneGeometry>".
-    expect(() => root.mount(React.createElement(Probe))).not.toThrow();
-    const probe = ref.current!;
+    expect(() => root.mount(React.createElement(SatelliteProbe1))).not.toThrow();
+    const probe = Probe1.current!;
     expect(probe).toBeInstanceOf(THREE.Group);
     expect(probe.children.length).toBeGreaterThan(0);
     // The bus is a real three Mesh with a real (catalog-built) box geometry —
@@ -136,19 +175,8 @@ describe('SatelliteModel — the async gold-MLI texture', () => {
     const onUnhandled = (e: PromiseRejectionEvent) => { unhandled.push(e.reason); };
     window.addEventListener('unhandledrejection', onUnhandled);
     try {
-      const stateRef = { current: makeState() };
-      const probeRef = React.createRef<THREE.Group>();
-      const Probe = () =>
-        React.createElement('group', { ref: probeRef },
-          React.createElement(SatelliteModel, {
-            stateRef,
-            shadingMode: 'standard',
-            showVectors: false,
-            onSelect: () => {},
-          }),
-        );
-      root.mount(React.createElement(Probe));
-      expect(probeRef.current).toBeInstanceOf(THREE.Group);
+      root.mount(React.createElement(SatelliteProbe2));
+      expect(Probe2.current).toBeInstanceOf(THREE.Group);
       // Let the texture promise reject and any (buggy) unhandled rejection
       // surface.
       await vi.advanceTimersByTimeAsync(1000);
@@ -160,25 +188,16 @@ describe('SatelliteModel — the async gold-MLI texture', () => {
   });
 
   it('mounts and stays mounted even after the async texture settles (rejection contained)', async () => {
-    const stateRef = { current: makeState() };
-    const probeRef = React.createRef<THREE.Group>();
-    const Probe = () =>
-      React.createElement('group', { ref: probeRef },
-        React.createElement(SatelliteModel, {
-          stateRef,
-          shadingMode: 'standard',
-          showVectors: false,
-          onSelect: () => {},
-        }),
-      );
-    root.mount(React.createElement(Probe));
+    root.mount(React.createElement(SatelliteProbe3));
     // Await past the rejecting texture promise; the component must not have
     // crashed (a crash would leave the scene root torn down / ref detached).
     await new Promise((r) => setTimeout(r, 50));
-    expect(probeRef.current).toBeInstanceOf(THREE.Group);
-    expect(probeRef.current!.children.length).toBeGreaterThan(0);
-    // And a subsequent commit still works (the tree is still live).
-    root.update(React.createElement(Probe));
-    expect(probeRef.current!.children.length).toBeGreaterThan(0);
+    expect(Probe3.current).toBeInstanceOf(THREE.Group);
+    expect(Probe3.current!.children.length).toBeGreaterThan(0);
+    // And a subsequent commit still works (the tree is still live). Same
+    // module-scope element type + stable onSelect/stateRef, so this is a memo
+    // bail-out rather than a re-render that re-registers useFrame closures.
+    root.update(React.createElement(SatelliteProbe3));
+    expect(Probe3.current!.children.length).toBeGreaterThan(0);
   });
 });

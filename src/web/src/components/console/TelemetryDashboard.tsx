@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { SatelliteState, AlarmItem, SubsystemType } from '../../types/satellite';
 import {
   Activity, Zap, Flame, Radio, ShieldAlert, Terminal, CheckCircle2,
@@ -21,6 +21,7 @@ import { type FlightCommand } from '@shared/commandVocabulary';
 // the twin classifies with (see the tile + caption below) — imported, not restated.
 import { ADCS_FAULT_TRIP_CURRENT_AMPS, FOD_THRESHOLDS, isFodBatteryWarning } from '@shared/fodThresholds';
 import { consoleAccess, notAuthorizedForSeat, parseCommand } from '../mcc/commandConsoleLogic';
+import { twinStore } from '../../state/twinStore';
 import {
   getRoomRole,
   isRoomConnected,
@@ -35,6 +36,16 @@ import type { ChartPoint } from './ReactionWheelChart';
 // advanced on a different domain than the data it labelled. The single-sourced formatter owns
 // the T+HH:MM:SS layout (missionClockFormat.ts's anti-divergence convention, NEW-TCLK-1).
 import { CLOCK_3H, formatMissionClock } from '../mcc/missionClockFormat';
+// FEED-HEALTHY-LIVE: the flt-health warnLow band is resolved LIVE through the
+// profile-aware channelResolver (import-only — channelResolver.ts is the shared
+// seam), never read from the bundled catalog directly: a partial profile that
+// redefines flt-health limits must move this dashboard's green threshold too.
+// The read happens inside the component (see FEED_HEALTHY_WARN_LOW there), not
+// at module scope — the resolver is unpopulated at import time and boot swaps
+// the profile async (profileLoader), so a module const would freeze the
+// bundled value for the life of the page. The profile-revision subscription
+// re-renders the panel when that swap lands.
+import { getChannel, getProfileRevision, subscribeProfileChanged } from '../../data/channelResolver';
 
 /** Quick-uplink literals typed against the shared vocabulary (compile-time membership). */
 const CMD_PURGE_VALVE: FlightCommand = 'PROPULSION_PURGE_VALVE';
@@ -51,13 +62,19 @@ const CMD_ENTER_SAFE_HOLD: FlightCommand = 'ADCS_ENTER_SAFE_HOLD';
 const ALARM_SAMPLE_MIN_INTERVAL_MS = 250;
 
 /**
- * ALARM-EMPTY (audit 2026-12-01): the flt-health warnLow band, copied from the single-sourced
- * channel catalog (`src/data/channelCatalog.ts:66`, `{ warnLow: 70, redlineLow: 40 }`). Green
- * on the annunciator banner requires globalHealth at or above this band — a real, healthy
- * measurement — not merely that the alarm LIST is empty. The catalog is a data module; this
- * leaf pins the same value so green cannot be claimed for an unhealthy fleet.
+ * ALARM-EMPTY (audit 2026-12-01): the flt-health warnLow band. Green on the
+ * annunciator banner requires globalHealth at or above this band — a real,
+ * healthy measurement — not merely that the alarm LIST is empty.
+ *
+ * FEED-HEALTHY-LIVE: the value is now read live from the active profile via
+ * the channelResolver (`getChannel('flt-health')?.limits?.warnLow`), computed
+ * INSIDE the component below — not copied here as a module const. The bundled
+ * catalog value (70, `src/data/channelCatalog.ts:66`,
+ * `{ warnLow: 70, redlineLow: 40 }`) remains only as the `?? 70` fallback, so
+ * default behaviour with no profile loaded is byte-identical to the old pin.
+ * A partial profile redefining flt-health limits therefore moves this banner
+ * with it instead of leaving the dashboard on a stale 70.
  */
-const FEED_HEALTHY_WARN_LOW = 70;
 
 /**
  * HIGH (audit 2026-09-30): a missing RW-2 reading must render as
@@ -181,6 +198,63 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   // the FDIR fidelity the branch exists for without discarding the throttle.
   const lastSampleSecondRef = useRef<number>(-1);
   const lastAlarmSampleAtRef = useRef<number>(-Infinity);
+  // Item 1 (run-restart history reset): twinStore clears its OWN history
+  // on every spacecraft/scenario change (handleSelectSpacecraft /
+  // handleSelectScenario commit { history: [] }), but this component's
+  // private 30-point strip keeps the old run's samples. Three arms detect
+  // a new run, and the third is the load-bearing one:
+  //  1. mission-time REWIND (the fresh nominal state lands near T+0), and
+  //  2. spacecraftModel IDENTITY change — but a same-vehicle scenario
+  //     restart (handleSelectScenario) fires NEITHER: it keeps the model
+  //     and does not rewind missionTimeSeconds either, so pre-restart
+  //     samples would stay and post-restart appends would continue the
+  //     trace behind them. 3. The store's runGeneration (bumped in those
+  //     same history-clearing commits) changes. That is the dedicated
+  //     signal and the one that covers arm 2's hole.
+  // This is NOT trendRecorder's rule: trendRecorder.ts:475-484 clears its
+  // rings when the STORE's history array is REPLACED BY A SHORTER one
+  // (length drop vs the previous feed) — a feed this component never
+  // receives (it samples `state` directly). The rewind+identity arms
+  // above are the dashboard-local approximation of that intent; the
+  // generation arm is exact. The WorkspaceGrid Checklist-key pattern
+  // (WorkspaceGrid.tsx:220) is read-only here and unreachable without
+  // editing it, so this in-component detection is the minimal seam.
+  // `lastRunSecondRef` records the previous render's mission second so a
+  // rewind is observable even on the clearing frame; the sampler's own
+  // gate (`curSec !== lastSampleSecondRef`) would otherwise happily
+  // append the new run's T+0 behind T+18180.
+  const prevMissionSecondRef = useRef<number | null>(null);
+  const prevSpacecraftIdRef = useRef<string | null>(null);
+  const prevRunGenerationRef = useRef<number | null>(null);
+  const curSecNow = Math.floor(state.missionTimeSeconds);
+  const spacecraftId = state.spacecraftModel?.id ?? null;
+  // Defensive `?.`/finite read: sibling suites that render this dashboard
+  // mock twinStore with a minimal shape (no getRunGeneration) — for them
+  // the generation arm reads null on every frame and simply never fires;
+  // the rewind/identity arms keep their old behaviour exactly.
+  const runGeneration = twinStore.getRunGeneration?.() ?? null;
+  const runIdentityChanged =
+    (prevMissionSecondRef.current !== null && curSecNow < prevMissionSecondRef.current) ||
+    (prevSpacecraftIdRef.current !== null && spacecraftId !== prevSpacecraftIdRef.current) ||
+    (prevRunGenerationRef.current !== null &&
+      runGeneration !== null &&
+      runGeneration !== prevRunGenerationRef.current);
+  // Adjust state during render (React's documented pattern for deriving
+  // state from changing props) — no effect round-trip, so the stale
+  // points never paint a frame. Refs are updated in the same pass.
+  if (runIdentityChanged) {
+    setHistory([]);
+    // Item 6: the uplink scrollback is run-local too. Without this, two
+    // vehicles' logs read as one inverted-chronology shift log (the old
+    // run's T+ stamps above the new run's, newest-first). The scrollback
+    // is this component's own state, so clearing it here is the seam.
+    setCommandLogs([]);
+    lastSampleSecondRef.current = -1;
+    lastAlarmSampleAtRef.current = -Infinity;
+  }
+  prevMissionSecondRef.current = curSecNow;
+  prevSpacecraftIdRef.current = spacecraftId;
+  prevRunGenerationRef.current = runGeneration;
   // K4-30: the RW-2 tiles read `state.reactionWheels[1]` (array POSITION) while this
   // accumulator read `find(w => w.id === 2)` (wheel IDENTITY). Those disagree the moment
   // the array is not exactly [RW1, RW2, RW3] in id order — after ADCS_SWITCH_WHEEL_SPARE
@@ -317,6 +391,14 @@ export const TelemetryDashboard: React.FC<TelemetryDashboardProps> = ({
   // present feed AND a healthy real reading; absence of either is not evidence of health.
   const feedPresent = Array.isArray(alarms);
   const feed = alarms ?? [];
+  // FEED-HEALTHY-LIVE: resolve the flt-health warnLow band live from the active
+  // profile (bundled catalog when no profile is loaded) — computed here, inside
+  // the component, never at module scope, so an async boot-time profile swap is
+  // picked up on the next render instead of freezing the bundled 70. The
+  // profile-revision subscription drives that re-render; the `?? 70` fallback
+  // keeps default behaviour byte-identical when no profile defines the band.
+  useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
+  const FEED_HEALTHY_WARN_LOW = getChannel('flt-health')?.limits?.warnLow ?? 70;
 
   return (
     <div className="mcc-panel flex max-h-full min-w-0 flex-1 flex-col overflow-y-auto [&>*]:shrink-0">

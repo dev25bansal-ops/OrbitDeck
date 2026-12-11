@@ -102,6 +102,17 @@ const fed = vi.hoisted(() => ({
 
 const room = vi.hoisted(() => ({ getJoinedRoomId: vi.fn() }));
 
+const faultLedger = vi.hoisted(() => ({ getActiveFaults: vi.fn() }));
+
+/**
+ * Deferred (5)(6) seams: the modal's rescore count and history cap, observable
+ * without touching production code. The mock below wraps the REAL scorer
+ * (call-through) and counts scoreAlarmHistory invocations; the cap is a
+ * getter over this mutable cell so truncation is reachable in a handful of
+ * beats (the production constant 9000 is pinned in eventAwareScoring.test.ts).
+ */
+const scoringMock = vi.hoisted(() => ({ cap: 9000, scoreCalls: 0 }));
+
 vi.mock('../../services/mlAnomalyDetectorService', () => ({
   mlAnomalyDetectorService: {
     getEffectiveFallbackThreshold: svc.getEffectiveFallbackThreshold,
@@ -139,6 +150,27 @@ vi.mock('../../services/federatedLearningService', async () => {
 vi.mock('../../services/socketService', () => ({
   getJoinedRoomId: room.getJoinedRoomId,
 }));
+
+// Event-aware ground truth: the modal reads the twin fault ledger through
+// the twinStore singleton. Mocked at the module boundary (no live twin in
+// this suite); default no-faults keeps every pre-existing pin's behaviour.
+vi.mock('../../state/twinStore', () => ({
+  twinStore: { twin: { getActiveFaults: faultLedger.getActiveFaults } },
+}));
+
+vi.mock('./eventAwareScoring', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./eventAwareScoring')>();
+  return {
+    ...actual,
+    get WATCH_HISTORY_CAP() {
+      return scoringMock.cap;
+    },
+    scoreAlarmHistory: (...args: Parameters<typeof actual.scoreAlarmHistory>) => {
+      scoringMock.scoreCalls++;
+      return actual.scoreAlarmHistory(...args);
+    },
+  };
+});
 
 // ─── SatelliteState fixture (complete literals, no casts) ────────────────────
 const wheel = (overrides: Partial<ReactionWheelState> = {}): ReactionWheelState => ({
@@ -435,6 +467,9 @@ beforeEach(() => {
   fed.sendUpdate.mockResolvedValue(null);
   fed.fetchRoundAccounting.mockResolvedValue(null);
   room.getJoinedRoomId.mockReturnValue(null);
+  faultLedger.getActiveFaults.mockReturnValue([]);
+  scoringMock.cap = 9000;
+  scoringMock.scoreCalls = 0;
   vi.useFakeTimers();
 });
 
@@ -604,12 +639,12 @@ describe('K4-46 the 400 ms detection tick reads the latest committed state', () 
 // ─── ENH-08 operator threshold decision (extra pin, not one of the six ids) ──
 it('exposes exactly one dialog and keeps its controls in the shared modal', () => {
   const { container } = render(
-    <Modal title="NASA Flight Data Trained Machine Learning Anomaly Detector">
+    <Modal title="ML anomaly monitor">
       <MLAnomalyMonitorModal state={BASE} ringBufferRef={{ current: new TelemetryRingBuffer(600, 32) }} onClose={() => undefined} />
     </Modal>,
   );
   expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-  const dialog = screen.getByRole('dialog', { name: 'NASA Flight Data Trained Machine Learning Anomaly Detector' });
+  const dialog = screen.getByRole('dialog', { name: 'ML anomaly monitor' });
   expect(dialog.contains(screen.getByRole('button', { name: 'Close NASA ML anomaly monitor' }))).toBe(true);
 });
 
@@ -1238,5 +1273,324 @@ describe('Q13 an absent subsystem is withheld from inference, not fed nominal in
     const thermal = vectorOf(0, 'THERMAL');
     expect(thermal?.slice(0, 5)).toEqual([26.5, 20.5, 17.5, 29.5, 36.5]);
     expect(thermal?.[5]).toBeCloseTo(1, 9); // 1e-12 kg/m³ × 1e12
+  });
+});
+
+// ─── Event-aware live scoring: spam must not look responsive ──────────────────
+describe('event-aware live panel: precision-weighted quality, spam taxed', () => {
+  const sectionText = (): string => {
+    const el = document.querySelector('section[aria-label="Event-aware detection this session"]');
+    if (!el) throw new Error('event-aware section not rendered');
+    return (el.textContent ?? '').replace(/\s+/g, ' ');
+  };
+
+  /** Batch impl whose per-subsystem anomaly flag is driven by `alarmed`. */
+  const batchAlarming = (alarmed: (subsystem: string, call: number) => boolean) => {
+    let call = 0;
+    return async (requests: BatchRequest[]) => {
+      recordTick(requests);
+      const out = new Map<SubsystemName, MLInferenceResult>();
+      for (const r of requests) {
+        const on = alarmed(r.subsystem, call);
+        out.set(r.subsystem, result(r.subsystem, {
+          inferenceMode: 'onnx-isolation-forest',
+          anomalyScore: on ? 0.9 : 0.1,
+          isAnomaly: on,
+        }));
+      }
+      call++;
+      return out;
+    };
+  };
+
+  it('shows ABSENT (—) quality before any known fault event, never a default number', async () => {
+    mountModal();
+    await tick(400);
+    const text = sectionText();
+    expect(text).toContain('No known fault event observed yet');
+    expect(text).toContain('Event quality F0.5');
+    // No numeric quality claim exists to game.
+    expect(text).not.toMatch(/event quality \d/);
+  });
+
+  it('precise alarming inside fault ticks scores event quality 1.00', async () => {
+    // Fault active for ticks 0..2 (calls), detector alarms exactly then.
+    let call = 0;
+    faultLedger.getActiveFaults.mockImplementation(() =>
+      call < 3 ? [{ type: 'RW2_BEARING_DEGRADATION', intensity: 1 }] : [],
+    );
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(batchAlarming((_s, c) => c < 3));
+    const orig = svc.evaluateTelemetryVectorsBatch.getMockImplementation();
+    void orig;
+    mountModal();
+    for (let i = 0; i < 5; i++) {
+      await tick(400);
+      call++;
+    }
+    const text = sectionText();
+    expect(text).toContain('1/1 events detected');
+    expect(text).toContain('event quality 1.00');
+  });
+
+  it('always-alarm spam detects 1/1 yet event quality collapses below 0.50', async () => {
+    // RED against a hit-rate-only display: this pattern "detects" the fault
+    // on every tick while alarming on all nominal ticks too.
+    let call = 0;
+    faultLedger.getActiveFaults.mockImplementation(() =>
+      call >= 5 && call < 8 ? [{ type: 'RW2_BEARING_DEGRADATION', intensity: 1 }] : [],
+    );
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(batchAlarming(() => true));
+    mountModal();
+    for (let i = 0; i < 10; i++) {
+      await tick(400);
+      call++;
+    }
+    const text = sectionText();
+    expect(text).toContain('1/1 events detected');
+    // Per subsystem: precision 3/10, recall 1 → F0.5 ≈ 0.35 (f(0.3, 1) =
+    // 1.25·0.3/(0.25·0.3+1) = 0.3488…, renders "0.35"). All three subsystems
+    // share the fault and the spam, so the headline mean is the same 0.35 —
+    // defects (2)/(3) do not move it: every subsystem has trueEvents 1 here.
+    expect(text).not.toContain('event quality 1.00');
+    expect(text).toContain('event quality 0.35');
+    expect(text).toContain('nominal alarm rate 100%');
+  });
+
+  it('evaluation tab shows event P/R/F1 and false alarm events per row', () => {
+    svc.getModelCatalog.mockReturnValue(mlTrainedModelsMetadata.subsystems as unknown as ModelCatalog);
+    mountModal();
+    fireEvent.click(screen.getByRole('button', { name: /Evaluation Evidence/ }));
+    const body = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    expect(body).toContain('Event P / R / F1 (per-event)');
+    expect(body).toContain('False Alarm Events');
+    expect(body).toContain('Read event-wise, not point-wise');
+    // ADCS event figures from the shipped metadata (P 7.5% / R 64.7% / F1 13.5%,
+    // false events = 146 predicted − 11 true-positive predicted = 135).
+    expect(body).toContain('7.5% / 64.7% / 13.5%');
+    // #8 (tightened pin): the ADCS False Alarm Events cell is exactly 135 —
+    // predictedEvents (146) − predictedEventsTruePositives (11). A bare
+    // "False Alarm Events" header assertion would pass with any cell content.
+    // Cells are pinned to the shipped metadata: threshold 0.5854… → "58.5%",
+    // point 2.49/3.53/2.92 (%), event 7.5/64.7/13.5 (%), 11/17 labeled, then
+    // the false-event count 135. The Scored Points cell is locale-formatted
+    // ("115,463"), left unpinned here — its shape varies by runtime locale.
+    const adcsRow = screen
+      .getAllByRole('row')
+      .find((r) => r.textContent?.startsWith('ADCS'));
+    expect(adcsRow, 'ADCS operating-point row').toBeTruthy();
+    const adcsCells = Array.from(adcsRow!.querySelectorAll('td')).map((c) =>
+      (c.textContent ?? '').trim(),
+    );
+    expect(adcsCells.slice(0, 6)).toEqual([
+      'ADCS',
+      '58.5%',
+      '2.5% / 3.5% / 2.9%',
+      '7.5% / 64.7% / 13.5%',
+      '11/17',
+      '135',
+    ]);
+    expect(body).toContain('gameable');
+  });
+
+  // ─── Defect (2): a faulted-but-silent subsystem must drag the headline ────
+  it('THERMAL 1.00 + ADCS silent-missed fault → headline 0.50, not 1.00', async () => {
+    // The reviewer's exact case. Fault RW2_BEARING_DEGRADATION covers ADCS
+    // and THERMAL. THERMAL alarms precisely inside the fault; ADCS never
+    // alarms (its eventQualityF05 is null — no alarm ticks at all).
+    // POWER_RAIL_FAILURE would cover POWER_EPS only, so the fault type is
+    // kept on ADCS+THERMAL; POWER_EPS records no true event and stays out
+    // of the mean entirely. Old headline averaged only non-null F0.5s →
+    // THERMAL's 1.00 alone. Mean with ADCS contributing 0: (1+0)/2 = 0.50.
+    let call = 0;
+    faultLedger.getActiveFaults.mockImplementation(() =>
+      call >= 2 && call < 5 ? [{ type: 'RW2_BEARING_DEGRADATION', intensity: 1 }] : [],
+    );
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(batchAlarming(
+      (sub, c) => sub === 'THERMAL' && c >= 2 && c < 5,
+    ));
+    mountModal();
+    for (let i = 0; i < 10; i++) {
+      await tick(400);
+      call++;
+    }
+    const text = sectionText();
+    // Headline element: the strong right after the F0.5 label.
+    const headline = Array.from(document.querySelectorAll('strong'))
+      .find((el) => /^\d\.\d\d$/.test(el.textContent ?? ''));
+    expect(headline?.textContent).toBe('0.50');
+    // ADCS card shows the miss; THERMAL shows its detection.
+    expect(text).toContain('0/1 events detected');
+    expect(text).toContain('1/1 events detected');
+  });
+
+  // ─── Defect (3): ground truth captured with the telemetry snapshot ───────
+  it('a fault starting mid-inference does NOT pair its nominal ticks as faultActive', async () => {
+    // The reviewer's scenario: the batch resolves AFTER the fault ledger
+    // flips. The modal must record the fault state captured synchronously
+    // with the telemetry snapshot (BEFORE awaiting inference), so the tick
+    // is scored nominal — not as 3/3 alarming inside a fault it predates.
+    let faultActive = false;
+    faultLedger.getActiveFaults.mockImplementation(() =>
+      faultActive ? [{ type: 'RW2_BEARING_DEGRADATION', intensity: 1 }] : [],
+    );
+    // Batch impl: flip the fault WHILE the inference is in flight, alarm
+    // every subsystem, return nominal-shaped vectors after the flip.
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(async (requests: BatchRequest[]) => {
+      recordTick(requests);
+      const out = new Map<SubsystemName, MLInferenceResult>();
+      for (const r of requests) {
+        out.set(r.subsystem, result(r.subsystem, {
+          inferenceMode: 'onnx-isolation-forest',
+          anomalyScore: 0.9,
+          isAnomaly: true,
+        }));
+      }
+      // Fault starts mid-inference, before the await resolves.
+      faultActive = true;
+      return out;
+    });
+    mountModal();
+    // Tick 1: snapshot (nominal) → batch (flips fault) → record. Post-fix
+    // the sample is faultActive=false: no true event, alarm on nominal time.
+    await tick(400);
+    const text = sectionText();
+    // Scored correctly: no true event yet, the nominal alarm tax shows
+    // (#7: rendered in the trueEvents===0 branch), headline still absent.
+    expect(text).toContain('No fault event yet');
+    expect(text).toContain('false alarms');
+    expect(text).toContain('No known fault event observed yet');
+    // RED pre-fix: getActiveFaults() ran after the batch, so tick 1 paired
+    // alarming=true with faultActive=true → "1/1 events detected … confirmed
+    // at 1 attempt" and the headline showed a numeric quality instead.
+    expect(text).not.toContain('events detected');
+    // Tick 2: snapshot now legitimately sees the fault (captured before the
+    // batch), alarm again → a real 1/1 detection. Tick 1's alarm was scored
+    // on nominal time, so per-subsystem tickPrecision = 1/2 and the
+    // distance-shaped recall = 1 (the alarm sits inside the event) →
+    // F0.5 = f(0.5, 1) = 1.25·0.5/(0.25·0.5+1) ≈ 0.56 — the pre-fault alarm
+    // is taxed, not erased.
+    await tick(400);
+    const text2 = sectionText();
+    expect(text2).toContain('1/1 events detected');
+    expect(text2).toContain('event quality 0.56');
+  });
+});
+
+// ─── Deferred (4)(5)(6): clock compression, rolling-window disclosure, rescore skip ──
+describe('defects (4)(5)(6): beat clock honesty, rolling-window disclosure, unchanged-input rescore skip', () => {
+  const sectionText = (): string => {
+    const el = document.querySelector('section[aria-label="Event-aware detection this session"]');
+    if (!el) throw new Error('event-aware section not rendered');
+    return (el.textContent ?? '').replace(/\s+/g, ' ');
+  };
+
+  const batchAlarming = (alarmed: (subsystem: string, call: number) => boolean) => {
+    let call = 0;
+    return async (requests: BatchRequest[]) => {
+      recordTick(requests);
+      const out = new Map<SubsystemName, MLInferenceResult>();
+      for (const r of requests) {
+        const on = alarmed(r.subsystem, call);
+        out.set(r.subsystem, result(r.subsystem, {
+          inferenceMode: 'onnx-isolation-forest',
+          anomalyScore: on ? 0.9 : 0.1,
+          isAnomaly: on,
+        }));
+      }
+      call++;
+      return out;
+    };
+  };
+
+  it('discloses the beat clock: ticks are completed inference beats, skipped beats compress time', async () => {
+    // (4) disclosure pin. The snapshot carries no inference-beat number
+    // (missionTimeSeconds is sim-warp time; timestamp refreshes on every
+    // parent render), so the tick identity is the completed-batch count and
+    // a skipped/skipped-batch beat records no sample — compressing the
+    // clock. The copy must say so, and must name the consequence for event
+    // fusion (no quiet sample observed across the skip ⇒ one event).
+    mountModal();
+    await tick(400);
+    const text = sectionText();
+    expect(text).toContain('completed inference batches');
+    expect(text).toContain('ticks watched');
+    expect(text).toContain('skipped beat');
+    expect(text).toContain('count as one event');
+  });
+
+  it('discloses the rolling cap once the history has truncated', async () => {
+    // (5) disclosure pin. Production cap is WATCH_HISTORY_CAP = 9000 (pinned
+    // at that exact value in eventAwareScoring.test.ts, which imports the
+    // REAL module). This suite's module mock shrinks the cap through the
+    // exported getter so truncation is reachable in a handful of beats; the
+    // modal formats the imported constant into its copy, so with the seam
+    // at 3 the disclosure reads "last 3 samples …" — proving the formatting
+    // path that renders "last 9,000 samples" in production.
+    scoringMock.cap = 3;
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(batchAlarming(() => false));
+    mountModal();
+    await tick(400);
+    // Before any truncation the rolling-window disclosure must NOT appear
+    // (the beat-clock disclosure always renders — pinned separately above).
+    expect(sectionText()).not.toContain('samples of this watch session per subsystem');
+    await tick(400);
+    await tick(400);
+    await tick(400);
+    const text = sectionText();
+    expect(text).toContain('last 3 samples of this watch session');
+    expect(text).toContain('earlier samples');
+    // Per-subsystem: the cap is real — samples held stay at the (seam) cap.
+    expect(text).toContain('(3 ticks watched)');
+  });
+
+  it('does not rescore a subsystem whose inputs are unchanged since its last score', async () => {
+    // (6) skip pin, measured by scoreAlarmHistory's own call count through
+    // the call-through module mock above. Beat 1 scores all three present
+    // subsystems (3 calls). Beat 2 is driven with RW-2 ABSENT in the latest
+    // committed state, so ADCS records no sample: EPS and THERMAL rescore
+    // (+2), ADCS must NOT rescore (+0) — its rendered score is reused. Beat 3
+    // (RW-2 back, still no fault, still nominal) adds a sample to every
+    // subsystem, so all three rescore (+3): the skip is per-subsystem and
+    // keyed on that subsystem's own inputs, not a global freeze.
+    const withoutRw2: SatelliteState = {
+      ...BASE,
+      reactionWheels: BASE.reactionWheels.filter((w) => w.id !== 2),
+    };
+    const { rerender } = mountModal();
+    await tick(400);
+    expect(scoringMock.scoreCalls).toBe(3);
+    expect(sectionText()).toContain('(1 ticks watched)');
+    rerender(
+      <MLAnomalyMonitorModal state={withoutRw2} ringBufferRef={{ current: new TelemetryRingBuffer(600, 32) }} onClose={() => undefined} />,
+    );
+    await tick(400);
+    expect(scoringMock.scoreCalls).toBe(5);
+    // ADCS held at 1 sample; EPS/THERMAL advanced to 2.
+    expect(sectionText()).toContain('(1 ticks watched)');
+    expect(sectionText()).toContain('(2 ticks watched)');
+    rerender(
+      <MLAnomalyMonitorModal state={BASE} ringBufferRef={{ current: new TelemetryRingBuffer(600, 32) }} onClose={() => undefined} />,
+    );
+    await tick(400);
+    expect(scoringMock.scoreCalls).toBe(8);
+  });
+
+  it('rescores when a recorded sample changes a subsystem (fault starts)', async () => {
+    // (6) counterpart: the skip must not freeze a subsystem whose inputs
+    // DID change. The fault ledger flips for beat 2; every subsystem
+    // records a faultActive sample, so all three rescore and the ALARM
+    // beating inside the fault is credited in the same beat it lands.
+    let call = 0;
+    faultLedger.getActiveFaults.mockImplementation(() =>
+      call >= 1 ? [{ type: 'POWER_RAIL_FAILURE', intensity: 1 }] : [],
+    );
+    svc.evaluateTelemetryVectorsBatch.mockImplementation(batchAlarming(() => true));
+    mountModal();
+    await tick(400);
+    call++;
+    expect(scoringMock.scoreCalls).toBe(3);
+    await tick(400);
+    expect(scoringMock.scoreCalls).toBe(6);
+    expect(sectionText()).toContain('1/1 events detected');
   });
 });

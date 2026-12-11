@@ -94,7 +94,7 @@ export function TeletypeWindow({ className = '', position = 'FLIGHT' }: Teletype
     // it is for; the mechanism is unchanged. W59-A: the dead `ringRef` read and
     // its `if (!ring) return` guard are gone with it.
     if (lines.length) setRevision((t) => t + 1);
-  }, [feed, paused]);
+  }, [feed, paused, ring]);
 
   // Keep the latest line in view while the machine runs; frozen while paused.
   // Deps: revision (the appended-batch counter — lines.length would miss a

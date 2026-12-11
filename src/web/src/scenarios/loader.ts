@@ -1,5 +1,5 @@
 import { parse } from 'yaml';
-import type { FDIRScenario, ScenarioTelemetrySignature } from '../types/satellite';
+import type { ExerciseDefinition, FDIRScenario, ScenarioTelemetrySignature } from '../types/satellite';
 
 import {
   compileInjectBlock,
@@ -131,10 +131,13 @@ function isFiniteNumber(value: unknown): value is number {
 
 // ── W59: the strict SHAPE gate ──────────────────────────────────────────────
 // validateScenarioDocument (src/shared/scenarioSchema.ts) owns the SEMANTIC rules
-// — required keys, enums, id pattern, step budget, intensity bound. It reads with
-// `String()`/`Number()` coercion, because that forgiving reading is the one the four
+// — required keys, enums, id pattern, step budget, intensity bound. It reads most
+// fields with `String()`/`Number()` coercion, because that forgiving reading is the one the four
 // bundled YAML packs and the flight-data templates under ../../src/scenarios were
-// authored against. What it does NOT do is check that a field has the TYPE the schema
+// authored against. (Its two timing fields, trigger_time_s/time_limit_s, are
+// typeof-guarded there since the Number() throw sweep: a mis-typed value on those
+// is reported by the shared validator itself and never reaches this gate — the
+// checks below for them are now belt-and-braces mirrors.) What it does NOT do is check that a field has the TYPE the schema
 // declares, so all of the following validated CLEAN and were compiled anyway:
 //
 //   title: 42                             -> compiled title "42"
@@ -443,6 +446,29 @@ export function compileTelemetrySignatures(raw: unknown): {
 }
 
 /**
+ * Compile the optional top-level `exercise:` block (the exercise-control overlay),
+ * mirroring compileTelemetrySignatures: absent -> `undefined` (the compiled scenario
+ * gains NO exercise key, so today's behaviour is byte-for-byte unchanged); present
+ * but not a mapping -> a path-qualified error that EXCLUDES the pack through
+ * loaderDiagnostics. The SEMANTIC rules (id equality, ref resolution, rubric
+ * bounds) already ran in validateScenarioAgainstSchema via exerciseErrors; this is
+ * the loader-side shape gate, gated on presence only. `approval_status` is advisory
+ * metadata in v1 — NOT a run gate — and `baseline_pin` never overrides the runtime
+ * scenarioSourceHash.
+ */
+export function compileExerciseBlock(raw: unknown): {
+  exercise: ExerciseDefinition | undefined;
+  errors: string[];
+} {
+  if (raw === undefined) return { exercise: undefined, errors: [] };
+  if (!isPlainRecord(raw)) {
+    return { exercise: undefined, errors: [`/exercise: must be a mapping, got ${typeName(raw)}`] };
+  }
+  const exercise = { ...raw } as unknown as ExerciseDefinition;
+  return { exercise, errors: [] };
+}
+
+/**
  * Compile one raw YAML document. Returns null (after recording diagnostics) when the
  * document is invalid. Injects are compiled through the same compileInjectBlock used by
  * the authoring modal, so authored and library scenarios share one decision path; the
@@ -570,6 +596,12 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
   const telemetrySignatures = compileTelemetrySignatures(doc['telemetry_signatures']);
   if (telemetrySignatures.errors.length) return fail(telemetrySignatures.errors);
 
+  // Optional exercise-control overlay: stamped ONLY when the pack declared an
+  // `exercise:` block, so a pack without one compiles byte-identically to before
+  // (no exercise key). Malformed (present but not a mapping) EXCLUDES the pack.
+  const exerciseBlock = compileExerciseBlock(doc['exercise']);
+  if (exerciseBlock.errors.length) return fail(exerciseBlock.errors);
+
   const scenario: FDIRScenario & {
     faultType?: SupportedFaultType;
     telemetrySignatures: ScenarioTelemetrySignature[];
@@ -592,8 +624,35 @@ export function compileScenario(rawYaml: string, sourceName: string): FDIRScenar
     // W39: library scenarios now carry their authored fault explicitly — same decision
     // path as authored scenarios (resolveScenarioFault honors faultType first).
     faultType: compiledInject.faultType,
-    injectParams: { ...compiledInject.numericParams, intensity: compiledInject.intensity },
+    // G2: stamp `intensity` ONLY when the pack declared one — on either
+    // source path compileInjectBlock reads (`inject.intensity ??
+    // inject.parameters.intensity`, faultRouting.ts:394; the shared
+    // validator bounds both paths to [0.1, 2], so a declared value passes
+    // through compiledInject.intensity unsanitized-by-clamping). Presence
+    // of the key IS the authored-vs-defaulted distinction
+    // resolveScenarioIntensity consumes: absent = the profile's
+    // faults.defaults may speak next, declared (even 1.0) = the pack
+    // pinned nominal and the profile must not override it. compileInjectBlock
+    // keeps its always-number contract for its other consumers; only this
+    // stamp is conditional. Under the bundled default profile (no defaults
+    // declared) the omission is invisible: resolution lands on 1.0 either way.
+    injectParams: {
+      ...compiledInject.numericParams,
+      ...((inject['intensity'] ?? declaredParams['intensity']) !== undefined
+        ? { intensity: compiledInject.intensity }
+        : {}),
+    },
     telemetrySignatures: telemetrySignatures.signatures,
+    // Optional exercise overlay: key present ONLY when the pack declared one
+    // (omitted-when-absent, like telemetrySignatures' precedent in reverse —
+    // here absence must not even add the key).
+    ...(exerciseBlock.exercise !== undefined ? { exercise: exerciseBlock.exercise } : {}),
+    // Evidence pack step 2: retain the raw YAML text on the compiled scenario
+    // so producers can stamp `scenarioSourceHash` (SHA-256 of this text) into
+    // the AAR. Server packs take this path too (`loadScenarioPacks` compiles
+    // with the same function), so a pack run names its source bytes, not only
+    // its pack id. Additive field; absent only on hand-built scenarios.
+    customYamlSource: rawYaml,
   };
   return scenario;
 }

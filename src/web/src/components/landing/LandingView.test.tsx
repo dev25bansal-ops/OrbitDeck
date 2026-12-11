@@ -27,6 +27,23 @@
  *     visible pause control exists and toggles aria-pressed.
  *  8. `prefers-reduced-motion: reduce` turns act-2 autoplay off.
  *  9. Both clips carry `preload="none"` and a poster (PERF-01 as a test).
+ * 10. Failure honesty (SpacecraftFilm pattern): a rejected play() or a
+ *     <video> error event shows the per-act unavailable state and drops the
+ *     live control; the visible playing/paused labels derive from the
+ *     element's real onPlay/onPause/onEnded events, never click intent.
+ *     Act 2's resource is a child <source>, whose selection failure fires
+ *     the non-bubbling `error` event at the <source>, not the <video> — so
+ *     the <source> carries the same onError handler (pinned by firing the
+ *     event on the source element itself). Act 1's src is a direct video
+ *     attribute, so its error fires on the video, correctly today.
+ *     Act 1's label is event-derived like act 2's: click intent
+ *     (actOneWanted) gates only src/effect; a press with a stalled play()
+ *     leaves the "Play"/not-pressed label until the element fires `play`.
+ *
+ *     NOTE on tests 7/I6 staying green under the event-driven labels: their
+ *     stubs resolve play() without firing a `play` event (jsdom cannot), so
+ *     those pins now fire the element event a browser would before asserting
+ *     the flipped label — the act-2 toggle flow is otherwise unchanged.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -128,6 +145,49 @@ function stubIntersectionObserver(): { fire: () => void; observed: Element[] } {
     },
   };
 }
+
+/**
+ * Failure-honesty pins for the archive acts use a rejecting play(): the
+ * component must surface the unavailable state instead of swallowing the
+ * rejection and leaving a live-looking control over a dead external src.
+ */
+function stubMediaPlaybackRejects(): void {
+  vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() =>
+    Promise.reject(new Error('play() rejected: offline / not allowed')),
+  );
+  vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+}
+
+function stubMediaPlaybackPending(): void {
+  vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => new Promise<never>(() => undefined));
+  vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+}
+
+/**
+ * Deferred play(): every call returns a promise the test settles by hand,
+ * recorded per element. act 1 is the only act whose play effect runs in
+ * this stub's scene (act 2 autoplays only when motion is allowed and the
+ * clip is visible, which these renders do not trigger), so the rejects
+ * recorded for the act-1 element are exactly its play effect's attempts.
+ */
+function stubMediaPlaybackDeferred(): {
+  rejectsFor: (el: HTMLVideoElement) => Array<(reason: unknown) => void>;
+} {
+  const rejects = new Map<HTMLVideoElement, Array<(reason: unknown) => void>>();
+  vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(function (
+    this: HTMLMediaElement,
+  ) {
+    return new Promise<never>((_resolve, reject) => {
+      const list = rejects.get(this as HTMLVideoElement) ?? [];
+      list.push(reject);
+      rejects.set(this as HTMLVideoElement, list);
+    });
+  });
+  vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  return { rejectsFor: (el) => rejects.get(el) ?? [] };
+}
+
+const unavailableCopy = /Preview unavailable/;
 
 afterEach(() => {
   cleanup();
@@ -344,7 +404,14 @@ describe('LandingView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Play NASA footage/i }));
     expect(clip.getAttribute('src')).toBe(ACT_ONE_MEDIA.src);
 
+    // The second (Stop) press exists only once the element reports playback —
+    // the label is event-derived (see the stalled-play latch pin below);
+    // a browser fires `play` when playback actually starts.
+    fireEvent.play(clip);
     fireEvent.click(screen.getByRole('button', { name: /Stop NASA footage/i }));
+    // The Stop press ends playback (src cleared); the element's `pause`
+    // event, which a browser fires for pause(), returns the label to Play.
+    fireEvent.pause(clip);
     expect(clip.getAttribute('src')).toBeNull();
     // And the control flips back to the play affordance.
     expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
@@ -365,14 +432,22 @@ describe('LandingView', () => {
     expect(clip.muted).toBe(true);
     expect(clip.loop).toBe(true);
 
-    // WCAG 2.2.2 — the stop mechanism exists and toggles.
+    // WCAG 2.2.2 — the stop mechanism exists and toggles. The visible label
+    // follows the element's real events, not the click: jsdom's stubbed
+    // play() fires no `play` event, so the pin fires it as a browser would.
+    fireEvent.play(clip);
     const pause = screen.getByRole('button', { name: /Pause background footage/i });
     expect(pause.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(pause);
+    // pause() is asynchronous in a browser: the label follows the element's
+    // `pause` event, never the click itself (jsdom fires none on its own).
+    fireEvent.pause(clip);
     const resume = screen.getByRole('button', { name: /Play background footage/i });
     expect(resume.getAttribute('aria-pressed')).toBe('true');
-    // Toggling back returns to the pause affordance.
-    fireEvent.click(resume);
+    // Toggling back returns to the pause affordance (click → play-request →
+    // the element's own `play` event flips the label).
+    fireEvent.click(screen.getByRole('button', { name: /Play background footage/i }));
+    fireEvent.play(clip);
     expect(screen.getByRole('button', { name: /Pause background footage/i }).getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -504,6 +579,9 @@ describe('LandingView', () => {
     await waitFor(() => {
       expect((clip as HTMLVideoElement & { __played?: boolean }).__played).toBe(true);
     });
+    // The label flips only when the element reports it is actually playing
+    // (onPlay) — a resolved play() promise alone never claims playback.
+    fireEvent.play(clip);
     const nowPlaying = screen.getByTestId('landing-act2-toggle');
     expect(nowPlaying.getAttribute('aria-label')).toBe('Pause background footage');
     // The autoplay ATTRIBUTE stays off — the visitor chose to play, the browser
@@ -511,10 +589,257 @@ describe('LandingView', () => {
     // the one that started it.
     expect(clip.autoplay).toBe(false);
 
-    // And the same control then pauses, honestly labelled.
+    // And the same control then pauses, honestly labelled — the label flips
+    // on the element's `pause` event, which a browser fires for pause().
     fireEvent.click(nowPlaying);
+    fireEvent.pause(clip);
     expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe(
       'Play background footage',
     );
+  });
+
+  // ── Archive failure honesty (SpacecraftFilm pattern) ─────────────────────
+  // Both NASA archive acts must fail honestly: a rejected play() or a
+  // <video> error event shows the per-act unavailable state (naming the
+  // external archive) and drops the live-looking control, while the other
+  // act and the happy path stay untouched. Labels follow the element's
+  // real play/pause/ended events, never click intent alone.
+
+  it('act 1 shows the unavailable state when play() rejects, and drops its live control', async () => {
+    stubMediaPlaybackRejects();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act1') as HTMLVideoElement;
+    // Non-vacuity: the clip and its control rendered, nothing unavailable yet.
+    expect(clip.tagName).toBe('VIDEO');
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Play NASA footage/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    // The dead src is unloaded and no live-looking control remains for act 1…
+    expect(clip.getAttribute('src')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Play NASA footage/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Stop NASA footage/i })).toBeNull();
+    // …while act 2's control is untouched (per-act state, not a page failure).
+    expect(screen.getByTestId('landing-act2-toggle')).toBeTruthy();
+  });
+
+  it('act 1 shows the unavailable state on a video error event', async () => {
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act1') as HTMLVideoElement;
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.error(clip);
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: /Play NASA footage/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Stop NASA footage/i })).toBeNull();
+  });
+
+  it('act 2 shows the unavailable state when its play() rejects, and drops its live control', async () => {
+    stubMatchMedia(true);
+    stubMediaPlaybackRejects();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    // Non-vacuity: reduced motion keeps autoplay off, so the resting control
+    // is the Play affordance and nothing is unavailable before the press.
+    expect(clip.autoplay).toBe(false);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Play background footage');
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('landing-act2-toggle'));
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    expect(screen.queryByTestId('landing-act2-toggle')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Play background footage/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Pause background footage/i })).toBeNull();
+    // The dead external source is unloaded, not left fetchable behind the label.
+    expect(clip.querySelector('source')).toBeNull();
+    // Act 1's control is untouched.
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+  });
+
+  it('act 2 shows the unavailable state on a video error event', async () => {
+    stubMatchMedia(true);
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    expect(screen.getByTestId('landing-act2-toggle')).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.error(clip);
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    expect(screen.queryByTestId('landing-act2-toggle')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Play background footage/i })).toBeNull();
+  });
+
+  it('act 2 shows the unavailable state on a source-element error event', async () => {
+    // The real delivery path: act 2's resource is a child <source>; in a
+    // browser a selection failure (404/DNS) fires `error` at that <source>
+    // (non-bubbling in Chrome), never at the <video>. Pre-fix the handler
+    // sat only on the <video>, unreachable from the source, so a browser
+    // (unlike this jsdom harness, whose synthetic propagation lets the
+    // <video> handler observe a source-originated error) would leave a
+    // live Play control over the dead source indefinitely.
+    stubMatchMedia(true);
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    const source = clip.querySelector('source');
+    // Non-vacuity: the control and the committed source both render first.
+    expect(source).not.toBeNull();
+    expect(screen.getByTestId('landing-act2-toggle')).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.error(source!);
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    expect(screen.queryByTestId('landing-act2-toggle')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Play background footage/i })).toBeNull();
+    // The gate unloads the dead source — so no loop of further source errors.
+    expect(clip.querySelector('source')).toBeNull();
+  });
+
+  it('act 1 happy path: labels follow the element play/pause/ended events, with no unavailable state', async () => {
+    stubMediaPlayback();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act1') as HTMLVideoElement;
+    // Non-vacuity: resting control present, no unavailable copy.
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Play NASA footage/i }));
+    expect(clip.getAttribute('src')).toBe(ACT_ONE_MEDIA.src);
+
+    // The label follows the element: `play` → Stop, `pause`/`ended` → Play.
+    fireEvent.play(clip);
+    expect(screen.getByRole('button', { name: /Stop NASA footage/i })).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.pause(clip);
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+
+    fireEvent.play(clip);
+    expect(screen.getByRole('button', { name: /Stop NASA footage/i })).toBeTruthy();
+    fireEvent.ended(clip);
+    expect(screen.getByRole('button', { name: /Play NASA footage/i })).toBeTruthy();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+  });
+
+  it('act 1 label stays "Play" while play() is stalled, and flips only on the play event', () => {
+    // The defect: the Stop label/aria-pressed were written from click
+    // intent, so for the whole load duration they claimed playback while
+    // clip.paused was true. Pre-fix the label flipped on the click itself,
+    // so the not-pressed assertions below fail against the old bytes.
+    stubMediaPlaybackPending();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act1') as HTMLVideoElement;
+    const playButton = screen.getByRole('button', { name: /Play NASA footage/i });
+    expect(playButton.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(playButton);
+
+    // Intent committed the src and called play(), but no `play` event has
+    // fired: the label must not claim playback yet.
+    expect(clip.getAttribute('src')).toBe(ACT_ONE_MEDIA.src);
+    const stalled = screen.getByRole('button', { name: /Play NASA footage/i });
+    expect(stalled.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByRole('button', { name: /Stop NASA footage/i })).toBeNull();
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    // Only the element's own `play` event flips the label to Stop/pressed.
+    fireEvent.play(clip);
+    const stop = screen.getByRole('button', { name: /Stop NASA footage/i });
+    expect(stop.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('act 1: a re-press while play() is pending keeps the live attempt authoritative', async () => {
+    // The defect: the wanted-but-not-playing branch invalidated the live
+    // attempt (attempt bump) and toggled intent false→true in one handler.
+    // React batches the toggle back to the same `true`, so the effect deps
+    // never changed and no second play() ran — but the bump had already
+    // made the first attempt's catch stale-guarded. A later rejection
+    // without a media error event (e.g. AbortError) could then never latch
+    // unavailable: src stayed bound and every later press repeated the
+    // no-op, stranding the control on "Play" permanently. The fix removes
+    // the bump+toggle, so intent stays `true`, the effect does not re-run,
+    // and the FIRST play() promise still governs.
+    const deferred = stubMediaPlaybackDeferred();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act1') as HTMLVideoElement;
+    const playButton = screen.getByRole('button', { name: /Play NASA footage/i });
+    expect(playButton.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(playButton);
+    // Non-vacuity: intent committed the src and issued exactly one play();
+    // the deferred rejection is recorded and ready to fire.
+    expect(clip.getAttribute('src')).toBe(ACT_ONE_MEDIA.src);
+    expect(deferred.rejectsFor(clip)).toHaveLength(1);
+
+    // The re-press while play() is still pending (label still "Play"): on
+    // the fixed code this is a no-op — intent unchanged, deps unchanged,
+    // no second play() call. (On the pre-fix code it ALSO issues no second
+    // play(), so this count alone is not the pin; the rejection below is.)
+    fireEvent.click(screen.getByRole('button', { name: /Play NASA footage/i }));
+    expect(deferred.rejectsFor(clip)).toHaveLength(1);
+    expect(clip.getAttribute('src')).toBe(ACT_ONE_MEDIA.src);
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    // Reject the still-live first attempt with an AbortError-shaped
+    // rejection and no media error event. Post-fix the attempt guard still
+    // matches, so the catch latches unavailable, withdraws the intent and
+    // unbinds the src. Pre-fix the catch was stale-guarded off: the latch
+    // can never fire, so the waitFor below times out and this test fails.
+    const abortError = new Error('play() interrupted');
+    abortError.name = 'AbortError';
+    await act(async () => {
+      deferred.rejectsFor(clip)[0](abortError);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(unavailableCopy)).toBeTruthy();
+    });
+    expect(clip.getAttribute('src')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Play NASA footage/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Stop NASA footage/i })).toBeNull();
+  });
+
+  it('act 2 happy path: labels follow the element play/pause/ended events, with no unavailable state', async () => {
+    stubMatchMedia(true);
+    stubMediaPlayback();
+    renderLanding();
+    const clip = screen.getByTestId('landing-clip-act2') as HTMLVideoElement;
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Play background footage');
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('landing-act2-toggle'));
+    await waitFor(() => {
+      expect((clip as HTMLVideoElement & { __played?: boolean }).__played).toBe(true);
+    });
+
+    // The label follows the element: `play` → Pause, `pause`/`ended` → Play.
+    fireEvent.play(clip);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Pause background footage');
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
+
+    fireEvent.pause(clip);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Play background footage');
+
+    fireEvent.play(clip);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Pause background footage');
+    fireEvent.ended(clip);
+    expect(screen.getByTestId('landing-act2-toggle').getAttribute('aria-label')).toBe('Play background footage');
+    expect(screen.queryByText(unavailableCopy)).toBeNull();
   });
 });

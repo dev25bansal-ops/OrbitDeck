@@ -1,5 +1,17 @@
 /**
- * §5.2 gap-1 — MCC visual regression (loose pixel envelope, NO golden diff).
+ * §5.2 gap-1 — MCC RENDER-LIVENESS ENVELOPE (loose pixel envelope, NO golden
+ * diff; NOT visual regression despite the historical filename — see below).
+ *
+ * Canonical name (2026-12-10 audit): this spec asserts (a) StripChart canvas
+ * pixel statistics, (b) GroundTrackWall + MissionTimeline raster envelopes
+ * (non-blank / luminance-spread / bright-feature floors, asserted since the
+ * 2026-12-10 audit), and (c) structural SVG/DOM shape. There is NO golden
+ * file and NO `toHaveScreenshot` (Wave 52 deleted it — see below); hue-only
+ * retints that keep every statistic in range still pass. The filename
+ * `mcc-visual-regression.spec.ts` is retained deliberately: production code
+ * and other specs cite it by name, and renaming would churn those references
+ * without changing a single assertion. Read "visual regression" in the
+ * filename as historical shorthand for "pixel-envelope liveness".
  *
  * Audit gap (MCC Folder Audit 2026-09-23 §5.2.1): the MCC canvas/SVG surfaces
  * — StripChart canvases, the GroundTrackWall SVG and the MissionTimeline Gantt
@@ -32,6 +44,20 @@
  * data-visible flag, and the Kp band; the Gantt must present lane labels,
  * the 1 Hz NOW line, and either segment/hold glyphs or honest empty-lane
  * markers (never a silently empty gantt).
+ *
+ * SVG raster envelopes (2026-12-10): the wall/timeline captures below are
+ * asserted, not merely attached. Floors derive from the palette tokens in
+ * src/index.css (void #0c1621 lum≈21, panel #142230, line #314559 lum≈66,
+ * dim #b6c4d2 lum≈190, text #eef3f9 lum≈242): a healthy wall is ~100 %
+ * non-black at LUM_FLOOR 8 (the void rect alone is lum≈21) with spread from
+ * graticule/coastline/track strokes, and a healthy gantt axis labels in dim
+ * (lum≈190) over panel bands. Floors are set ~10x below what those tokens
+ * imply so only blank/flat/compressed renderings fail. NOTE: `locator.screenshot()`
+ * of an SVG captures its viewport box — height can exceed the 720 viewport
+ * after scrollIntoView, and the capture follows the element, so no
+ * viewport-overflow assertion is made for these two (the 3D canvas in
+ * visual-regression.spec.ts likewise asserts only a non-collapsed box —
+ * its first-canvas locator is a below-fold chart canvas).
  */
 import { test, expect } from './_fixtures';
 import type { Locator } from '@playwright/test';
@@ -48,6 +74,21 @@ const SPREAD_FLOOR = 4;
 /** Axis text / trace pixels reach ≈ 175; paper+bands alone cap at ≈ 99
  *  (caution edge). 120 proves text or trace actually rasterized. */
 const MAX_LUM_FLOOR = 120;
+
+/** SVG raster floors for GroundTrackWall / MissionTimeline (see header).
+ *  Wall void #0c1621 (lum≈21) alone gives ~100 % non-black + mean≈21, so
+ *  these discriminate blank/flat captures, not healthy variation. */
+const SVG_NON_BLACK_FLOOR_PCT = 5;
+/** Healthy wall mean sits above the void (≈21) once panel/graticule/strokes
+ *  land; blank capture = 0. Timeline axis bands (panel/panel2) similarly. */
+const SVG_MEAN_LUM_FLOOR = 5;
+/** Healthy spread from graticule/coastline/strokes and gantt lane bands/text
+ *  is well above 4 (same floor as the strip); a flat wash collapses to ~0. */
+const SVG_SPREAD_FLOOR = 4;
+/** Bright-feature floor: wall station crosses/text in #eef3f9 (lum≈242) and
+ *  timeline lane labels in dim #b6c4d2 (lum≈190) must rasterize. 120 sits
+ *  far below both, ~2x above line-only lum≈66 — proves features, not wireframe. */
+const SVG_MAX_LUM_FLOOR = 120;
 
 // -- K5-08: deterministic Kp fixture ---------------------------------------
 // The Kp corner badge renders only when a Kp reading exists. Rather than let
@@ -311,10 +352,33 @@ test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural
     body: wallCapture,
     contentType: 'image/png',
   });
+  const wallStats = await statsForPng(page, wallCapture.toString('base64'));
   await testInfo.attach('ground-wall-pixel-stats', {
-    body: JSON.stringify(await statsForPng(page, wallCapture.toString('base64')), null, 2),
+    body: JSON.stringify(wallStats, null, 2),
     contentType: 'application/json',
   });
+  // Raster envelope (2026-12-10): previously these stats were attached but
+  // never asserted, so a blank/flat wall screenshot passed while every DOM
+  // shape check stayed green. Same loose floors as the strip (see header).
+  expect(
+    wallStats.pctNonBlack,
+    `GroundTrackWall capture is blank/black (${wallStats.pctNonBlack.toFixed(1)} % non-black) — ` +
+      `the wall SVG rasterized nothing (void rect alone is lum≈21, healthy ≈100 %).`,
+  ).toBeGreaterThanOrEqual(SVG_NON_BLACK_FLOOR_PCT);
+  expect(
+    wallStats.meanLum,
+    `GroundTrackWall capture mean luminance ${wallStats.meanLum.toFixed(1)} below floor — blank capture.`,
+  ).toBeGreaterThanOrEqual(SVG_MEAN_LUM_FLOOR);
+  expect(
+    wallStats.lumSpread,
+    `GroundTrackWall capture luminance spread ${wallStats.lumSpread.toFixed(1)} below floor — ` +
+      `flat wash: graticule/coastline/track strokes collapsed (retint-class regression).`,
+  ).toBeGreaterThanOrEqual(SVG_SPREAD_FLOOR);
+  expect(
+    wallStats.maxLum,
+    `GroundTrackWall capture max luminance ${wallStats.maxLum.toFixed(0)} — ` +
+      `no bright feature rasterized (station crosses/text ≈242, dim labels ≈190; floor 120).`,
+  ).toBeGreaterThanOrEqual(SVG_MAX_LUM_FLOOR);
 
   // ── 3. MissionTimeline Gantt: DOM shape (lane labels, NOW line, glyphs) ───
   const timeline = page.getByTestId('mission-timeline');
@@ -390,8 +454,32 @@ test('strip canvas pixel envelope + GroundTrackWall / MissionTimeline structural
     body: timelineCapture,
     contentType: 'image/png',
   });
+  const timelineStats = await statsForPng(page, timelineCapture.toString('base64'));
   await testInfo.attach('timeline-gantt-pixel-stats', {
-    body: JSON.stringify(await statsForPng(page, timelineCapture.toString('base64')), null, 2),
+    body: JSON.stringify(timelineStats, null, 2),
     contentType: 'application/json',
   });
+  // Raster envelope (2026-12-10): assert the gantt indices rasterized, not
+  // just that lane-label DOM nodes exist. Healthy axis bands + dim labels
+  // (≈190) clear every floor by a wide margin; a blank/flat SVG fails here
+  // even if its DOM shape checks above stay green.
+  expect(
+    timelineStats.pctNonBlack,
+    `MissionTimeline gantt capture is blank/black (${timelineStats.pctNonBlack.toFixed(1)} % non-black) — ` +
+      `the gantt SVG rasterized nothing.`,
+  ).toBeGreaterThanOrEqual(SVG_NON_BLACK_FLOOR_PCT);
+  expect(
+    timelineStats.meanLum,
+    `MissionTimeline gantt capture mean luminance ${timelineStats.meanLum.toFixed(1)} below floor — blank capture.`,
+  ).toBeGreaterThanOrEqual(SVG_MEAN_LUM_FLOOR);
+  expect(
+    timelineStats.lumSpread,
+    `MissionTimeline gantt capture luminance spread ${timelineStats.lumSpread.toFixed(1)} below floor — ` +
+      `flat wash: lane bands/labels collapsed (retint-class regression).`,
+  ).toBeGreaterThanOrEqual(SVG_SPREAD_FLOOR);
+  expect(
+    timelineStats.maxLum,
+    `MissionTimeline gantt capture max luminance ${timelineStats.maxLum.toFixed(0)} — ` +
+      `no axis/lane label rasterized (dim ≈190, text ≈242; floor 120).`,
+  ).toBeGreaterThanOrEqual(SVG_MAX_LUM_FLOOR);
 });

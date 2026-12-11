@@ -44,6 +44,7 @@ import {
   compileSpacecraftProfile,
   type SpacecraftProfile,
 } from '../../src/data/spacecraftProfile';
+import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
 
 /**
  * A profile as a customer would ship it. Two channels on purpose:
@@ -226,5 +227,364 @@ channels:
     const result = compileSpacecraftProfile(parse(SAMPLE_YAML.replace('schemaVersion: 1', 'schemaVersion: 99')));
     expect(result.profile).toBeNull();
     expect(result.problems.some((p) => p.code === 'profile/unsupported-version')).toBe(true);
+  });
+});
+
+// ── spacecraft block (G1 vertical slice): a plain-data vehicle the twin flies ──
+
+/**
+ * A profile WITH a `spacecraft:` block. The TLE lines are the bundled Pixxel
+ * Firefly-01 representative set (NORAD 59112) taken from the fleet table
+ * itself, so the fixture cannot drift from a checksum-valid source; the
+ * corruption tests below break a digit on purpose.
+ */
+const FLEET0 = SPACECRAFT_MODELS[0]!;
+const SPACECRAFT_YAML = `
+schemaVersion: 1
+id: acme-cubesat-3u
+name: ACME 3U Bus
+channels:
+  - id: dd-roll
+    title: ROLL ANGLE
+    unit: deg
+    range: { min: -30, max: 30 }
+    extractor: gnc-roll
+spacecraft:
+  id: acme-3u-01
+  name: ACME 3U Flight Model
+  category: 16U CubeSat
+  busType: Pixxel Firefly Class
+  massKg: 8.5
+  orbitAltitudeKm: 510
+  inclinationDeg: 97.4
+  primaryMission: Hyperspectral Earth observation
+  payloadType: VNIR+SWIR Imager
+  orbitalPeriodMin: 95.0
+  tleLine1: "${FLEET0.tleLine1}"
+  tleLine2: "${FLEET0.tleLine2}"
+`;
+
+describe('G1 spacecraft profile — the optional spacecraft block', () => {
+  it('compiles the block into a plain-data SpacecraftModel', () => {
+    const profile = compileOk(SPACECRAFT_YAML);
+    expect(profile.spacecraft).toEqual({
+      id: 'acme-3u-01',
+      name: 'ACME 3U Flight Model',
+      category: '16U CubeSat',
+      busType: 'Pixxel Firefly Class',
+      massKg: 8.5,
+      orbitAltitudeKm: 510,
+      inclinationDeg: 97.4,
+      primaryMission: 'Hyperspectral Earth observation',
+      payloadType: 'VNIR+SWIR Imager',
+      orbitalPeriodMin: 95.0,
+      tleLine1: FLEET0.tleLine1,
+      tleLine2: FLEET0.tleLine2,
+    });
+    // Plain data only: it must survive structuredClone to the worker unchanged
+    // (the profile itself holds closures and must never cross that boundary).
+    expect(structuredClone(profile.spacecraft)).toEqual(profile.spacecraft);
+  });
+
+  it('an absent spacecraft block compiles to null (shipped profiles unchanged)', () => {
+    const profile = compileOk(SAMPLE_YAML);
+    expect(profile.spacecraft).toBeNull();
+  });
+
+  it('rejects the WHOLE document when a TLE checksum is bad', () => {
+    const badLine1 = `${FLEET0.tleLine1!.slice(0, -1)}${(Number(FLEET0.tleLine1!.at(-1)) + 1) % 10}`;
+    const result = compileSpacecraftProfile(parse(SPACECRAFT_YAML.replace(FLEET0.tleLine1!, badLine1)));
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-tle')).toBe(true);
+  });
+
+  it('rejects a lone TLE line (the pair is all-or-nothing)', () => {
+    const lone = SPACECRAFT_YAML.replace(`  tleLine2: "${FLEET0.tleLine2}"\n`, '');
+    const result = compileSpacecraftProfile(parse(lone));
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-tle')).toBe(true);
+  });
+
+  it('rejects an implausible altitude (a typo must not fly the twin)', () => {
+    for (const altitude of ['-510', '0', '999999999']) {
+      const result = compileSpacecraftProfile(
+        parse(SPACECRAFT_YAML.replace('orbitAltitudeKm: 510', `orbitAltitudeKm: ${altitude}`)),
+      );
+      expect(result.profile, `altitude ${altitude} must reject`).toBeNull();
+      expect(result.problems.some((p) => p.code === 'profile/bad-spacecraft')).toBe(true);
+    }
+  });
+
+  it('rejects a category outside the closed union rather than coercing it', () => {
+    const result = compileSpacecraftProfile(parse(SPACECRAFT_YAML.replace('category: 16U CubeSat', 'category: 3U CubeSat')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-spacecraft');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('3U CubeSat');
+  });
+
+  it('rejects a busType outside the closed union rather than coercing it', () => {
+    const result = compileSpacecraftProfile(parse(SPACECRAFT_YAML.replace('busType: Pixxel Firefly Class', 'busType: ACME Bus')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-spacecraft');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('ACME Bus');
+  });
+
+  it('rejects a non-finite inclination', () => {
+    const result = compileSpacecraftProfile(parse(SPACECRAFT_YAML.replace('inclinationDeg: 97.4', 'inclinationDeg: "north"')));
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-spacecraft')).toBe(true);
+  });
+});
+
+// ── channel provenance (declared value-origin metadata) ──────────────────────
+// The contract: `provenance` is OPTIONAL declared metadata on a channel def
+// (`types/channels.ts`, `ChannelProvenance`). Absent = undeclared, which is
+// every shipped bundled def, so `spacecraftProfileEquivalence.test.ts`'s
+// byte-equality holds untouched. A declared value passes through unchanged;
+// an unknown value rejects the WHOLE document (profile/bad-provenance) — a
+// typo must not silently degrade to "measured", which is the conflation the
+// field exists to remove. Metadata only: extractor resolution is unchanged.
+describe('channel provenance', () => {
+  it('passes a declared provenance through on the compiled def', () => {
+    const result = compileSpacecraftProfile(
+      parse(SAMPLE_YAML.replace('extractor: gnc-roll', 'extractor: gnc-roll\n    provenance: estimated')),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.profile).not.toBeNull();
+    expect(result.profile!.getChannel('dd-roll')!.provenance).toBe('estimated');
+    // Still telemetered — provenance never routes extraction.
+    expect(result.profile!.isTelemetered('dd-roll')).toBe(true);
+  });
+
+  it('leaves provenance absent (undefined, no key) when undeclared', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML));
+    expect(result.problems).toEqual([]);
+    const def = result.profile!.getChannel('dd-roll')!;
+    expect(def.provenance).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(def, 'provenance')).toBe(false);
+  });
+
+  it('accepts every provenance union member', () => {
+    for (const value of ['measured', 'estimated', 'predicted'] as const) {
+      const result = compileSpacecraftProfile(
+        parse(SAMPLE_YAML.replace('extractor: gnc-roll', `extractor: gnc-roll\n    provenance: ${value}`)),
+      );
+      expect(result.profile, `provenance ${value} must compile`).not.toBeNull();
+      expect(result.profile!.getChannel('dd-roll')!.provenance).toBe(value);
+    }
+  });
+
+  it('rejects an unknown provenance whole-doc, naming the offending value', () => {
+    // 'flagged' is pinned here deliberately: ML flags are MLInferenceResult,
+    // never channel values, so the research label must stay OUT of the union.
+    for (const value of ['flagged', 'recorded', 'guessed']) {
+      const result = compileSpacecraftProfile(
+        parse(SAMPLE_YAML.replace('extractor: gnc-roll', `extractor: gnc-roll\n    provenance: ${value}`)),
+      );
+      expect(result.profile, `provenance ${value} must reject`).toBeNull();
+      const finding = result.problems.find((p) => p.code === 'profile/bad-provenance');
+      expect(finding, `provenance ${value} must raise bad-provenance`).toBeDefined();
+      expect(finding!.channelId).toBe('dd-roll');
+      expect(finding!.message).toContain(value);
+    }
+  });
+
+  it('rejects a non-string provenance whole-doc', () => {
+    const result = compileSpacecraftProfile(
+      parse(SAMPLE_YAML.replace('extractor: gnc-roll', 'extractor: gnc-roll\n    provenance: 42')),
+    );
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-provenance')).toBe(true);
+  });
+});
+
+// ── packets block (G2): the CCSDS APID map ─────────────────────────────────────
+// Schema rules REIMPLEMENTED here (no code/values copied from any external
+// APID table — licence null): the block is an APID map only. Contract:
+// absent block → `packets === null` (inspector default, byte-identical);
+// present block → strict whole-doc reject on any problem: hex-STRING APID
+// `^0x[0-9A-F]{3}$` only (lowercase/integer rejected), 0x7FF Idle reserved,
+// 0x800–0xFFF out of range, dup value/name rejected, unknown enums rejected
+// naming the supported set, `ancillaryOctets` required iff ancillary|both
+// and forbidden otherwise. The numeric value is parsed ONCE at compile.
+describe('G2 profile packets block — the CCSDS APID map', () => {
+  const PACKETS_YAML = `
+packets:
+  apids:
+    - name: CUSTOM_HK
+      apid: "0x101"
+      type: telemetry
+      secondaryHeader: timecode
+    - name: CUSTOM_CMD
+      apid: "0x7FE"
+      type: telecommand
+      secondaryHeader: both
+      ancillaryOctets: 3
+`;
+
+  it('compiles a valid packets block, parsing each APID once', () => {
+    const profile = compileOk(SAMPLE_YAML + PACKETS_YAML);
+    expect(profile.packets).toEqual({
+      apids: [
+        { name: 'CUSTOM_HK', apid: '0x101', apidValue: 0x101, type: 'telemetry', secondaryHeader: 'timecode' },
+        { name: 'CUSTOM_CMD', apid: '0x7FE', apidValue: 0x7fe, type: 'telecommand', secondaryHeader: 'both', ancillaryOctets: 3 },
+      ],
+    });
+    // Plain data only — round-trips structuredClone like the spacecraft model.
+    expect(structuredClone(profile.packets)).toEqual(profile.packets);
+  });
+
+  it('an absent packets block compiles to null, leaving the inspector default untouched', () => {
+    const profile = compileOk(SAMPLE_YAML);
+    expect(profile.packets).toBeNull();
+  });
+
+  it('rejects a lowercase hex APID (one canonical spelling only)', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('"0x101"', '"0x101"'.replace('1', 'a'))));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-apid');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('0xa01');
+  });
+
+  it('rejects an INTEGER apid (hex strings only)', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('apid: "0x101"', 'apid: 257')));
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-apid')).toBe(true);
+  });
+
+  it('rejects the Idle APID 0x7FF, naming Idle/reserved', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('"0x101"', '"0x7FF"')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-apid');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('Idle');
+    expect(finding!.message).toContain('reserved');
+  });
+
+  it('range-rejects 0x800–0xFFF (beyond the 11-bit APID field)', () => {
+    for (const apid of ['0x800', '0xFFF']) {
+      const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('"0x101"', `"${apid}"`)));
+      expect(result.profile, `apid ${apid} must reject`).toBeNull();
+      const finding = result.problems.find((p) => p.code === 'profile/bad-apid');
+      expect(finding, `apid ${apid} must raise bad-apid`).toBeDefined();
+      expect(finding!.message).toContain('11-bit');
+    }
+  });
+
+  it('rejects a duplicate APID value whole-doc', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('"0x7FE"', '"0x101"')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-apid');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('duplicate');
+  });
+
+  it('rejects a duplicate packet name whole-doc', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('name: CUSTOM_CMD', 'name: CUSTOM_HK')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-apid');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('CUSTOM_HK');
+  });
+
+  it('rejects an unknown type enum, naming the supported set', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('type: telecommand', 'type: uplink')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('uplink');
+    expect(finding!.message).toContain('telemetry');
+    expect(finding!.message).toContain('telecommand');
+  });
+
+  it('rejects an unknown secondaryHeader enum, naming the supported set', () => {
+    const result = compileSpacecraftProfile(parse(SAMPLE_YAML + PACKETS_YAML.replace('secondaryHeader: timecode', 'secondaryHeader: full')));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('full');
+    expect(finding!.message).toContain('none');
+    expect(finding!.message).toContain('timecode');
+    expect(finding!.message).toContain('ancillary');
+    expect(finding!.message).toContain('both');
+  });
+
+  it('requires ancillaryOctets when secondaryHeader is ancillary|both', () => {
+    const missing = SAMPLE_YAML + PACKETS_YAML.replace('      ancillaryOctets: 3\n', '');
+    const result = compileSpacecraftProfile(parse(missing));
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('ancillaryOctets is required');
+    expect(finding!.message).toContain("'both'");
+  });
+
+  it('forbids ancillaryOctets when secondaryHeader is none|timecode', () => {
+    const result = compileSpacecraftProfile(
+      parse(SAMPLE_YAML + PACKETS_YAML.replace('secondaryHeader: timecode', 'secondaryHeader: timecode\n      ancillaryOctets: 2')),
+    );
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('ancillaryOctets is forbidden');
+    expect(finding!.message).toContain("'timecode'");
+  });
+
+  it('rejects a non-array apids block', () => {
+    const result = compileSpacecraftProfile(parse(`${SAMPLE_YAML}\npackets:\n  apids: not-an-array\n`));
+    expect(result.profile).toBeNull();
+    expect(result.problems.some((p) => p.code === 'profile/bad-packets')).toBe(true);
+  });
+
+  it('rejects ancillaryOctets: 0 in the required branch (flag 1 with a 0-octet header)', () => {
+    const result = compileSpacecraftProfile(
+      parse(SAMPLE_YAML + PACKETS_YAML.replace('ancillaryOctets: 3', 'ancillaryOctets: 0')),
+    );
+    expect(result.profile).toBeNull();
+    const finding = result.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('ancillaryOctets must be a positive integer');
+    expect(finding!.message).toContain("'both'");
+  });
+
+  it('bounds ancillaryOctets so the 16-bit packet data length field cannot overflow', () => {
+    // both: timecode 6 + ancillary + user data 14 - 1 <= 65535  =>  ancillary <= 65516.
+    const overBoth = compileSpacecraftProfile(
+      parse(SAMPLE_YAML + PACKETS_YAML.replace('ancillaryOctets: 3', 'ancillaryOctets: 65517')),
+    );
+    expect(overBoth.profile).toBeNull();
+    const bothFinding = overBoth.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(bothFinding).toBeDefined();
+    expect(bothFinding!.message).toContain('maximum ancillaryOctets');
+    expect(bothFinding!.message).toContain('65516');
+
+    const atBothMax = compileSpacecraftProfile(
+      parse(SAMPLE_YAML + PACKETS_YAML.replace('ancillaryOctets: 3', 'ancillaryOctets: 65516')),
+    );
+    expect(atBothMax.problems).toEqual([]);
+    expect(atBothMax.profile).not.toBeNull();
+
+    // ancillary-only: ancillary + 14 - 1 <= 65535  =>  ancillary <= 65522.
+    const ancillaryOnly = (n: number): string => `
+packets:
+  apids:
+    - name: ANC_ONLY
+      apid: "0x301"
+      type: telemetry
+      secondaryHeader: ancillary
+      ancillaryOctets: ${n}
+`;
+    const overAncillary = compileSpacecraftProfile(parse(SAMPLE_YAML + ancillaryOnly(65523)));
+    expect(overAncillary.profile).toBeNull();
+    const ancFinding = overAncillary.problems.find((p) => p.code === 'profile/bad-packets');
+    expect(ancFinding).toBeDefined();
+    expect(ancFinding!.message).toContain('65522');
+
+    const atAncillaryMax = compileSpacecraftProfile(parse(SAMPLE_YAML + ancillaryOnly(65522)));
+    expect(atAncillaryMax.problems).toEqual([]);
+    expect(atAncillaryMax.profile).not.toBeNull();
   });
 });

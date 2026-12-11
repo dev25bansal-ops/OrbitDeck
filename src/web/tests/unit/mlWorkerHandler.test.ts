@@ -152,3 +152,82 @@ describe('mlInference.worker — batch isolation', () => {
     expect(res.results[1]!.ok).toBe(false);
   });
 });
+
+// Subpath-portable (vite base './'): the service resolves the model URL
+// against document.baseURI and hands the worker the root-absolute pathname
+// ('/models/onnx/...' in production, '/demo/models/onnx/...' or deeper under
+// a subpath mount) — a relative './models/...' would resolve against the
+// worker script URL (dist/assets/mlInference.worker-*.js) and 404. The
+// worker gate must accept the root-absolute forms end-to-end — session
+// created, no 'error' reply — while still refusing traversal under a
+// subpath prefix and refusing the relative form outright.
+describe('mlInference.worker — subpath BASE_URL forms', () => {
+  it('accepts a root-absolute model URL (production mount root)', async () => {
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 10, modelUrl: '/models/onnx/detector_adcs.onnx' });
+    expect(worker.last<{ type: string }>().type).toBe('sessionInfo');
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a subpath-prefixed model URL', async () => {
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 11, modelUrl: '/demo/models/onnx/detector_adcs.onnx' });
+    expect(worker.last<{ type: string }>().type).toBe('sessionInfo');
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the worker-relative ./ form and never creates a session', async () => {
+    // './models/onnx/...' resolved inside the worker lands under
+    // dist/assets/ (the worker chunk's directory) and 404s — the service
+    // must hand over a document-resolved pathname instead, so the gate
+    // refuses the relative spelling rather than admitting a dead URL.
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 13, modelUrl: './models/onnx/detector_adcs.onnx' });
+    const err = worker.last<{ type: string; message: string }>();
+    expect(err.type).toBe('error');
+    expect(err.message).toMatch(/model URL/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('still refuses traversal under a subpath prefix and never creates a session', async () => {
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 12, modelUrl: '/demo/models/onnx/../../secret.onnx' });
+    const err = worker.last<{ type: string; message: string }>();
+    expect(err.type).toBe('error');
+    expect(err.message).toMatch(/model URL/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a backslash mount segment and never creates a session (cross-origin smuggle)', async () => {
+    // Pre-fix `/\evil.com/models/onnx/…` PASSED the gate and `new URL(that,
+    // workerUrl)` (ORT's fetch resolution) lands on evil.com — an attacker
+    // ONNX in the inference worker. The segment class now excludes `\`.
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 14, modelUrl: '/\\evil.com/models/onnx/detector_adcs.onnx' });
+    const err = worker.last<{ type: string; message: string }>();
+    expect(err.type).toBe('error');
+    expect(err.message).toMatch(/model URL/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a percent-encoded mount segment end-to-end (session created)', async () => {
+    // The service hands over `URL.pathname` (percent-encoded), so a mount
+    // like /caf%C3%A9/ reaches the worker in this exact spelling; the gate
+    // decodes per segment and accepts — pre-fix every `%` segment refused
+    // and the detector silently fell back to z-score.
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 15, modelUrl: '/caf%C3%A9/models/onnx/detector_adcs.onnx' });
+    expect(worker.last<{ type: string }>().type).toBe('sessionInfo');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith('/caf%C3%A9/models/onnx/detector_adcs.onnx', expect.anything());
+  });
+
+  it('refuses an encoded-separator mount segment and never creates a session', async () => {
+    stubSession({ label: [0, 1] });
+    await worker.sendAsync({ type: 'init', id: 16, modelUrl: '/a%2fb/models/onnx/detector_adcs.onnx' });
+    const err = worker.last<{ type: string; message: string }>();
+    expect(err.type).toBe('error');
+    expect(err.message).toMatch(/model URL/i);
+    expect(create).not.toHaveBeenCalled();
+  });
+});

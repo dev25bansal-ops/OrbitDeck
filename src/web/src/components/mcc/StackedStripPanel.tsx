@@ -7,6 +7,7 @@
  */
 import { StripChart, type StripLimits, type StripRange, type StripSample } from './StripChart';
 import { lapCaption } from './stackedStripPanelLogic';
+import type { ChannelProvenance } from '../../types/channels';
 
 export interface StripChannel {
   /** Stable React key + empty-state id (e.g. "eps-bus-v"). */
@@ -17,6 +18,8 @@ export interface StripChannel {
   range: StripRange;
   limits?: StripLimits;
   nominalValue?: number;
+  /** Declared value origin; absent (every shipped def) renders no badge. */
+  provenance?: ChannelProvenance;
   /** Per-channel override of the panel sweep window (seconds). */
   windowS?: number;
 }
@@ -69,6 +72,7 @@ export function StackedStripPanel({
             range={ch.range}
             limits={ch.limits}
             nominalValue={ch.nominalValue}
+            provenance={ch.provenance}
             windowS={ch.windowS ?? windowS}
           />
         ))

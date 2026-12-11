@@ -4,7 +4,7 @@
  * and echo formatting are pure, so the whole contract is testable without
  * React, the twin, or a clock.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { FLIGHT_COMMANDS, TRAINEE_ALLOWED_COMMANDS } from '@shared/commandVocabulary';
 import {
   appendLog,
@@ -12,6 +12,7 @@ import {
   COMMAND_ECHO_EVENT,
   consoleAccess,
   cycleCompletionIndex,
+  classifyRoomError,
   decideUplinkRoute,
   describeNumericNearMiss,
   emitCommandEcho,
@@ -20,6 +21,7 @@ import {
   formatTplus,
   historyNav,
   isCommandEffect,
+  matchUplinkAck,
   moveCompletionIndex,
   notAuthorizedForSeat,
   parseCommand,
@@ -28,6 +30,7 @@ import {
   GATEWAY_ACK_WINDOW_MS,
   LOG_CAP,
   type CommandLogEntry,
+  type PendingUplink,
 } from './commandConsoleLogic';
 
 /** Small deterministic fixture mirroring the real underscore grammar. */
@@ -547,24 +550,97 @@ describe('isCommandEffect — gateway telecommand_executed correlation', () => {
   });
 
   /**
-   * K3R-01: the original test asserted only the constant `GATEWAY_ACK_WINDOW_MS`
-   * and never drove `isCommandEffect` across the boundary, so it proved nothing
-   * about behaviour. GATEWAY_ACK_WINDOW_MS is the tolerance inside the
-   * `findQueueEntry` correlation window — the ACK-effect match itself has no time
-   * term, so the boundary that IS behavioural is: an effect is accepted only
-   * while it is inside the window, and the documented 5 s is the exact edge.
+   * K3R-01 (rewritten): the original test re-implemented the window
+   * arithmetic inline (`elapsedMs <= GATEWAY_ACK_WINDOW_MS &&
+   * isCommandEffect(...)`) — the boundary lived only in the test body, so it
+   * passed even with the production logic broken or deleted. Production has
+   * no elapsed-time predicate: the window is the setTimeout arm at the three
+   * gateway consumers (CommandConsole.tsx:374-381, voiceUplink.tsx:154-161,
+   * WorkspaceGrid.tsx:137-143) — an effect arriving before that timer fires
+   * settles the wait OK (effect arm, guarded by the REAL matchUplinkAck);
+   * at/past it, the timer wins and the same effect is never credited (the
+   * wait settled ERR). There is no production export taking elapsedMs, so
+   * this neighbour drives the exact consumer wait shape (lines 353-381)
+   * with fake timers and pins the edge against the FIXED documented 5 s —
+   * a production change to the window value reds the pinned edge, which is
+   * what the old shape could never do.
    */
-  it('an ACK effect is accepted inside the correlation window and rejected past it', () => {
-    const effect = { type: 'command', commandName: 'ADCS_ENTER_SAFE_HOLD' };
-    const accept = (elapsedMs: number): boolean =>
-      elapsedMs <= GATEWAY_ACK_WINDOW_MS &&
-      isCommandEffect(effect, 'ADCS_ENTER_SAFE_HOLD');
+  it('an ACK effect is accepted inside the correlation window and rejected past it', async () => {
+    // The documented window, pinned as a literal (see above): this row is
+    // the discrimination anchor — deriving it from the constant would
+    // re-introduce the mirror defect.
+    const DOCUMENTED_WINDOW_MS = 5_000;
 
-    expect(accept(0)).toBe(true); // immediate
-    expect(accept(GATEWAY_ACK_WINDOW_MS - 1)).toBe(true); // just inside
-    expect(accept(GATEWAY_ACK_WINDOW_MS)).toBe(true); // exactly on the edge
-    expect(accept(GATEWAY_ACK_WINDOW_MS + 1)).toBe(false); // just outside
-    expect(accept(30_000)).toBe(false); // long after
+    // One in-flight uplink for this seat, as CommandConsole.tsx:331-337
+    // builds it (seatId = seatIdForRole(role)).
+    const queue: PendingUplink[] = [
+      { seq: 1, commandName: 'ADCS_ENTER_SAFE_HOLD', parameters: {}, seatId: 'ROOM-INSTRUCTOR' },
+    ];
+    const effect = {
+      type: 'command',
+      commandName: 'ADCS_ENTER_SAFE_HOLD',
+      parameters: {},
+      by: 'ROOM-INSTRUCTOR',
+    };
+
+    /**
+     * Settle one gateway wait exactly as the console does
+     * (CommandConsole.tsx:338-384): subscribe, correlating via the REAL
+     * matchUplinkAck; setTimeout(GATEWAY_ACK_WINDOW_MS) settles ERR
+     * unconfirmed. Returns which arm won and the operator message.
+     */
+    async function settleAt(effectAtMs: number | null): Promise<string> {
+      vi.useFakeTimers();
+      try {
+        const result = new Promise<string>((resolve) => {
+          let settled = false;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const finish = (r: string) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(r);
+          };
+          const onEffect = (eff: typeof effect) => {
+            if (eff.type !== 'command') return;
+            if (matchUplinkAck(queue, eff) === null) return;
+            finish('OK');
+          };
+          timer = setTimeout(
+            () =>
+              finish(
+                `ERR — NO GATEWAY REPORT within ${GATEWAY_ACK_WINDOW_MS / 1000}s — uplink unconfirmed.`,
+              ),
+            GATEWAY_ACK_WINDOW_MS,
+          );
+          if (effectAtMs !== null) {
+            setTimeout(() => onEffect(effect), effectAtMs);
+          }
+        });
+        const target = effectAtMs !== null ? effectAtMs : GATEWAY_ACK_WINDOW_MS;
+        await vi.advanceTimersByTimeAsync(target);
+        // Let the winning arm's continuation run before reading the result.
+        await Promise.resolve();
+        return result;
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    // Driving the REAL correlation (matchUplinkAck) in every row below is
+    // what makes the edge rows discriminate: break the production window
+    // (GATEWAY_ACK_WINDOW_MS, or the consumer setTimeout arm) and the
+    // just-inside / exactly-on rows flip.
+    expect(await settleAt(0)).toBe('OK'); // immediate
+    expect(await settleAt(DOCUMENTED_WINDOW_MS - 1)).toBe('OK'); // just inside
+    expect(await settleAt(DOCUMENTED_WINDOW_MS)).toContain('NO GATEWAY REPORT'); // exactly on the edge: the timer fires first
+    expect(await settleAt(DOCUMENTED_WINDOW_MS + 1)).toContain('NO GATEWAY REPORT'); // just outside
+    expect(await settleAt(30_000)).toContain('NO GATEWAY REPORT'); // long after
+
+    // The expiry line names the window it waited: the documented 5 s.
+    expect(await settleAt(null)).toBe(
+      'ERR — NO GATEWAY REPORT within 5s — uplink unconfirmed.',
+    );
   });
 
   it('the window edge rejects a LATE effect from another command', () => {
@@ -573,6 +649,21 @@ describe('isCommandEffect — gateway telecommand_executed correlation', () => {
     const late = { type: 'command', commandName: 'EPS_ISOLATE_BATTERY_CELL' };
     expect(isCommandEffect(late, 'ADCS_ENTER_SAFE_HOLD')).toBe(false);
     expect(GATEWAY_ACK_WINDOW_MS).toBeLessThan(30_000);
+  });
+});
+
+// ── GAP-4: a stale-session UNAUTHORIZED is a REJECT, not a transport fault ──
+describe('classifyRoomError — GAP-4 UNAUTHORIZED (stale session token)', () => {
+  const STALE_MSG = 'Session token expired or revoked — reconnect with a fresh mission token';
+
+  it('classifies UNAUTHORIZED as a gateway REJECT (the command provably never ran)', () => {
+    const verdict = classifyRoomError({ code: 'UNAUTHORIZED', message: STALE_MSG });
+    expect(verdict.kind).toBe('reject');
+    expect(verdict.outcome).toBe('REJECT');
+    expect(verdict.message).toBe(`GATEWAY REJ — ${STALE_MSG}`);
+    // It must NOT read as a transport fault whose outcome is UNKNOWN — that
+    // was the pre-fix operator line for a command the gateway never executed.
+    expect(verdict.message).not.toContain('UNKNOWN');
   });
 });
 

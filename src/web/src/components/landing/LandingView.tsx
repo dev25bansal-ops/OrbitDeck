@@ -113,14 +113,32 @@ export function LandingView({ onOpenConsole, onStartSampleDrill, onOpenAdoption,
 function LandingArchive() {
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   useEffect(() => setReducedMotion(prefersReducedMotion()), []);
+  // Act-1 intent/event split, mirroring act 2: actOneWanted is click intent
+  // and gates only the src binding and the play effect below; actOnePlaying
+  // is written by the element's onPlay/onPause/onEnded events (plus the
+  // catch/onError failure latches, as in act 2), so the label and
+  // aria-pressed can never claim playback while the element is still
+  // loading (clip.paused). The pause/ended handlers also withdraw the
+  // intent, clearing the src as the old playing-gated binding did on
+  // those events, so a later press re-runs the play effect.
+  const [actOneWanted, setActOneWanted] = useState(false);
   const [actOnePlaying, setActOnePlaying] = useState(false);
+  const [actOneUnavailable, setActOneUnavailable] = useState(false);
   const actOneVideoRef = useRef<HTMLVideoElement>(null);
+  const actOnePlayAttempt = useRef(0);
   const [actTwoPaused, setActTwoPaused] = useState(false);
-  const [actTwoUserPlaying, setActTwoUserPlaying] = useState(false);
+  const [actTwoPlaying, setActTwoPlaying] = useState(false);
+  const [actTwoUnavailable, setActTwoUnavailable] = useState(false);
   const actTwoVideoRef = useRef<HTMLVideoElement>(null);
+  const actTwoPlayAttempt = useRef(0);
   const [actTwoSourceReady, setActTwoSourceReady] = useState(() => typeof IntersectionObserver === 'undefined');
-  const actTwoCanAutoplay = !reducedMotion && !actTwoPaused;
-  const actTwoPlaying = actTwoUserPlaying || actTwoCanAutoplay;
+  const actTwoCanAutoplay = !reducedMotion && !actTwoPaused && !actTwoUnavailable;
+  // Explicit-play intent for act 2 ONLY (the reduced-motion press path):
+  // clicking Play while paused asks this effect to call play() after the
+  // gated <source> commits. It never drives the visible label — actTwoPlaying
+  // above is set exclusively by the element's onPlay/onPause/onEnded events,
+  // and this flag clears as soon as that play attempt settles.
+  const [actTwoPlayRequested, setActTwoPlayRequested] = useState(false);
 
   useEffect(() => {
     if (actTwoSourceReady) return;
@@ -137,30 +155,64 @@ function LandingArchive() {
   }, [actTwoSourceReady]);
 
   useEffect(() => {
-    // Effects run after the conditional src/source is committed.
-    if (actOnePlaying) actOneVideoRef.current?.play().catch(() => undefined);
-  }, [actOnePlaying]);
+    // Effects run after the conditional src is committed: the src binding is
+    // gated on the intent flag, not on the (event-derived) playing state.
+    if (!actOneWanted || actOneUnavailable) return;
+    const video = actOneVideoRef.current;
+    if (!video) return;
+    const attempt = ++actOnePlayAttempt.current;
+    void video.play().catch(() => {
+      if (attempt !== actOnePlayAttempt.current) return;
+      setActOneUnavailable(true);
+      setActOnePlaying(false);
+      setActOneWanted(false);
+    });
+  }, [actOneWanted, actOneUnavailable]);
   useEffect(() => {
-    if (!actTwoUserPlaying) return;
+    if (!actTwoPlayRequested || actTwoUnavailable) return;
     const video = actTwoVideoRef.current;
     if (!video) return;
     video.currentTime = 0;
-    video.play().catch(() => undefined);
-  }, [actTwoUserPlaying]);
+    const attempt = ++actTwoPlayAttempt.current;
+    void video.play().catch(() => {
+      if (attempt !== actTwoPlayAttempt.current) return;
+      setActTwoUnavailable(true);
+      setActTwoPlaying(false);
+    });
+    setActTwoPlayRequested(false);
+  }, [actTwoPlayRequested, actTwoUnavailable]);
 
   const toggleActOne = () => {
-    if (actOnePlaying) actOneVideoRef.current?.pause();
-    setActOnePlaying(!actOnePlaying);
+    if (actOneUnavailable) return;
+    if (actOnePlaying) {
+      actOnePlayAttempt.current++;
+      actOneVideoRef.current?.pause();
+      setActOneWanted(false);
+    } else if (actOneWanted) {
+      // A play press is still pending (no `play` event yet, clip.paused):
+      // the visible label is still "Play", so this press is another play
+      // intent, not a pause. Leave the live attempt alone — no attempt
+      // bump and no false→true toggle: the toggle batches back to the
+      // same `true`, so the effect deps would never change and no second
+      // play() would run, while the bump would make the first attempt's
+      // catch stale. Intent staying `true` keeps the original play()
+      // promise authoritative: its catch still latches unavailable (and
+      // withdraws the intent) if it rejects, and a later `play` event
+      // flips the label as usual.
+    } else {
+      setActOneWanted(true);
+    }
   };
   const toggleActTwo = () => {
+    if (actTwoUnavailable) return;
     if (actTwoPlaying) {
+      actTwoPlayAttempt.current++;
       actTwoVideoRef.current?.pause();
       setActTwoPaused(true);
-      setActTwoUserPlaying(false);
     } else {
       setActTwoPaused(false);
       setActTwoSourceReady(true);
-      setActTwoUserPlaying(true);
+      setActTwoPlayRequested(true);
     }
   };
 
@@ -177,21 +229,28 @@ function LandingArchive() {
           <figure className="od-reference-card">
             <video
               ref={actOneVideoRef}
-              src={actOnePlaying ? ACT_ONE_MEDIA.src : undefined}
+              src={actOneWanted && !actOneUnavailable ? ACT_ONE_MEDIA.src : undefined}
               poster={ACT_ONE_MEDIA.poster}
               preload="none"
               playsInline
               muted
               aria-label="NASA footage of Dellingr CubeSat deployment in low Earth orbit"
               data-testid="landing-clip-act1"
-              onEnded={() => setActOnePlaying(false)}
+              onPlay={() => setActOnePlaying(true)}
+              onPause={() => { setActOnePlaying(false); setActOneWanted(false); }}
+              onEnded={() => { setActOnePlaying(false); setActOneWanted(false); }}
+              onError={() => { setActOneUnavailable(true); setActOnePlaying(false); setActOneWanted(false); }}
             />
             <figcaption>
               <span>{ACT_ONE_MEDIA.credit}</span>
-              <button type="button" className="od-public-button" onClick={toggleActOne} aria-pressed={actOnePlaying}>
-                {actOnePlaying ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-                {actOnePlaying ? 'Stop NASA footage' : 'Play NASA footage'}
-              </button>
+              {actOneUnavailable ? (
+                <span className="od-flight-film-unavailable" role="status">Preview unavailable — loads from an external archive</span>
+              ) : (
+                <button type="button" className="od-public-button" onClick={toggleActOne} aria-pressed={actOnePlaying}>
+                  {actOnePlaying ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                  {actOnePlaying ? 'Stop NASA footage' : 'Play NASA footage'}
+                </button>
+              )}
             </figcaption>
           </figure>
           <figure className="od-reference-card">
@@ -205,16 +264,35 @@ function LandingArchive() {
               muted
               aria-label="NASA footage of the Orion Mission Evaluation Room"
               data-testid="landing-clip-act2"
+              onPlay={() => setActTwoPlaying(true)}
+              onPause={() => setActTwoPlaying(false)}
+              onEnded={() => setActTwoPlaying(false)}
+              onError={() => { setActTwoUnavailable(true); setActTwoPlaying(false); }}
             >
-              {actTwoSourceReady && <source src={ACT_TWO_MEDIA.src} type="video/mp4" />}
+              {/* A resource-selection failure (404/DNS) fires the non-bubbling
+                  `error` event at this <source>, never at the <video> — the
+                  video's onError above never runs (Chrome). The same handler
+                  on the source latches unavailable; once latched, the gate
+                  unmounts the source, so no second event can follow. */}
+              {actTwoSourceReady && !actTwoUnavailable && (
+                <source
+                  src={ACT_TWO_MEDIA.src}
+                  type="video/mp4"
+                  onError={() => { setActTwoUnavailable(true); setActTwoPlaying(false); }}
+                />
+              )}
             </video>
             <figcaption>
               <span>{ACT_TWO_MEDIA.credit}</span>
-              <button type="button" className="od-public-button" onClick={toggleActTwo} aria-pressed={actTwoPaused}
-                aria-label={actTwoPlaying ? 'Pause background footage' : 'Play background footage'} data-testid="landing-act2-toggle">
-                {actTwoPlaying ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-                {actTwoPlaying ? 'Pause' : 'Play'}
-              </button>
+              {actTwoUnavailable ? (
+                <span className="od-flight-film-unavailable" role="status">Preview unavailable — loads from an external archive</span>
+              ) : (
+                <button type="button" className="od-public-button" onClick={toggleActTwo} aria-pressed={actTwoPaused}
+                  aria-label={actTwoPlaying ? 'Pause background footage' : 'Play background footage'} data-testid="landing-act2-toggle">
+                  {actTwoPlaying ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                  {actTwoPlaying ? 'Pause' : 'Play'}
+                </button>
+              )}
             </figcaption>
           </figure>
         </div>

@@ -652,6 +652,8 @@ export class SatelliteDigitalTwin {
     for (const alarm of this.alarms) {
       if (!alarm.cleared && SatelliteDigitalTwin.FAULT_ALARM_IDS[faultType]?.includes(alarm.id)) {
         alarm.cleared = true;
+        // Same raise clock (state.timestamp): present only once cleared.
+        alarm.clearedAt = this.state.timestamp;
       }
     }
     if (faultType === 'PROPULSION_OVERPRESSURE') {
@@ -692,6 +694,8 @@ export class SatelliteDigitalTwin {
       for (const alarm of this.alarms) {
         if (!alarm.cleared && SatelliteDigitalTwin.FAULT_ALARM_IDS[faultType]?.includes(alarm.id)) {
           alarm.cleared = true;
+          // Same raise clock (state.timestamp): present only once cleared.
+          alarm.clearedAt = this.state.timestamp;
         }
       }
       // DEFECT-1: same re-arm as clearFault — "clear all" must not leave the
@@ -1917,7 +1921,12 @@ export class SatelliteDigitalTwin {
 
   public acknowledgeAlarm(id: string): void {
     const alarm = this.alarms.find(a => a.id === id);
-    if (alarm) alarm.acknowledged = true;
+    if (alarm && !alarm.acknowledged) {
+      alarm.acknowledged = true;
+      // Same clock as the raise stamp (state.timestamp = Date.now() in update()):
+      // ack latency is only meaningful as acknowledgedAt - timestamp on ONE clock.
+      alarm.acknowledgedAt = this.state.timestamp;
+    }
   }
 
   public getAlarms(): AlarmItem[] {

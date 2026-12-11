@@ -50,23 +50,42 @@ toolchain as the web's `optimize-satellite-glb.mjs`.)
 The coordinator's brief assumed Unity 6 ships a built-in glTF/glTFast-based
 importer. **It does not.** Verified on this box's actual editor
 (Unity `6000.6.5f1`): no glTF types in `Unity.dll`/`UnityEditor.dll`, no glTF
-import module under `Editor/Data`, no gltfast in the package cache or
-`Packages/manifest.json`, and no `.glb` importer registered. A `.glb` dropped
-in `Assets/` today produces **no asset at all**. The community-standard importer
-is **GLTFast** (`com.unity.gltfast`), which also produces the `GLTF` asset type
-this importer's walk path expects.
+import module under `Editor/Data`, and no `.glb` importer registered without
+GLTFast. A `.glb` dropped in `Assets/` without this package produces **no
+asset at all**. The importer this project actually installs is **Atteneder
+glTFast** (`com.atteneder.gltfast`, version **6.20.0**). **Verified shape
+of this pin — it does NOT produce a `GLTF` asset:** its editor importer's
+main object is a **scene GameObject** (`Library/PackageCache/
+com.atteneder.gltfast@7e778180c5fe/Editor/Scripts/GltfImporter.cs:375-378`
+calls `ctx.SetMainObject(sceneGo)`), and its runtime component is
+**`GLTFast.GltfAsset`** (`Runtime/Scripts/GltfAsset.cs:17`:
+`public class GltfAsset : GltfAssetBase`). This importer's walk path
+still probes for a type named `GLTF` (`SatelliteGlbImporter.cs:149`:
+`TypeNameOf(gltfAsset) == "GLTF"`; `:652`:
+`asm.GetType("GltFast.GLTF", false)`), which does **not** match this
+pin's types as-is. The walk path needs a code follow-up before anyone
+claims it works with this pin.
 
-**Manifest line the coordinator must add** (do NOT hand-edit from this lane):
+**Manifest line already in `Packages/manifest.json:10`** (the dependency is
+installed; do NOT hand-edit casually):
 
 ```json
-"com.unity.gltfast": "7.5.0",
+"com.atteneder.gltfast": "https://github.com/atteneder/glTFast.git#openupm",
 ```
 
-`7.5.0` is a 7.x revision targeting Unity 6 (check the GitLab release page for
-the newest 7.x at apply time; the importer talks to GLTFast purely by
-reflection, so a 7.x patch rename degrades to a logged warning, not a compile
-break). Once added and the project reopened, the menu works as documented.
-Until then the menu fails loud with exactly this line in the Console.
+That git ref is mutable, so the pin is the lock hash, not the manifest line:
+`Packages/packages-lock.json` records source `git` pinned to hash
+`7e778180c5fe0e284eee505e7275b2d91d9a1566` (resolved version **6.20.0**;
+the cached package's `_fingerprint` matches that hash). Switching to another
+glTFast package (for example a registry package) is a separate decision —
+do not do it casually. The importer talks to GLTFast purely by reflection,
+so a patch rename degrades to a logged warning, not a compile break. If the
+dependency is removed, the menu fails loud — but the Console text is
+**STALE** relative to the atteneder pin: the `LogError` at
+`SatelliteGlbImporter.cs:139-145` still prints the line
+`"com.unity.gltfast": "7.5.0",` (source line 143). Do not expect the
+atteneder manifest line there until that code string is changed in a
+separate code follow-up.
 
 ## The W104 manifest (ground truth from the ACTUAL asset)
 
@@ -157,12 +176,15 @@ reloads, and the sha256 field makes a stale re-import detectable.
 ## VERIFY-AFTER-FIRST-OPEN (do these the first time the menu runs in Unity)
 
 - [ ] **Importer shape:** confirm `AssetDatabase.LoadAssetAtPath<Object>(
-      "Assets/Import/satellite.glb")` returns a `GLTF` (GLTFast) and that
+      "Assets/Import/satellite.glb")` returns the installed atteneder
+      6.20.0 shape by name — a **scene GameObject** as main object
+      (`GltfImporter.cs:375-378`: `ctx.SetMainObject(sceneGo)`) with
+      runtime component **`GLTFast.GltfAsset`** — and that
       `InstantiateAsset()` produced a walkable hierarchy. `Walk()` logs the
       actual object graph when it finds zero named children — read that log and
-      adjust `InstantiateAsset()`/`Walk()` if GLTFast 7.x materializes the
-      scene differently in editor context (tick the item with the observed
-      shape).
+      adjust `InstantiateAsset()`/`Walk()` for the 6.20.0 shape if it
+      materializes the scene differently in editor context (tick the item
+      with the observed shape).
 - [ ] **Live walk vs manifest fallback:** the first open may take the manifest
       fallback (GLTFast often materializes lazily — the scene builds on Awake
       in a *live* scene, which an editor menu isn't). Both paths verify the

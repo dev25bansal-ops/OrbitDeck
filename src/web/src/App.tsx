@@ -28,8 +28,9 @@ import type { FDIRScenario } from './types/satellite';
 import { showToast } from './utils/toast';
 import { resolveInitialView, viewParamFor, isConsoleView, shouldShowColdEntryBanner, LANDING_PILOT_HASH, type AppViewMode } from './components/landing/viewRouting';
 
-// M10: MCC-mode shells lazy-loaded so the classic entry chunk keeps its
-// 700 KB budget (ConsoleLayout/VideoWall pull the strip charts + sequencer).
+// M10: MCC-mode shells lazy-loaded so the entry chunk stays lean (they pull
+// strip charts + sequencer). CI index-chunk gate: largest index-*.js <= 700
+// KiB raw — a regression tripwire; first-paint is the preload-set gate's job.
 // This is the ONLY lazy boundary needed for the ML path: modalRegistry.tsx
 // already lazy-loads MLAnomalyMonitorModal via React.lazy (see
 // MLAnomalyMonitorModal = React.lazy(() => import('../ml/MLAnomalyMonitorModal'))),

@@ -70,3 +70,47 @@ describe('ABSENT-SAMPLE — an absent reading becomes a gap, a real zero does no
     expect(out[1]).not.toBeNull();
   });
 });
+
+/**
+ * SR-ONLY TABLE (WCAG gap #8) — the visually-hidden class lives on a wrapper div, not the table.
+ *
+ * Tailwind's `sr-only` clips with position/width/height/overflow but leaves `display`
+ * untouched, so an sr-only class on the table element itself keeps `display: table` and
+ * sizes to its contents (and the app's `.sr-only { display: block }` override would have broken the
+ * table layout outright, losing cell/header association). The wrapper carries the clip;
+ * the table keeps `display: table` semantics so caption/th-scope association survives.
+ *
+ * RED on revert: putting `sr-only` back on the <table> fails the class pin; dropping the
+ * wrapper fails the wrapper pin; breaking caption/scopes fails the structure pin.
+ */
+describe('SR-ONLY TABLE — sr-only sits on a wrapper div, the table keeps table semantics', () => {
+  it('does not carry sr-only on the table element', () => {
+    const { container } = render(<ReactionWheelChart history={[pt(0), pt(1)]} />);
+    const table = container.querySelector('table');
+    expect(table).not.toBeNull();
+    // RED on the pre-fix sr-only-on-table markup.
+    expect(table?.classList.contains('sr-only')).toBe(false);
+    expect(table?.getAttribute('aria-label')).toBe('Reaction wheel motor current data (amps)');
+  });
+
+  it('carries sr-only on a wrapper div around the table', () => {
+    const { container } = render(<ReactionWheelChart history={[pt(0), pt(1)]} />);
+    const table = container.querySelector('table');
+    const wrapper = table?.parentElement;
+    // RED if the sr-only wrapper is removed or the class moves back onto the table.
+    expect(wrapper?.tagName).toBe('DIV');
+    expect(wrapper?.classList.contains('sr-only')).toBe(true);
+  });
+
+  it('keeps the caption and th scope structure unchanged', () => {
+    const { container } = render(<ReactionWheelChart history={[pt(0), pt(1)]} />);
+    const table = container.querySelector('table');
+    expect(table?.querySelector('caption')?.textContent).toContain(
+      'Reaction wheel motor current in amps, by telemetry sample. Rows are most recent last.',
+    );
+    const colScopes = table?.querySelectorAll('thead th[scope="col"]');
+    expect(colScopes?.length).toBe(4);
+    const rowScopes = table?.querySelectorAll('tbody th[scope="row"]');
+    expect(rowScopes?.length).toBe(2);
+  });
+});

@@ -319,8 +319,10 @@ instructor token.
 ```bash
 JWT_SECRET=<random-256-bit> TOKEN_REGISTRATION_SECRET=<another-random> \
   docker compose up
-# App:   http://localhost:8080   (nginx serves the SPA, proxies /api and /socket.io)
-# Health: http://localhost:8080/api/health
+# App:   https://localhost:8443   (nginx serves the SPA, proxies /api and /socket.io; self-signed dev cert)
+# Health: https://localhost:8443/api/health
+# Demo only (plaintext http://localhost:8080 — never on a public network): docker compose --profile demo up
+# For the HTTPS listener set ALLOWED_ORIGINS=https://localhost:8443 (compose's default is still http://localhost:8080, the demo origin).
 # Optional Redis-backed sessions:
 JWT_SECRET=... TOKEN_REGISTRATION_SECRET=... REDIS_URL=redis://redis:6379 \
   docker compose --profile full up

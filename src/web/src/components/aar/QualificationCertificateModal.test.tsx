@@ -837,6 +837,7 @@ describe('W59 · the Print button produces a verifiable artifact', () => {
       'Print qualification certificate',
       'Download qualification certificate',
       'Download RS256-signed verification bundle',
+      'Download evidence bundle',
     ];
     for (const label of actionLabels) {
       const control = screen.getByLabelText(label);
@@ -917,12 +918,37 @@ const signedExport = vi.hoisted(() => ({
     id: string,
     opts?: { certNumber?: string },
   ) => Promise<unknown>,
+  // Evidence-bundle step 6 v1: the handler reads the telemetry buffers through
+  // the same mocked store. Defaults keep the signed-export tests above (which
+  // never touch the buffers) unaffected; the bundle suite sets its own frames.
+  ringFrames: [] as Array<{ timeSec: number; values: number[] }>,
+  history: [] as unknown[],
+  // Finding 1: the handler captures the AAR generation at click time and
+  // re-checks it after the signed-export await, so a mid-flight run change
+  // aborts the download. The mock exposes a settable generation (default 0,
+  // unchanged) so both the happy path and the abort path are reachable.
+  aarGeneration: 0,
 }));
+
+// LOW (re-review): the ring mock's getCount as a swappable indirection — the
+// busy-latch pin below arms a one-shot throw through it to prove a throwing
+// synchronous CSV build clears the latch. Declared with the hoisted block so
+// the mock factory below can reference it.
+let signedExportRingGetCount: () => number = () => signedExport.ringFrames.length;
 
 vi.mock('../../state/twinStore', () => ({
   twinStore: {
     getLastAarPersist: () => signedExport.persist,
     subscribeAar: () => () => undefined,
+    ringBuffer: {
+      getCount: () => signedExportRingGetCount(),
+      getFrame: (i: number) =>
+        i >= 0 && i < signedExport.ringFrames.length
+          ? { timeSec: signedExport.ringFrames[i].timeSec, values: Float64Array.from(signedExport.ringFrames[i].values) }
+          : null,
+    },
+    getHistory: () => signedExport.history,
+    getAarGeneration: () => signedExport.aarGeneration,
   },
 }));
 
@@ -936,6 +962,9 @@ describe('signed export — the artefact a review board verifies', () => {
   beforeEach(() => {
     signedExport.persist = null;
     signedExport.impl = () => Promise.resolve({ ok: false, reason: 'network' });
+    signedExport.ringFrames = [];
+    signedExport.history = [];
+    signedExport.aarGeneration = 0;
     document.getElementById('orbitdeck-toast-root')?.remove();
     // jsdom has neither; without them the handler throws before any assertion.
     (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => 'blob:signed-bundle');
@@ -1032,5 +1061,627 @@ describe('signed export — the artefact a review board verifies', () => {
     release({ ok: false, reason: 'http', status: 500 });
     await waitFor(() => expect(button.disabled).toBe(false));
     expect(button.textContent ?? '').toContain('Signed export');
+  });
+});
+
+// ─── evidence bundle (step 6 v1) — signed AAR + telemetry CSV, one envelope ──
+//
+// Same operator-visible discipline as the signed export above: the bundle's
+// only signed content IS the RS256 bundle, so it inherits the exact refusal
+// gates — synthetic and unpersisted records download nothing, in either
+// surface. What is new here: on success the downloaded JSON carries the
+// signed bundle verbatim AND the embedded CSV (header line intact), and the
+// control has its OWN busy state (`bundling`), never the signed-export
+// `signing` flag.
+describe('evidence bundle — signed AAR plus telemetry CSV in one envelope', () => {
+  let clickSpy: ReturnType<typeof vi.spyOn> | null = null;
+
+  const frames = (count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const values = new Array<number>(32).fill(0);
+      values[0] = 412.3 + i * 0.1; // flt-alt
+      values[3] = 0.5; // gnc-rate-x
+      values[7] = 0.12; // gnc-rw2-current
+      values[9] = 28.1; // eps-bus-v
+      values[10] = 87.5; // eps-soc
+      return { timeSec: i * 0.1, values };
+    });
+
+  const signedBundle = {
+    id: 'stored-1',
+    storedAt: '2026-12-01T00:00:00Z',
+    record: { scenarioId: 'SCN-ADCS-01' },
+    recordHash: 'a'.repeat(64),
+    signature: 'c2lnbmF0dXJl',
+    algorithm: 'RS256',
+    signedOver: 'recordHash',
+    verifyPath: '/api/aar/verify-signed?recordHash=aaaa&signature=c2ln',
+  };
+
+  beforeEach(() => {
+    signedExport.persist = null;
+    signedExport.impl = () => Promise.resolve({ ok: false, reason: 'network' });
+    signedExport.ringFrames = [];
+    signedExport.history = [];
+    signedExport.aarGeneration = 0;
+    document.getElementById('orbitdeck-toast-root')?.remove();
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => 'blob:evidence-bundle');
+    (URL as unknown as Record<string, unknown>).revokeObjectURL = vi.fn();
+    clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    clickSpy?.mockRestore();
+    clickSpy = null;
+  });
+
+  it('downloads one .evidence.json carrying the signed bundle verbatim and the CSV', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    const impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    signedExport.impl = impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    expect(impl).toHaveBeenCalledTimes(1);
+    expect(impl).toHaveBeenCalledWith('stored-1', { certNumber: expect.stringMatching(/^OD-CERT-/) });
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).toHaveBeenCalledTimes(1);
+    // Finding 2: revoke is DEFERRED 2000 ms (telemetryExport idiom), so it has
+    // NOT happened at download time — the deferred behaviour itself is pinned
+    // in `evidenceBundle.test.ts`. (Deliberately not `toHaveBeenCalledTimes(1)`:
+    // that pin encoded the synchronous-revoke defect.)
+    expect((URL as unknown as { revokeObjectURL: ReturnType<typeof vi.fn> }).revokeObjectURL).not.toHaveBeenCalled();
+
+    const anchor = (clickSpy!.mock.instances[0] as unknown as HTMLAnchorElement) ?? null;
+    if (anchor) expect(anchor.download).toMatch(/\.evidence\.json$/);
+
+    const createObjectURL = (URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL;
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const text = await blob.text();
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    expect(parsed.schema).toBe('orbitdeck-evidence-bundle');
+    expect(parsed.version).toBe(1);
+    // Finding 5: `assembledAt` is a parseable ISO timestamp at click time
+    // (the clock is pinned in this suite, so the pin is exact there — and
+    // would fail if the handler stamped a placeholder or a stale value).
+    expect(typeof parsed.assembledAt).toBe('string');
+    const assembledMs = Date.parse(parsed.assembledAt as string);
+    expect(Number.isNaN(assembledMs)).toBe(false);
+    expect(Math.abs(assembledMs - PINNED_MS)).toBeLessThan(5000);
+    expect(parsed.signedAar).toEqual(signedBundle);
+    const telemetryCsv = parsed.telemetryCsv as { csv: string; rowCount: number };
+    expect(telemetryCsv.csv.split('\n')[0]).toMatch(/^time,/);
+    expect(telemetryCsv.rowCount).toBe(2);
+    expect('journalSnapshot' in parsed).toBe(false);
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain('/api/aar/verify-signed');
+    });
+  });
+
+  it('downloads a header-only CSV (rowCount 0) when both buffers are empty', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    const createObjectURL = (URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL;
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const parsed = JSON.parse(await blob.text()) as Record<string, unknown>;
+    const telemetryCsv = parsed.telemetryCsv as { csv: string; rowCount: number };
+    expect(telemetryCsv.rowCount).toBe(0);
+    expect(telemetryCsv.csv.split('\n').filter((line) => line !== '')).toHaveLength(1);
+  });
+
+  it('refuses a synthetic demo run and downloads nothing', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    const impl = vi.fn();
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record({ isSynthetic: true }));
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/synthetic demo run/i);
+    });
+    // Finding 5: pin the refused operator text (not just a substring) and that
+    // NOTHING was downloaded — no request, no blob URL, no anchor click.
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').toContain(
+      'Cannot sign: this is a synthetic demo run, not a qualification record.',
+    );
+    expect(impl).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unpersisted record and downloads nothing', async () => {
+    signedExport.persist = null;
+    const impl = vi.fn();
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/not stored|locally only/i);
+    });
+    // Finding 5: pin the exact refusal text for the null-persist arm too.
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').toContain(
+      'Cannot sign: the after-action record was not stored on the server, so there is nothing to sign.',
+    );
+    expect(impl).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the deployment has no signing keys (no-keys) and downloads nothing', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: false, reason: 'no-keys', status: 501 }));
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/no RSA key pair/i);
+    });
+    // Finding 5: exact refusal text, and no download of any kind.
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').toContain(
+      'Cannot sign: this deployment has no RSA key pair, so it cannot issue a publicly verifiable signature.',
+    );
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  // Finding 5: the remaining refusal arms of `exportSignedAar`'s result union
+  // were unpinned for the bundle surface — a transient HTTP failure or a
+  // 404 could have downloaded a half-formed envelope (or toasted success)
+  // without any test noticing. Each pins the exact operator text AND the
+  // no-download half of the contract.
+  it('refuses on a transient http failure and downloads nothing', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: false, reason: 'http', status: 500 }));
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain('The signed bundle could not be issued. Nothing was downloaded.');
+    });
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('refuses a not-found stored record and downloads nothing', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: false, reason: 'not-found', status: 404 }));
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain('Cannot sign: the stored record could not be found for this seat.');
+    });
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('refuses a no-token deployment with the local-only-hash text and fetches nothing', async () => {
+    signedExport.persist = { ok: false, reason: 'no-token' };
+    const impl = vi.fn();
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain(
+        'Cannot sign: this deployment has no gateway session, so the record was never stored — the hash on this certificate is computed locally only.',
+      );
+    });
+    expect(impl).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('shows its own disabled "Assembling…" control while the request is in flight', async () => {
+    signedExport.persist = { ok: true, id: 'stored-2' };
+    let release: (v: unknown) => void = () => undefined;
+    signedExport.impl = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    await mountCertificate(record());
+    const button = screen.getByLabelText('Download evidence bundle') as HTMLButtonElement;
+    const signedButton = screen.getByLabelText('Download RS256-signed verification bundle') as HTMLButtonElement;
+    fireEvent.click(button);
+
+    await waitFor(() => expect(button.disabled).toBe(true));
+    expect(button.textContent ?? '').toContain('Assembling');
+    // Finding 4 (replaces the old pin here, which asserted the signed-export
+    // control stayed ENABLED while bundling): the two downloads share one
+    // busy surface — while the bundle is in flight the signed-export control
+    // is disabled too, so the two cannot run concurrently.
+    expect(signedButton.disabled).toBe(true);
+
+    release({ ok: false, reason: 'http', status: 500 });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(button.textContent ?? '').toContain('Download evidence bundle');
+    // ...and the signed-export control re-enables with it.
+    expect(signedButton.disabled).toBe(false);
+  });
+
+  it('names the bundle scope in the footer note', async () => {
+    await mountCertificate(record());
+    const footer = renderedText();
+    expect(footer).toMatch(/signature covers the signed record only/i);
+    expect(footer).toMatch(/adds the telemetry CSV/i);
+  });
+
+  // ─── finding 1 (HIGH): the CSV is snapshotted at CLICK time ──────────────────
+  // The buffers are live. Building the CSV after `await exportSignedAar`
+  // embedded whatever had arrived during the request — post-completion frames
+  // as the signed run's evidence, and after ~60 s of dwell the ring evicts the
+  // earliest frames, so the "evidence" silently lost its head. Pin: frames
+  // pushed while the request is in flight must NOT appear in the envelope.
+  it('embeds the telemetry snapshot from click time, not from when the signature resolves', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    let release: (v: unknown) => void = () => undefined;
+    signedExport.impl = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    // Frames land while the signed-export request is in flight.
+    signedExport.ringFrames = [...signedExport.ringFrames, ...frames(2)];
+    release({ ok: true, bundle: signedBundle });
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    const createObjectURL = (URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL;
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const parsed = JSON.parse(await blob.text()) as Record<string, unknown>;
+    const telemetryCsv = parsed.telemetryCsv as { csv: string; rowCount: number };
+    // Click-time snapshot: 2 rows — NOT the 4 the post-await build would see.
+    expect(telemetryCsv.rowCount).toBe(2);
+  });
+
+  // Finding 1, second half: if the run context changed while the request was
+  // in flight (modal closed, a new run completed — generation bumped), the
+  // continuation must abort rather than download a mixed envelope.
+  // MEDIUM (re-review): the abort must be VISIBLE — it previously returned
+  // silently while every sibling path toasted, so the operator could not tell
+  // "aborted" from "button broken". This pin REPLACES the old silent-abort pin
+  // at :1360-1389 (which asserted only no-download + no-success-toast): the
+  // abort now toasts its reason and still claims no success.
+  it('aborts the download when the run context changed mid-request — and toasts why', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    let release: (v: unknown) => void = () => undefined;
+    signedExport.impl = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    // A new run completes while the request is in flight.
+    signedExport.aarGeneration += 1;
+    release({ ok: true, bundle: signedBundle });
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain('Evidence bundle not downloaded: the run changed while signing — click again.');
+    });
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+    // And no success was claimed for a download that never happened.
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').not.toContain(
+      'Evidence bundle downloaded',
+    );
+  });
+
+  // MEDIUM (re-review): a `!result.ok` refusal OUTRANKS the context-change
+  // abort. Previously the abort was checked first and returned silently, so a
+  // no-keys deployment whose context changed mid-request swallowed the refusal
+  // entirely — the operator got no message at all. The refusal text must
+  // surface even when the run also changed.
+  it('surfaces a no-keys refusal even when the run context also changed mid-request', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    let release: (v: unknown) => void = () => undefined;
+    signedExport.impl = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    signedExport.aarGeneration += 1;
+    release({ ok: false, reason: 'no-keys', status: 501 });
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain(
+        'Cannot sign: this deployment has no RSA key pair, so it cannot issue a publicly verifiable signature.',
+      );
+    });
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect((URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL).not.toHaveBeenCalled();
+  });
+
+  // ─── re-review MEDIUM 1 / HIGH refutation: dwell bound on the MISSION clock ──
+  // The operator dwells on the certificate after completion; the ring keeps
+  // ingesting (push is unconditional). A click-time snapshot therefore still
+  // carries post-run frames as "the signed run's evidence", contradicting the
+  // record's telemetryLogCount. Pin: frames past the run's END MISSION time
+  // are excluded, rowCount reflects only the run, and the manifest stamps
+  // the bound.
+  //
+  // GEOMETRY (the falsification of the previous pin): the mission clock
+  // starts at engine construction and is NEVER reset by scenario selection,
+  // while `durationSeconds` counts wall-clock seconds from scenario start.
+  // The run below therefore spans mission 30→120 (30 s of boot free-run
+  // preceded it) with durationSeconds 90. The OLD pin bounded by 90 on rows
+  // keyed 0/0.1/91/140 — i.e. it encoded the false premise that the two
+  // clocks share an origin, and under the true geometry a 90 bound drops the
+  // run's final 30 s (rows 91–120) while keeping the dwell frames it claimed
+  // to exclude. The bound must be `endMissionTimeSec` (120), on the CSV's
+  // own clock.
+  it('bounds the envelope CSV to the signed run — dwell frames excluded, bound stamped', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    // Run rows span mission 30→120 (durationSeconds 90, boot offset 30s),
+    // then dwell frames at 121s and 140s.
+    signedExport.ringFrames = [
+      { timeSec: 30, values: frames(2)[0].values },
+      { timeSec: 120, values: frames(2)[0].values },
+      { timeSec: 121, values: frames(2)[0].values },
+      { timeSec: 140, values: frames(2)[0].values },
+    ];
+    const impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    signedExport.impl = impl;
+
+    await mountCertificate(record({ endMissionTimeSec: 120 }));
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    const createObjectURL = (URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL;
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const parsed = JSON.parse(await blob.text()) as Record<string, unknown>;
+    const telemetryCsv = parsed.telemetryCsv as { csv: string; rowCount: number };
+    // Only the two in-run rows survive — the row at mission 120 (past the old
+    // wall-clock bound of 90) is KEPT, and both dwell rows are gone.
+    expect(telemetryCsv.rowCount).toBe(2);
+    expect(telemetryCsv.csv).toContain('\n120,');
+    expect(telemetryCsv.csv).not.toContain('\n121,');
+    expect(telemetryCsv.csv).not.toContain('\n140,');
+    // Consistent with the signed record's capture count (2 in-run frames here,
+    // far below the fixture's telemetryLogCount of 512 — the bound guarantees
+    // rowCount can never EXCEED the run by dwell; the manifest discloses the cut).
+    const manifest = parsed.manifest as {
+      telemetryCsvBound: { maxTimeSec: number | null; rowsExcluded: number; truncated: boolean };
+    };
+    expect(manifest.telemetryCsvBound).toEqual({
+      maxTimeSec: 120,
+      rowsExcluded: 2,
+      truncated: true,
+    });
+    expect(telemetryCsv.rowCount).toBeLessThanOrEqual(512);
+  });
+
+  // Campaign records carry NO endMissionTimeSec (the orchestrator never
+  // reads twin state — TwinFaultInjector has no mission-clock provider), and
+  // legacy/console records minted before the stamp existed carry none
+  // either. For those the modal must bundle UNBOUNDED and the manifest must
+  // say so (`maxTimeSec: null`) — NEVER substitute the wall-clock
+  // `durationSeconds`, which sits on the wrong clock: at durationSeconds 90
+  // it would drop every row of a second-scenario run (mission 210→300) and
+  // keep the previous run's rows as "evidence". Pin: all rows survive and
+  // the stamp is honestly null.
+  it('bundles without a bound when the record carries no endMissionTimeSec (campaign/legacy)', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    // Second-scenario geometry: the run spans mission 210→300 while its
+    // wall-clock durationSeconds is 90.
+    signedExport.ringFrames = [
+      { timeSec: 210, values: frames(2)[0].values },
+      { timeSec: 300, values: frames(2)[0].values },
+      { timeSec: 310, values: frames(2)[0].values },
+    ];
+    const impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    signedExport.impl = impl;
+
+    await mountCertificate(record()); // no endMissionTimeSec — durationSeconds 90
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    const createObjectURL = (URL as unknown as { createObjectURL: ReturnType<typeof vi.fn> }).createObjectURL;
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const parsed = JSON.parse(await blob.text()) as Record<string, unknown>;
+    const telemetryCsv = parsed.telemetryCsv as { csv: string; rowCount: number };
+    const manifest = parsed.manifest as {
+      telemetryCsvBound: { maxTimeSec: number | null; rowsExcluded: number; truncated: boolean };
+    };
+    // The durationSeconds-as-bound defect would have dropped ALL THREE rows
+    // (210, 300, 310 all > 90). Unbounded keeps them and says so.
+    expect(telemetryCsv.rowCount).toBe(3);
+    expect(manifest.telemetryCsvBound).toEqual({
+      maxTimeSec: null,
+      rowsExcluded: 0,
+      truncated: false,
+    });
+  });
+
+  // ─── re-review LOW: synchronous double-invoke issues ONE signed export ──────
+  // Both handlers guarded on React state only; `setBundling(true)` ran after
+  // the synchronous CSV build, so a second click in the pre-render window
+  // (queued click / held-Enter auto-repeat / programmatic dispatch) re-entered
+  // and issued a second `exportSignedAar`. The `useRef` latch is set
+  // synchronously at handler entry. Pin both directions: a synchronous second
+  // invocation of the SAME handler is refused, and the two handlers share the
+  // latch (bundle in flight ⇒ signed export refused, and vice versa).
+  it('issues exactly one exportSignedAar on a synchronous double-invoke (busy latch)', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    let release: (v: unknown) => void = () => undefined;
+    const impl = vi.fn(
+      () =>
+        new Promise<unknown>((resolve) => {
+          release = resolve;
+        }),
+    );
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    const button = screen.getByLabelText('Download evidence bundle');
+    // Two clicks in the SAME synchronous turn — before any re-render could
+    // disable the button or publish `bundling` state. `fireEvent` on a
+    // not-yet-disabled button faithfully reproduces the queued-click race.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(impl).toHaveBeenCalledTimes(1);
+
+    release({ ok: true, bundle: signedBundle });
+    await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    expect(impl).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares the busy latch across both export handlers (bundle in flight refuses signed export)', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    let release: (v: unknown) => void = () => undefined;
+    const impl = vi.fn(
+      () =>
+        new Promise<unknown>((resolve) => {
+          release = resolve;
+        }),
+    );
+    signedExport.impl = impl as unknown as typeof signedExport.impl;
+
+    await mountCertificate(record());
+    const bundleButton = screen.getByLabelText('Download evidence bundle');
+    const signedButton = screen.getByLabelText('Download RS256-signed verification bundle');
+    // Bundle first, signed export second — same synchronous turn.
+    fireEvent.click(bundleButton);
+    fireEvent.click(signedButton);
+    expect(impl).toHaveBeenCalledTimes(1);
+
+    release({ ok: false, reason: 'http', status: 500 });
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toContain('The signed bundle could not be issued. Nothing was downloaded.');
+    });
+    expect(impl).toHaveBeenCalledTimes(1);
+  });
+
+  // ─── finding 3: a throw in the bundle path fails VISIBLY ────────────────────
+  // `exportEvidenceBundle` had try/finally with no catch: a throw (here, the
+  // download trigger itself) escaped as an unhandled rejection — no artifact,
+  // no message. Mirror `exportCertificate`: error toast, and never a success.
+  it('toasts an error instead of throwing silently when the download trigger fails', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => {
+      throw new Error('blob URL unavailable');
+    });
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/could not be written/i);
+      expect(toast).toContain('blob URL unavailable');
+    });
+    // The failure must NOT be reported as success, and nothing was clicked.
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').not.toContain(
+      'Evidence bundle downloaded',
+    );
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  // ─── LOW (re-review): a throwing synchronous CSV build must not wedge ───────
+  // The busy latch was set BEFORE the synchronous `buildTelemetryCsv` but
+  // OUTSIDE any try, so a throw there left `exportBusyRef` true forever:
+  // every later click on either export button hit the entry guard and
+  // returned silently — both buttons dead, no message. Pin: the build's
+  // throw is toasted, the latch is cleared, and a second click works.
+  it('clears the busy latch when the synchronous CSV build throws — a second click works', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.ringFrames = frames(2);
+    signedExport.impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    // Make the REAL buildTelemetryCsv throw on its first call only: an
+    // unreadable ring (getCount throws). The second click reads a healthy
+    // ring again.
+    const healthyGetCount = signedExportRingGetCount;
+    let throwOnce = true;
+    signedExportRingGetCount = () => {
+      if (throwOnce) {
+        throwOnce = false;
+        throw new Error('ring read failed');
+      }
+      return healthyGetCount();
+    };
+
+    try {
+      await mountCertificate(record());
+      fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+
+      await waitFor(() => {
+        const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+        expect(toast).toMatch(/could not be written/i);
+        expect(toast).toContain('ring read failed');
+      });
+      expect(clickSpy).not.toHaveBeenCalled();
+
+      // The latch must be clear: a second click runs the whole handler and
+      // downloads. (Pre-fix this click was swallowed by the stuck latch and
+      // the button stayed dead for the modal's lifetime.)
+      fireEvent.click(screen.getByLabelText('Download evidence bundle'));
+      await waitFor(() => expect(clickSpy).toHaveBeenCalledTimes(1));
+    } finally {
+      signedExportRingGetCount = healthyGetCount;
+    }
+  });
+
+  // ─── LOW (re-review): the signed handler fails VISIBLY on a throw ───────────
+  // `exportSignedCertificate` was try/finally with no catch (its sibling
+  // evidence handler already had one): a throwing download trigger escaped
+  // as an unhandled rejection — no artifact, no message. Pin the mirror of
+  // the evidence-bundle pin above: error toast, no success claim, no click.
+  it('toasts an error instead of throwing silently when the signed download trigger fails', async () => {
+    signedExport.persist = { ok: true, id: 'stored-1' };
+    signedExport.impl = vi.fn(async () => ({ ok: true, bundle: signedBundle }));
+    (URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(() => {
+      throw new Error('blob URL unavailable');
+    });
+
+    await mountCertificate(record());
+    fireEvent.click(screen.getByLabelText('Download RS256-signed verification bundle'));
+
+    await waitFor(() => {
+      const toast = document.getElementById('orbitdeck-toast-root')?.textContent ?? '';
+      expect(toast).toMatch(/could not be written/i);
+      expect(toast).toContain('blob URL unavailable');
+    });
+    expect(document.getElementById('orbitdeck-toast-root')?.textContent ?? '').not.toContain(
+      'Signed bundle downloaded',
+    );
+    expect(clickSpy).not.toHaveBeenCalled();
   });
 });

@@ -29,9 +29,8 @@ import {
   VELOCITY_ARROW_MIN_SCALE,
   VELOCITY_ARROW_MAX_SCALE,
 } from './tuning';
-// W59: the component is read as TEXT (Vite `?raw`, the idiom
-// StripAnnotationLayer.test.tsx uses) — jsdom cannot drive `useFrame`.
-import guidanceSrc from './GuidanceVectors.tsx?raw';
+// W59: routing through the guarded maths is owned behaviourally by
+// GuidanceVectors.test.tsx — no `?raw` source scan here.
 
 const DEG2RAD = Math.PI / 180;
 
@@ -217,7 +216,7 @@ describe('W59 — velocityArrowScale: the NaN guard three\'s clamp does not give
 });
 
 describe('W59 — applyVelocityArrowPose: the three scale components never disagree', () => {
-  /** Minimal stand-in with three's real ArrowHelper scale semantics. */
+  /** Minimal stand-in with the mesh arrow's setDirection/setLength contract. */
   const makeArrow = () => {
     const calls: Array<{ len: number; head?: number; width?: number }> = [];
     const dirs: THREE.Vector3[] = [];
@@ -240,7 +239,9 @@ describe('W59 — applyVelocityArrowPose: the three scale components never disag
     expect(arrow.dirs).toHaveLength(1);
     expect(arrow.dirs[0].toArray()).toEqual([0, 1, 0]);
     // The 0.35 / 0.18 head ratios are the component's own — asserting them
-    // pins the arrow's SHAPE, not just its length.
+    // pins the arrow's SHAPE, not just its length. (setLength's third
+    // argument, headWidth, is the head's world radius: the mesh cone scales
+    // x/z by 2×headWidth on its radius-0.5 unit geometry.)
     expect(arrow.calls[0]).toEqual({ len: 2.0, head: 0.35, width: 0.18 });
   });
 
@@ -256,7 +257,7 @@ describe('W59 — applyVelocityArrowPose: the three scale components never disag
     expect(Number.isFinite(call.head!)).toBe(true);
     expect(Number.isFinite(call.width!)).toBe(true);
     // Proportions preserved (this is what "the three components never
-    // disagree" means): line 2.0·k, head 0.35·k, width 0.18·k.
+    // disagree" means): shaft span 2.0·k, head 0.35·k, head radius 0.18·k.
     expect(call.head! / call.len).toBeCloseTo(0.35 / 2.0, 12);
     expect(call.width! / call.len).toBeCloseTo(0.18 / 2.0, 12);
     expect(vScale).toBe(VELOCITY_ARROW_MIN_SCALE);
@@ -272,34 +273,7 @@ describe('W59 — applyVelocityArrowPose: the three scale components never disag
 });
 
 /* ------------------------------------------------------------------ *
- * W59 source contract — the component ROUTES through the guarded maths.
- * ------------------------------------------------------------------ *
- * Source-scanning, so the anti-vacuity rule applies: the anchor is asserted
- * PRESENT before any negative property is asserted about it.
- */
-describe('W59 contract — GuidanceVectors routes through the guarded scale', () => {
-  // Fail at module load rather than let a broken scan pass vacuously.
-  if (guidanceSrc.length < 500) {
-    throw new Error(`source scan broken: GuidanceVectors.tsx read ${guidanceSrc.length} bytes`);
-  }
-
-  it('the component still imports and calls applyVelocityArrowPose', () => {
-    expect(guidanceSrc).toContain("from './guidanceVectorMath'");
-    expect(guidanceSrc).toContain('applyVelocityArrowPose(');
-  });
-
-  it('the inline NaN-propagating clamp is GONE (it is the bug)', () => {
-    // Anti-vacuity: the regex must match a pre-fix line before we assert the
-    // component no longer contains one.
-    const inline = /THREE\.MathUtils\.clamp\(\s*s\.velocityKmS/;
-    expect(
-      inline.test('const vScale = THREE.MathUtils.clamp(s.velocityKmS / VELOCITY_REF_KMS, MIN, MAX);'),
-    ).toBe(true);
-    expect(guidanceSrc).not.toMatch(inline);
-  });
-
-  it('the module under test keeps the two D-32 sun transforms it always had', () => {
-    expect(guidanceSrc).toContain('sunArrowWorldToLocal(');
-    expect(guidanceSrc).toContain('sunDirectionFromMissionTime(');
-  });
-});
+ * Routing through the guarded maths is owned behaviourally by
+ * GuidanceVectors.test.tsx (velocity clamp + NaN velocity/attitude/
+ * fallback at :371/:401/:443/:625) — no source scan here.
+ * ------------------------------------------------------------------ */

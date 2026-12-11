@@ -110,6 +110,15 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
   // Now recomputes 0.1×/s. Fallback sine uses stale longitude for ≤10s (≤0.6° error) — acceptable vs SGP4 path which is primary.
   // D-42: deps also key on twinEpochMs so the twin-registration flips the memo immediately (see effect above).
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
+  // TLE identity for the memo: the raw lines ARE the identity. A same-id reload
+  // (a fresh TLE for the same spacecraft — new epoch, new mean elements) changes
+  // the strings, so keying on them forces a recompute in the SAME 10s bucket
+  // instead of serving the previous TLE's track for up to 10 s. `id` alone cannot
+  // express that — it is unchanged by a same-spacecraft reload.
+  const tleKey =
+    state.spacecraftModel?.tleLine1 && state.spacecraftModel?.tleLine2
+      ? `${state.spacecraftModel.tleLine1}|${state.spacecraftModel.tleLine2}`
+      : null;
   const groundTrackPoints = useMemo(
     // W59: `_twinRef` moved to ./groundTrackPolyline with the derivation; read it
     // through the exported accessor rather than reaching into that module's
@@ -122,7 +131,8 @@ export const OrbitGroundTrackMap: React.FC<OrbitGroundTrackMapProps> = ({ state 
     // array is evaluated BEFORE the callback runs, so an unguarded `.id` read
     // there threw `Cannot read properties of undefined` and blanked the whole
     // panel for the exact frame the builder was hardened to draw from.
-    [memoKey, state.spacecraftModel?.id, twinEpochMs],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentional 10s-window memo keyed on memoKey/twinEpochMs/tleKey, not per-tick `state` (see H-3/D-42 above)
+    [memoKey, state.spacecraftModel?.id, tleKey, twinEpochMs],
   );
 
   return (

@@ -130,9 +130,9 @@ Risks: **ConstellationFleetView + spatialSeatModel orphaned** (built/tested, nev
 
 ### 3.6 Tests & config (154 + 25 files)
 
-- Vitest jsdom collects `tests/unit/**` (130) **and** co-located `src/**/*.test.*` (~500 files across slices). Three harness seams built against jsdom+R3F vacuity: workerHarness, r3fHarness, r3fHostConfig (real reconciler).
+- Vitest jsdom collects `tests/unit/**` (127 test files + `stateHooksDefectReport.md`, 128 total; updated 2026-12-10) **and** co-located `src/**/*.test.*` (~500 files across slices). Three harness seams built against jsdom+R3F vacuity: workerHarness, r3fHarness, r3fHostConfig (real reconciler).
 - Playwright (20 specs, chromium, 1 worker): strict-unmocked-API default; journeys = drill→AAR→cert, pilot scoping→FMECA→export, FDIR inject→recover, MCC keyboard/deep-link, campaign, launch sequencer, render/perf (3D liveness floors, strip-motion with rAF-kill control, 20× remount soak <20MB).
-- Real gates live in config (`vite.config.ts`: coverage L68/B58 measured 68.37/58.98; oxlint; `tsc -b && vite build`); all `gate*.txt` are stale captured logs (541–653 tests). Four non-tests in the test tree: `__t2b1Capture`, `zz-scratch-dpr`, `__vacuityProbe.mjs`, `stateHooksDefectReport.md` (open RED sketches).
+- Real gates live in config (`vite.config.ts`: coverage L68/B58 measured 68.37/58.98; oxlint; `tsc -b && vite build`); all `gate*.txt` are stale captured logs (541–653 tests). The test tree's former non-test members have been cleaned up (2026-12-10): `__vacuityProbe.mjs` (hard-coded `D:/OrbitDeck`, frozen 30-file list) is deleted — the canonical vacuity probe is `tools/vacuityProbe.mjs`, dynamically scanning `tests/unit` (127 files), exiting 1 on findings (2 if the audited directory is missing) and enforced by `tests/unit/vacuityProbe.test.ts` plus the `test:vacuity` npm script; `__t2b1Capture` and `zz-scratch-dpr` are also gone; `stateHooksDefectReport.md` remains (open RED sketch).
 - `covbase3d/coverage-summary.json` + `.tmp-cov-C-json/coverage-final.json` exist as directories (reader initially missed them; verified in reconciliation). `OD-CERT-700000-TN26.pdf` + `package-lock.json` in web root.
 
 ### 3.7 Entry

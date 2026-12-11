@@ -15,6 +15,7 @@ import {
 } from '../../src/services/mlAnomalyDetectorService';
 import {
   MAX_FEATURES,
+  isExpectedModelUrl,
   resolveLabelDomain,
   isAnomalyFromLabel,
   isLabelDomainResolved,
@@ -705,8 +706,11 @@ class FakeInferenceWorker {
   constructor(_url: URL | string, _opts?: { type?: string }) {
     FakeInferenceWorker.instances.push(this);
   }
+  /** Every init modelUrl this worker was asked to load, in order (subpath pin). */
+  initModelUrls: string[] = [];
   postMessage(msg: { type: string; id: number; modelUrl?: string; requests?: unknown[] }) {
     this.posted++;
+    if (msg.type === 'init' && typeof msg.modelUrl === 'string') this.initModelUrls.push(msg.modelUrl);
     if (msg.type === 'init') {
       this.onmessage?.({
         data: {
@@ -806,6 +810,108 @@ describe('M5 consecutive-timeout sticky worker disable (A12)', () => {
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
+    }
+  });
+});
+
+// --- Subpath portability (vite base './') --------------------------------------
+//
+// The service builds its worker model URLs as
+// `new URL(`${BASE_URL}models/onnx/<file>`, document.baseURI).pathname`:
+// BASE_URL='/' in dev/vitest, './' in the production build, '/demo/' under a
+// subpath mount. Resolving against the DOCUMENT base (not handing the raw
+// './models/...' string to the worker, where it would resolve under
+// dist/assets/ and 404) yields root-absolute pathnames the worker trust gate
+// accepts. vi.stubEnv + a module reset re-reads import.meta.env.BASE_URL on
+// re-import, so each case boots a fresh service class against the fake
+// worker and pins the literal URLs the worker is asked to load (all four
+// subsystems — a typo in the prefix or a dropped subsystem fails here, not
+// in production under a subpath mount).
+
+describe('model URLs are BASE_URL-relative (subpath deployment)', () => {
+  const FILES: Record<SubsystemName, string> = {
+    ADCS: 'detector_adcs.onnx',
+    POWER_EPS: 'detector_power_eps.onnx',
+    THERMAL: 'detector_thermal.onnx',
+    SENSOR_SOLAR: 'detector_sensor_solar.onnx',
+  };
+
+  async function bootWithBaseUrl(baseUrl: string) {
+    vi.resetModules();
+    vi.stubEnv('BASE_URL', baseUrl);
+    vi.stubGlobal('Worker', FakeInferenceWorker);
+    try {
+      const mod = await import('../../src/services/mlAnomalyDetectorService');
+      FakeInferenceWorker.instances = [];
+      const svc = new mod.MLAnomalyDetectorService(META_WITH_CONSTANTS);
+      await svc.initialize();
+      const worker = FakeInferenceWorker.instances[0];
+      expect(worker, 'fake Worker was not constructed').toBeTruthy();
+      return worker.initModelUrls;
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  }
+
+  it.each([
+    ['/', '/models/onnx/'],
+    ['./', '/models/onnx/'],
+    ['/demo/', '/demo/models/onnx/'],
+    ['/a/b/', '/a/b/models/onnx/'],
+  ])("BASE_URL=%j → worker init URLs are prefixed exactly once (%j…)", async (baseUrl, prefix) => {
+    const urls = await bootWithBaseUrl(baseUrl);
+    expect(urls).toHaveLength(4);
+    for (const sub of ALL_SUBS) {
+      expect(urls).toContain(`${prefix}${FILES[sub]}`);
+    }
+    // No doubled slash from a trailing-slash BASE_URL meeting a leading-slash path.
+    for (const u of urls) expect(u).not.toContain('//models/onnx');
+    expect(urls[0]).not.toContain('././');
+    expect(urls[0]).not.toContain('/demo//');
+    // Every handed URL is root-absolute, so it resolves identically from ANY
+    // base — including the worker script URL in dist/assets/. A relative
+    // './models/...' handed verbatim would resolve to
+    // /assets/models/onnx/... from the worker and 404.
+    for (const u of urls) {
+      expect(u.startsWith('/')).toBe(true);
+      const fromWorker = new URL(u, 'http://localhost/assets/mlInference.worker-HASH.js').pathname;
+      expect(fromWorker.startsWith('/models/onnx/') || fromWorker.startsWith('/demo/models/onnx/') || fromWorker.startsWith('/a/b/models/onnx/')).toBe(true);
+    }
+  });
+
+  it('the production ./ form, resolved from the worker script base, lands under models/onnx/ (not assets/)', async () => {
+    // Regression pin for the silent prod fallback: with BASE_URL='./' the
+    // service must NOT hand './models/onnx/<file>' to the worker — resolved
+    // against the worker chunk URL (dist/assets/mlInference.worker-*.js)
+    // that is /assets/models/onnx/... → 404 → z-score fallback forever.
+    const urls = await bootWithBaseUrl('./');
+    expect(urls).toHaveLength(4);
+    for (const u of urls) {
+      expect(u.startsWith('./')).toBe(false);
+      const resolved = new URL(u, 'http://localhost/assets/mlInference.worker-HASH.js').pathname;
+      expect(resolved.startsWith('/models/onnx/')).toBe(true);
+      expect(resolved.startsWith('/assets/')).toBe(false);
+    }
+  });
+
+  it('a percent-encoded mount is produced by the service AND accepted by the worker gate (end-to-end)', async () => {
+    // A mount segment with a non-ASCII char: the service's
+    // `new URL(...).pathname` is percent-encoded ('/caf%C3%A9/…'), and the
+    // worker gate must accept that exact string — pre-fix it refused every
+    // `%` segment and the detectors fell back to z-score silently.
+    const urls = await bootWithBaseUrl('/caf%C3%A9/');
+    expect(urls).toHaveLength(4);
+    for (const u of urls) {
+      expect(u.startsWith('/caf%C3%A9/models/onnx/')).toBe(true);
+      expect(isExpectedModelUrl(u), u).toBe(true);
+    }
+    // And a raw (unencoded) unicode mount produces the encoded pathname too.
+    const rawUrls = await bootWithBaseUrl('/café/');
+    expect(rawUrls).toHaveLength(4);
+    for (const u of rawUrls) {
+      expect(isExpectedModelUrl(u), u).toBe(true);
     }
   });
 });

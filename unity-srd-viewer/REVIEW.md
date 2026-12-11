@@ -1,3 +1,34 @@
+> **ERRATA (2026-12-11) — findings #1–#4 below are resolved in the current code; do not re-fix them.**
+
+> Re-verified against `Assets/Scripts/OrbitDeck/SrdConnection.cs` and
+> `SrdSatelliteRenderer.cs` as they stand today:
+
+> - **#1 `EnqueueMain` arity — fixed.** Two-argument call at `SrdConnection.cs:332`
+>   (`EnqueueMain(HandleFrame, frame)`, in `ReadLoop`) resolves to the
+>   `:625` overload `EnqueueMain(Action<string>, string)`.
+> - **#2 wrong-packet heartbeat — fixed.** No client-sent bare `40` remains;
+>   the only `40` sent is the CONNECT handshake (`:370`). `Update` (`:539`) is
+>   reconnect/handshake-watchdog only; inbound `2` → `SendText("3")` is at `:375`.
+> - **#3 `ST_1`/`ST_2` binding — fixed.** `SrdSatelliteRenderer.cs:196-197` binds
+>   `ST_1_LENS` / `ST_2_LENS` (direct `Transform` fields; no `_nodes`/`Tint`
+>   remains). The header comment at `:12` still lists bare `ST_1, ST_2` —
+>   stale doc drift inside the code.
+> - **#4 frame reassembly — fixed.** `_netBuffer` accumulates until
+>   `EndOfMessage` (`SrdConnection.cs:301`, dispatch `:324-332`); EVENT payload
+>   is `rest.Substring(1)` at `:458`.
+> - **#5 `_readThread` never joined — still literally true, still a non-defect**
+>   (`IsBackground` thread at `:277`, `_ws.Abort()` teardown at `:609`).
+
+> **The headline at lines 7–20 below ("the code does not compile") is
+> superseded** — it contradicts this document's own Resolution (2026-10-14).
+> Production Unity compile evidence is outside this pass and is not claimed
+> here. **All line numbers in the body are historical** (files grew F4/F5/F7/
+> F19–F21 guards since); verify against current symbols, not these numbers.
+> The "Verified correct" TS-contract section was **not** re-verified in the
+> 2026-12-11 pass — spot-consistent only.
+
+> Banner prepended 2026-12-11; the body below is unchanged.
+
 # Unity SRD viewer — static review of the never-compiled C#
 
 COLLABORATION.md Lane 1 asks for a Unity compile gate: *"The C# in

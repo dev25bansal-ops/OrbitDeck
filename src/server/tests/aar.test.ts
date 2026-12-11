@@ -481,6 +481,105 @@ describe('W54: GET /api/aar/:id/verify', () => {
       createHash('sha256').update(legacyCanonical, 'utf8').digest('hex'),
     );
   });
+
+  // ── Evidence pack step 7 (marker-gated signing) ──────────────────────────
+  // Records minted with certificateHashV2:true sign the step-2 identity
+  // fields, stepCompletions/rejectedCommands, and the redacted journal
+  // projection. The server schema now validates those fields strictly, and
+  // /verify recomputes the marker-aware digest. Legacy records (no marker)
+  // are pinned byte-identical by the W59 test above and the web
+  // certificateHashAgreement suite.
+  it('step 7: a marker-bearing record round-trips and verifies against the client digest', async () => {
+    const record = aarFixture({
+      certificateHashV2: true,
+      profileId: 'cubesat-1',
+      profileSchemaVersion: 1,
+      spacecraftModelId: 'sm-cubesat',
+      scenarioPackId: 'pack-42',
+      scenarioSourceHash: 'a'.repeat(64),
+      stepCompletions: [
+        { id: 'detect', seconds: 4.2 },
+        { id: 'isolate', seconds: 9.5 },
+      ],
+      journalSnapshot: {
+        version: 1,
+        truncated: false,
+        omittedCount: 0,
+        events: [{
+          seq: 3, kind: 'inject', atMissionTimeSeconds: 62.5, wallClockMs: 1720000062500,
+          label: 'RW-2 bearing fault', faultType: 'RW2_BEARING', intensity: 0.6,
+          injectParams: { severity: 2 }, parameters: { source: 'panel' },
+        }],
+      },
+    });
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(record);
+    expect(post.status).toBe(201);
+    const issuedId = post.body.id as string;
+
+    const expected = clientCertificateHash(record, 'OD-CERT-000001-TN26');
+    const verify = await request(app)
+      .get(`/api/aar/${issuedId}/verify`)
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.recordHash).toBe(expected);
+
+    // The stored record keeps the signed fields verbatim (looseObject +
+    // the new strict entries preserve them).
+    const got = await request(app)
+      .get(`/api/aar/${issuedId}`)
+      .set('authorization', `Bearer ${mintToken('trainee')}`);
+    expect(got.status).toBe(200);
+    expect(got.body.record).toEqual({ ...record, id: issuedId, ownerOperatorId: 'FC-AAR-TRAINEE' });
+  });
+
+  it('step 7: tampering a now-signed field after issuance breaks the verify match', async () => {
+    const record = aarFixture({
+      certificateHashV2: true,
+      profileId: 'cubesat-1',
+      rejectedCommands: 1,
+    });
+    const post = await request(app)
+      .post('/api/aar')
+      .set('authorization', `Bearer ${mintToken('trainee')}`)
+      .send(record);
+    expect(post.status).toBe(201);
+    const issuedId = post.body.id as string;
+    const original = (await request(app)
+      .get(`/api/aar/${issuedId}/verify`)
+      .set('authorization', `Bearer ${mintToken('trainee')}`)).body.recordHash as string;
+
+    // A record identical except the signed profileId digests differently —
+    // the marker makes the step-2 fields load-bearing.
+    const tampered = { ...record, profileId: 'forged-profile' };
+    expect(clientCertificateHash(tampered, 'OD-CERT-000001-TN26')).not.toBe(original);
+    // And stripping the marker changes the digest too (marker is signed bytes).
+    const { certificateHashV2: _drop, ...noMarker } = record;
+    expect(clientCertificateHash(noMarker, 'OD-CERT-000001-TN26')).not.toBe(original);
+  });
+
+  it('step 7: a malformed signed field is a schema reject (400), not a stored digest over garbage', async () => {
+    const auth = `Bearer ${mintToken('trainee')}`;
+    const base = aarFixture({ certificateHashV2: true });
+
+    const badCases: Array<[string, Record<string, unknown>]> = [
+      ['scenarioSourceHash non-hex', { ...base, scenarioSourceHash: 'not-a-sha256' }],
+      ['stepCompletions missing seconds', { ...base, stepCompletions: [{ id: 'detect' }] }],
+      ['stepCompletions negative seconds', { ...base, stepCompletions: [{ id: 'detect', seconds: -1 }] }],
+      ['stepCompletions extra key', { ...base, stepCompletions: [{ id: 'detect', seconds: 1, forged: true }] }],
+      ['journalSnapshot bad version', { ...base, journalSnapshot: { version: 2, truncated: false, omittedCount: 0, events: [] } }],
+      ['journalSnapshot bad kind', { ...base, journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [{ seq: 0, kind: 'bogus', atMissionTimeSeconds: 0, wallClockMs: 0 }] } }],
+      ['journalSnapshot oversized parameter string', { ...base, journalSnapshot: { version: 1, truncated: false, omittedCount: 0, events: [{ seq: 0, kind: 'command', atMissionTimeSeconds: 0, wallClockMs: 0, commandName: 'X', parameters: { p: 'x'.repeat(2049) } }] } }],
+      ['certificateHashV2 non-boolean', { ...base, certificateHashV2: 'yes' }],
+    ];
+    for (const [name, payload] of badCases) {
+      const res = await request(app).post('/api/aar').set('authorization', auth).send(payload);
+      expect(res.status, name).toBe(400);
+      expect(res.body.error, name).toMatch(/Invalid AAR record/);
+    }
+  });
 });
 
 /**

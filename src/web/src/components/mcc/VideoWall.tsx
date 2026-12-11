@@ -58,8 +58,8 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
   );
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
   const samples = useMemo(
+    // oxlint-disable react-hooks/exhaustive-deps -- intentional 10s-window memo keyed on memoKey, not per-tick `state` (see comment below)
     () => deriveTrackSamples(state),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     // CORRECTNESS (F2): `state.spacecraftModel.id` sat in the DEPENDENCY ARRAY,
     // so it threw BEFORE deriveTrackSamples could reach its own honest
     // no-track face — a COLD twin (the store commits a frame before the
@@ -67,6 +67,7 @@ const WallGroundTrack: React.FC<{ className?: string }> = React.memo(function Wa
     // `?.` matches the guard already shipped at MccWorkspace.tsx:119 and
     // panelRegistry.ts:154; this site had simply drifted.
     [memoKey, state.spacecraftModel?.id],
+    // oxlint-enable react-hooks/exhaustive-deps
   );
   const passes = useMemo(
     // CORRECTNESS (F1): `|| 550` turned a NaN altitude (a failed integration,
@@ -137,6 +138,9 @@ const ClockHero: React.FC = React.memo(function ClockHero() {
         <div><dt className="text-mcc-dim">Phase</dt><dd className="font-medium">{PHASE_LABEL[clock.phase]}</dd></div>
       </dl>
       <span
+        role="status"
+        aria-live="polite"
+        aria-label={`Mission clock ${clock.running ? 'running' : 'stopped'}`}
         className={`rounded-md border px-2 py-1 text-[13px] font-medium ${
           clock.running ? 'border-mcc-nominal text-mcc-nominal' : 'border-mcc-line-strong text-mcc-dim'
         }`}

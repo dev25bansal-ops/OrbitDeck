@@ -31,11 +31,13 @@ import {
   History, Sliders, SunMedium, Terminal, Users,
 } from 'lucide-react';
 import type { AARRecord, FDIRScenario, SatelliteState, SpacecraftModel } from '../../types/satellite';
+import type { MissionEvent } from '../../sim/branchSimulator';
 import type { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
 import {
   closeModalId, openModalId, useModalStore, type ModalId,
 } from '../../state/modalStore';
 import { InstructorControlPanel } from '../instructor/InstructorControlPanel';
+import { showToast } from '../../utils/toast';
 
 /** Everything a modal render may need, assembled once by App. */
 export interface ModalCtx {
@@ -55,6 +57,9 @@ export interface ModalCtx {
     injectFault: (f: string, i: number) => void;
     clearAllFaults: () => void;
     getAlarms: () => readonly unknown[];
+    /** Evidence pack step 3: optional journal provider — type only here;
+     *  the campaign runner is the consumer (see TwinFaultInjector). */
+    getMissionEventJournal?: () => readonly MissionEvent[];
   }>;
   ringBufferRef: React.MutableRefObject<TelemetryRingBuffer>;
   /**
@@ -182,7 +187,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'cert',
     storeId: 'cert',
-    title: 'Certificate of FDIR Operational Competency',
+    title: 'Qualification record',
     routeName: '/modal:cert',
     escapeOrder: 0,
     isOpen: (open, ctx) => open && ctx.aarRecord !== null,
@@ -194,7 +199,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'aar',
     storeId: null,
-    title: 'After-Action Review (AAR) Debrief',
+    title: 'After-action review',
     routeName: '/modal:aar',
     escapeOrder: 1,
     // Data-driven: visible while aarRecord exists (twinStore/campaign set it).
@@ -213,7 +218,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'campaign',
     storeId: 'campaign',
-    title: 'PSLV-C59 Campaign Orchestrator',
+    title: 'PSLV-C59 ISRO IMS-1 MicroSat — 12-Hour LEOP Rehearsal',
     routeName: '/modal:campaign',
     escapeOrder: 2,
     nav: {
@@ -265,7 +270,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'pricing',
     storeId: 'pricing',
-    title: 'Plans & Pricing',
+    title: 'Plans & pricing',
     routeName: '/modal:pricing',
     // Next free value after the 18 existing defs (0 is already taken twice);
     // the uniqueness invariant in modalLayerRegistry.test.ts rejects a tie.
@@ -282,7 +287,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'instructor',
     storeId: 'instructor',
-    title: 'Instructor Control Panel',
+    title: 'Instructor Injection Deck',
     routeName: '/modal:instructor',
     escapeOrder: 3,
     variant: 'panel',
@@ -300,7 +305,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
           scenarios={ctx.scenarioList}
           activeScenario={ctx.activeScenario}
           onSelectScenario={(sc) => { ctx.onSelectScenario(sc); close(); }}
-          onInjectManualFault={(f, i) => ctx.twinRef.current.injectFault(f, i)}
+          onInjectManualFault={(f, i) => { ctx.twinRef.current.injectFault(f, i); showToast(`Fault injected: ${f} at ${i}% intensity.`, 'warning'); }}
           onClearAllFaults={() => ctx.twinRef.current.clearAllFaults()}
           onOpenAuthoringStudio={() => { close(); openModalId('authoring'); }}
           onClose={close}
@@ -311,7 +316,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'aicopilot',
     storeId: 'aicopilot',
-    title: 'SARASWATI — AI Flight Controller Co-Pilot',
+    title: 'SARASWATI co-pilot',
     routeName: '/ai',
     escapeOrder: 4,
     nav: {
@@ -328,7 +333,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'ml',
     storeId: 'ml',
-    title: 'NASA Flight Data Trained Machine Learning Anomaly Detector',
+    title: 'ML anomaly monitor',
     routeName: '/modal:ml-anomaly',
     escapeOrder: 5,
     nav: {
@@ -346,7 +351,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'realdata',
     storeId: 'realdata',
-    title: 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets',
+    title: 'Telemetry feeds and archives',
     routeName: '/modal:real-data',
     escapeOrder: 6,
     nav: {
@@ -362,7 +367,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'spaceweather',
     storeId: 'spaceweather',
-    title: 'Space Weather & Orbital Radiation Environment (SWPC Feed)',
+    title: 'Space weather and orbital environment',
     routeName: '/modal:space-weather',
     escapeOrder: 7,
     nav: {
@@ -401,7 +406,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'simulink',
     storeId: 'simulink',
-    title: 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture',
+    title: 'Simulink & digital twin architecture',
     routeName: '/modal:simulink',
     escapeOrder: 10,
     nav: {
@@ -417,7 +422,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'ccsds',
     storeId: 'ccsds',
-    title: 'CCSDS 133.0-B-2 Space Packet Protocol (SPP) Telemetry Stream Inspector',
+    title: 'CCSDS Space Packet Protocol (SPP) packet visualiser',
     routeName: '/modal:ccsds',
     escapeOrder: 11,
     nav: {
@@ -425,15 +430,15 @@ export const MODAL_DEFS: readonly ModalDef[] = [
       icon: Terminal,
       iconClass: 'text-mcc-info',
       className: 'flex items-center space-x-1 px-2 py-1 bg-mcc-panel2 hover:bg-mcc-line text-mcc-text rounded-lg border border-mcc-line transition text-[11px] font-bold shadow-sm',
-      ariaLabel: 'Open CCSDS telemetry packet inspector',
-      title: 'CCSDS Space Packet Protocol Telemetry Inspector',
+      ariaLabel: 'Open CCSDS packet visualiser',
+      title: 'CCSDS packet visualiser',
     },
     render: (ctx, close) => <CCSDSPacketInspectorModal state={ctx.state} onClose={close} />,
   },
   {
     id: 'rulebook',
     storeId: 'rulebook',
-    title: 'Flight Operations Directive (FOD) Malfunction & FDIR Rulebook',
+    title: 'Flight operations rulebook',
     routeName: '/modal:rulebook',
     escapeOrder: 12,
     nav: {
@@ -449,7 +454,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'room',
     storeId: 'room',
-    title: 'Multiplayer Training Room — Instructor / Trainee Session',
+    title: 'Multiplayer training room',
     routeName: '/modal:room',
     escapeOrder: 14,
     nav: {
@@ -464,7 +469,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'debrief',
     storeId: 'debrief',
-    title: 'Mission Debrief — Counterfactual Branching',
+    title: 'Mission debrief',
     routeName: '/modal:debrief',
     escapeOrder: 15,
     render: (_ctx, close) => (
@@ -477,7 +482,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'theater',
     storeId: 'theater',
-    title: 'Mission Theater — Room Session Replay',
+    title: 'Mission theater',
     routeName: '/modal:theater',
     escapeOrder: 16,
     nav: {
@@ -492,7 +497,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'alarmHistory',
     storeId: 'alarmHistory',
-    title: 'Alarm History — Mission Timeline',
+    title: 'Alarm history',
     routeName: '/modal:alarm-history',
     escapeOrder: 17,
     nav: {
@@ -508,7 +513,7 @@ export const MODAL_DEFS: readonly ModalDef[] = [
   {
     id: 'pilot',
     storeId: 'pilot',
-    title: 'Pilot Report — your stored rehearsals',
+    title: 'Pilot report Stored run trajectory',
     routeName: '/modal:pilot',
     escapeOrder: 19,
     // I4: the banner (its original only door) persists dismissal and never

@@ -36,7 +36,7 @@
 //   Unity 6.0 (6000.6.5f1, verified on this box — no glTF types in Unity.dll /
 //   UnityEditor.dll, no glTF import module under Editor/Data) ships NO glTF
 //   importer: a .glb dropped in Assets/ produces no asset at all until a
-//   package provides one. The community-standard importer is com.unity.gltfast
+//   package provides one. The community-standard importer is com.atteneder.gltfast
 //   (GLTFast). When it is absent this menu still runs, reports the exact
 //   manifest line to add, and fails loud instead of pretending.
 //
@@ -140,7 +140,7 @@ namespace OrbitDeck.SrdViewer.Editor
                          "importer is registered (Unity 6.0 has none built in). The manifest " +
                          "line to add to Packages/manifest.json (coordinator applies — do NOT " +
                          "hand-edit from this lane):" +
-                         "\n      \"com.unity.gltfast\": \"7.5.0\"," +
+                         "\n      \"com.atteneder.gltfast\": \"https://github.com/atteneder/glTFast.git#openupm\"," +
                          "\n    then reopen the project. After that this menu applies the import " +
                          "settings and verifies the W104 contract.");
                 return;

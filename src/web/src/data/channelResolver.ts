@@ -6,9 +6,11 @@ import {
 import {
   getRegisteredExtractor,
   type ProfileFaultSelection,
+  type ProfilePacketTable,
   type SpacecraftProfile,
 } from './spacecraftProfile';
 import { hasRecording, recordingExtractor } from '../state/recordingStore';
+import type { SpacecraftModel } from '../types/satellite';
 
 /**
  * The SINGLE channel-resolution point (spec D3, `docs/g1-spacecraft-profile-spec.md`).
@@ -137,4 +139,30 @@ export function isChannelTelemetered(id: string): boolean {
  */
 export function getActiveFaultSelection(): ProfileFaultSelection | null {
   return activeProfile ? activeProfile.faults : null;
+}
+
+/**
+ * The active profile's plain-data spacecraft model, or null when the bundled
+ * catalog is active (or the profile declares no `spacecraft:` block).
+ *
+ * This is the ONLY profile-derived value allowed across the worker boundary:
+ * the profile itself holds closures and must never be posted; the model is
+ * plain data and travels via the existing `setSpacecraftModel` RPC. The boot
+ * policy (when a profile model may replace the driving vehicle) lives in
+ * `state/twinStore.ts`, not here — this accessor is a pure read.
+ */
+export function getActiveSpacecraftModel(): SpacecraftModel | null {
+  return activeProfile ? activeProfile.spacecraft : null;
+}
+
+/**
+ * The active profile's CCSDS packet (APID) table (G2), or null when no
+ * profile is active (or the profile declares no `packets:` block) — the
+ * inspector then falls back to its bundled default table, byte-identical to
+ * today. Mirrors `getActiveSpacecraftModel` (:153-155): a pure read of plain
+ * data. Consumers that must react to a mid-session profile swap subscribe via
+ * `subscribeProfileChanged`/`getProfileRevision`.
+ */
+export function getActivePacketTable(): ProfilePacketTable | null {
+  return activeProfile ? activeProfile.packets : null;
 }

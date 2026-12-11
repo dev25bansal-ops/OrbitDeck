@@ -227,6 +227,24 @@ describe('D-40 focusin wiring (windowed shell)', () => {
 });
 
 describe('Wave 54 flyout focus chrome (MCC audit)', () => {
+  it('gap #7: taskbar chrome buttons use the 2px focus ring, not the 1px hairline', () => {
+    const { back } = mountWithTwoWindows();
+    const taskbar = document.querySelector('[data-testid="wm-taskbar"]') as HTMLElement;
+    expect(taskbar).not.toBeNull();
+    // Every FOCUS_RING consumer (window chip title button, move toggle,
+    // close button) must carry ring-2 — WindowFrame.tsx:172 rationale.
+    const ringed = Array.from(taskbar.querySelectorAll('button')).filter((b) =>
+      b.className.includes('focus-visible:ring'),
+    );
+    expect(ringed.length, 'expected the rendered taskbar chrome buttons').toBeGreaterThan(0);
+    for (const btn of ringed) {
+      expect(btn.className, 'FOCUS_RING must be ring-2 (gap #7)').toContain('focus-visible:ring-2');
+      expect(btn.className).not.toContain('focus-visible:ring-1');
+      expect(btn.className).toContain('focus-visible:ring-mcc-info');
+    }
+    void back;
+  });
+
   it('Tab is trapped inside the open START menu, wrapping at both ends', () => {
     render(<WindowManagerShell positionId="pos-1" />);
     const trigger = document.querySelector('[data-testid="wm-start"]') as HTMLButtonElement;

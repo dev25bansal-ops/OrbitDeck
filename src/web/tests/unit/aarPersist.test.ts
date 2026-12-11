@@ -29,7 +29,7 @@ vi.mock('../../src/services/apiAuth', () => ({
   getApiToken: async () => mockToken,
 }));
 
-import { toPersistedAarBody, persistAar, newAarId } from '../../src/services/aarPersist';
+import { toPersistedAarBody, persistAar, newAarId, exportSignedAar } from '../../src/services/aarPersist';
 import type { AARRecord } from '../../src/types/satellite';
 
 beforeEach(() => {
@@ -115,6 +115,162 @@ describe('toPersistedAarBody', () => {
     const body = toPersistedAarBody(record(), 'rec-3');
     expect((body as unknown as Record<string, unknown>).certNumber).toBeUndefined();
   });
+
+  // The mission-clock completion stamp rides on the same present-and-defined
+  // rule: STORE-ONLY and hash-neutral (it is absent from
+  // CertificateHashRecord), but the dwell-contamination bound trusts the
+  // persisted body to carry it (`satellite.ts` claims the server's looseObject
+  // persists it as a loose extra). Deleting the copy line in
+  // `toPersistedAarBody` must fail these pins, not pass silently.
+  it('carries endMissionTimeSec when the record does', () => {
+    const body = toPersistedAarBody(record({ endMissionTimeSec: 1234.5 }), 'rec-3a');
+    expect('endMissionTimeSec' in body).toBe(true);
+    expect(body.endMissionTimeSec).toBe(1234.5);
+  });
+
+  it('omits endMissionTimeSec when the record does not carry one', () => {
+    const body = toPersistedAarBody(record(), 'rec-3b0');
+    expect('endMissionTimeSec' in body).toBe(false);
+    expect(body.endMissionTimeSec).toBeUndefined();
+    expect(Object.values(body)).not.toContain(null);
+  });
+
+  // Evidence pack step 2: profile / spacecraft / scenario-pack identity is
+  // STORE-ONLY (none of it is inside the canonical certificate hash), carried
+  // on the same present-and-defined rule as every field above. A record that
+  // predates the step carries none of these keys and must project to the exact
+  // pre-change bytes, or every historical certificate hash breaks.
+  it('carries the step-2 identity fields when the record does', () => {
+    const body = toPersistedAarBody(
+      record({
+        profileId: 'cube-sat-16u',
+        profileSchemaVersion: 1,
+        spacecraftModelId: 'ims1-01',
+        scenarioPackId: 'instructor-pack-7',
+        scenarioSourceHash: 'a'.repeat(64),
+      }),
+      'rec-3b',
+    );
+    expect(body.profileId).toBe('cube-sat-16u');
+    expect(body.profileSchemaVersion).toBe(1);
+    expect(body.spacecraftModelId).toBe('ims1-01');
+    expect(body.scenarioPackId).toBe('instructor-pack-7');
+    expect(body.scenarioSourceHash).toBe('a'.repeat(64));
+  });
+
+  it('omits every step-2 identity field a historical record does not carry', () => {
+    const body = toPersistedAarBody(record(), 'rec-3c');
+    for (const key of ['profileId', 'profileSchemaVersion', 'spacecraftModelId', 'scenarioPackId', 'scenarioSourceHash'] as const) {
+      expect(key in body, `${key} must be ABSENT (not null) on a pre-step-2 record`).toBe(false);
+    }
+    expect(Object.values(body)).not.toContain(null);
+  });
+
+  // Evidence pack step 4: per-step completion seconds + the real
+  // rejected-command count. STORE-ONLY (neither is inside the canonical
+  // certificate hash), on the same present-and-defined rule: absent from the
+  // record => absent from the body => byte-identical historical projection.
+  it('carries stepCompletions and rejectedCommands when the record does', () => {
+    const body = toPersistedAarBody(
+      record({
+        stepCompletions: [
+          { id: 's1', seconds: 12 },
+          { id: 's2', seconds: 30 },
+        ],
+        rejectedCommands: 3,
+      }),
+      'rec-3d',
+    );
+    expect(body.stepCompletions).toEqual([
+      { id: 's1', seconds: 12 },
+      { id: 's2', seconds: 30 },
+    ]);
+    expect(body.rejectedCommands).toBe(3);
+  });
+
+  it('absent-projection pin: a record without step-4 fields projects byte-identically', () => {
+    const body = toPersistedAarBody(record(), 'rec-3e');
+    expect('stepCompletions' in body).toBe(false);
+    expect('rejectedCommands' in body).toBe(false);
+    const json = JSON.stringify(body);
+    expect(json).not.toContain('stepCompletions');
+    expect(json).not.toContain('rejectedCommands');
+    expect(json).not.toContain(':null');
+  });
+
+  // Evidence pack step 3: the journal snapshot is STORE-ONLY (never inside the
+  // canonical certificate hash), carried verbatim when present and absent
+  // (key omitted) otherwise — a historical record projects byte-identically.
+  it('carries journalSnapshot verbatim when the record does', () => {
+    const snapshot = {
+      version: 1 as const,
+      truncated: false,
+      omittedCount: 0,
+      events: [
+        {
+          seq: 1,
+          kind: 'inject' as const,
+          atMissionTimeSeconds: 12,
+          wallClockMs: 1_700_000_012_000,
+          faultType: 'RW2_BEARING_DEGRADATION',
+          intensity: 0.8,
+        },
+      ],
+    };
+    const body = toPersistedAarBody(record({ journalSnapshot: snapshot }), 'rec-3f');
+    expect(body.journalSnapshot).toEqual(snapshot);
+  });
+
+  it('omits journalSnapshot on a record without one (byte-identical historical output)', () => {
+    const body = toPersistedAarBody(record(), 'rec-3g');
+    expect('journalSnapshot' in body).toBe(false);
+    expect(JSON.stringify(body)).not.toContain('journalSnapshot');
+    expect(Object.values(body)).not.toContain(null);
+  });
+
+  // Omission pin in the OTHER direction (same shape as the step-4 pin above):
+  // a record WITH a snapshot must not sneak a null or undefined into the body.
+  it('never emits a null journalSnapshot', () => {
+    const body = toPersistedAarBody(record(), 'rec-3i');
+    expect(JSON.stringify(body)).not.toContain('journalSnapshot');
+    expect(JSON.stringify(body)).not.toContain(':null');
+  });
+
+  it('carries journalSnapshot verbatim (the projection trims; toPersistedAarBody does not re-trim)', () => {
+    const snapshot = {
+      version: 1 as const,
+      truncated: true,
+      omittedCount: 4910,
+      events: Array.from({ length: 90 }, (_, i) => ({
+        seq: i + 1,
+        kind: 'command' as const,
+        atMissionTimeSeconds: i * 10,
+        wallClockMs: 1_700_000_000_000 + i * 1000,
+        commandName: 'ADCS_SWITCH_WHEEL_SPARE',
+        parameters: { pad: 'x'.repeat(100) },
+      })),
+    };
+    const body = toPersistedAarBody(record({ journalSnapshot: snapshot }), 'rec-3h');
+    expect(body.journalSnapshot).toEqual(snapshot);
+  });
+
+  it('size guard (the real producer path): a 5000-event journal trimmed by snapshotMissionJournal keeps the POST body under 16 kb', async () => {
+    const { snapshotMissionJournal } = await import('../../src/services/journalSnapshot');
+    const events = Array.from({ length: 5000 }, (_, i) => ({
+      seq: i + 1,
+      kind: 'command' as const,
+      atMissionTimeSeconds: i * 10,
+      wallClockMs: 1_700_000_000_000 + i * 1000,
+      label: 'ADCS_SWITCH_WHEEL_SPARE',
+      commandName: 'ADCS_SWITCH_WHEEL_SPARE',
+      parameters: { pad: 'x'.repeat(20) },
+    }));
+    const snap = snapshotMissionJournal(events);
+    expect(snap).toBeDefined();
+    expect(JSON.stringify(snap).length).toBeLessThanOrEqual(12_288);
+    const body = toPersistedAarBody(record({ journalSnapshot: snap }), 'rec-3j');
+    expect(JSON.stringify(body).length).toBeLessThan(16_384);
+  });
 });
 
 describe('newAarId', () => {
@@ -176,5 +332,161 @@ describe('persistAar', () => {
     }) as unknown as typeof fetch;
     const result = await persistAar(record(), { fetchImpl });
     expect(result).toEqual({ ok: false, reason: 'network' });
+  });
+});
+
+describe('exportSignedAar', () => {
+  it('POSTs to the signed-export endpoint with the token and passes the returned bundle through', async () => {
+    let captured: { url: string; init: RequestInit | undefined } | null = null;
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      captured = { url, init };
+      return new Response(
+        JSON.stringify({
+          id: 'rec-9',
+          storedAt: '2026-11-30T00:00:01Z',
+          record: { scenarioId: 'ADCS-RW-001', score: 92 },
+          // Base64-shaped values on purpose: '+' '/' '=' must survive the round
+          // trip into verifyPath percent-encoded, or the reviewer's verify call
+          // would carry a corrupted hash/signature.
+          recordHash: 'ab+c/d==',
+          signature: 'sig+/=',
+          algorithm: 'RS256',
+          signedOver: 'recordHash',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+
+    const result = await exportSignedAar('rec-9', { fetchImpl });
+    // Passthrough: the bundle is exactly what the server sent, plus the verify
+    // url built from the hash+signature so a reviewer holding only the exported
+    // file knows where to take them.
+    expect(result).toEqual({
+      ok: true,
+      bundle: {
+        id: 'rec-9',
+        storedAt: '2026-11-30T00:00:01Z',
+        record: { scenarioId: 'ADCS-RW-001', score: 92 },
+        recordHash: 'ab+c/d==',
+        signature: 'sig+/=',
+        algorithm: 'RS256',
+        signedOver: 'recordHash',
+        verifyPath: '/api/aar/verify-signed?recordHash=ab%2Bc%2Fd%3D%3D&signature=sig%2B%2F%3D',
+      },
+    });
+    expect(captured).not.toBeNull();
+    expect(captured!.url).toBe('/api/aar/rec-9/export-signed');
+    expect(captured!.init?.method).toBe('POST');
+    expect(captured!.init?.headers).toEqual({ Authorization: 'Bearer test-token' });
+    // No body rides on this POST: the id is in the path, the token in the header.
+    // The hash and signature flow back in the RESPONSE bundle asserted above.
+    expect(captured!.init?.body).toBeUndefined();
+  });
+
+  it('encodes the id in the path and adds an encoded certNumber query when given', async () => {
+    let capturedUrl: string | null = null;
+    const fetchImpl = (async (url: string) => {
+      capturedUrl = url;
+      return new Response(JSON.stringify({ recordHash: 'h', signature: 's', algorithm: 'RS256' }), {
+        status: 200,
+      });
+    }) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec/9 x', { fetchImpl, certNumber: 'OD CERT/1' });
+    expect(result.ok).toBe(true);
+    // An unencoded '/' or ' ' in the id would change the route the server sees;
+    // an unencoded certNumber would corrupt the query. Both are escaped.
+    expect(capturedUrl).toBe('/api/aar/rec%2F9%20x/export-signed?certNumber=OD%20CERT%2F1');
+  });
+
+  it('fills in the bundle fields the server omitted with safe defaults', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ recordHash: 'h1', signature: 's1', algorithm: 'RS256' }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-7', { fetchImpl });
+    expect(result).toEqual({
+      ok: true,
+      bundle: {
+        id: 'rec-7',
+        storedAt: '',
+        record: {},
+        recordHash: 'h1',
+        signature: 's1',
+        algorithm: 'RS256',
+        signedOver: 'recordHash',
+        verifyPath: '/api/aar/verify-signed?recordHash=h1&signature=s1',
+      },
+    });
+  });
+
+  it('refuses a 200 bundle with no recordHash instead of handing back unverifiable proof', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ signature: 's', algorithm: 'RS256' }), { status: 200 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'http', status: 200 });
+  });
+
+  it('refuses a bundle whose signature is not a string', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ recordHash: 'h', signature: 42, algorithm: 'RS256' }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'http', status: 200 });
+  });
+
+  it('refuses a bundle with no algorithm', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ recordHash: 'h', signature: 's' }), { status: 200 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'http', status: 200 });
+  });
+
+  it('refuses a 200 whose body is not a usable JSON bundle', async () => {
+    const fetchImpl = (async () => new Response('not json', { status: 200 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'http', status: 200 });
+  });
+
+  it('reports 501 NO_RS256_KEYS as no-keys, distinctly from a transient failure', async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ error: 'NO_RS256_KEYS' }), { status: 501 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    // no-keys means the DEPLOYMENT cannot issue a verifiable signature at all —
+    // a different operator action than retrying — so the reason must not
+    // collapse into the generic http bucket.
+    expect(result).toEqual({ ok: false, reason: 'no-keys', status: 501 });
+  });
+
+  it('reports a transient 5xx as http, never as no-keys', async () => {
+    const fetchImpl = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'http', status: 503 });
+  });
+
+  it('reports a missing record as not-found', async () => {
+    const fetchImpl = (async () => new Response('{}', { status: 404 })) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-missing', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'not-found', status: 404 });
+  });
+
+  it('reports a network throw as a failure, never as success', async () => {
+    const fetchImpl = (async () => {
+      throw new Error('ECONNREFUSED');
+    }) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'network' });
+  });
+
+  it('reports no-token without calling fetch when there is no gateway token', async () => {
+    mockToken = null;
+    let called = false;
+    const fetchImpl = (async () => {
+      called = true;
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    const result = await exportSignedAar('rec-1', { fetchImpl });
+    expect(result).toEqual({ ok: false, reason: 'no-token' });
+    expect(called).toBe(false);
   });
 });

@@ -16,11 +16,13 @@
  *    RGB arrows on screen. Objects persist (created once, disposed on
  *    unmount), visibility is the render gate.
  *
- * NOTE (deferred): the arrows are THREE.ArrowHelper 1px lines. Replacing
- * them with cylinder+cone meshes for constant screen thickness is a
- * contained follow-up in this file, but it changes the disposal contract
- * (A16-M4) and the frame-loop pose helpers, so it is not bundled with the
- * toggle fix above.
+ * NOTE: the arrows are cylinder+cone MESHES (`GuidanceArrow` below), not
+ * THREE.ArrowHelper 1px lines — so their thickness is world-space constant
+ * (not a screen-space 1px stroke that vanishes/thickens with zoom) and they
+ * shade like the scene's other overlay meshes (CommandEchoLayer rings,
+ * GroundStationCones) instead of through ArrowHelper's private line/cone
+ * materials. Lengths, head proportions and colours are preserved from the
+ * ArrowHelper parameters they replace (see `GuidanceArrow.setLength`).
  *
  * Frame loop: arrows are re-oriented from the LIVE attitude each frame via
  * the shared state ref (zero React renders for 10 Hz data), with scratch
@@ -73,20 +75,147 @@ export interface GuidanceVectorsProps {
   showVectors: boolean;
 }
 
+/**
+ * One guidance arrow as two MESHES — a unit cylinder shaft and a unit cone
+ * head, both centred-halfway-up (+Y) so the group is the unit arrow along +Y
+ * and `setLength` scales it exactly like the ArrowHelper it replaces:
+ *
+ *   shaft.scale.y = length − headLength   (the old line's 1px stroke span)
+ *   cone.scale    = (2·headWidth, headLength, 2·headWidth)
+ *                   (unit cone radius 0.5, so world head radius = headWidth —
+ *                   the value the old params named, matching ArrowHelper's
+ *                   own cone.scale.set(headWidth, …) on its radius-0.5 cone)
+ *   cone.position.y = length              (cone geometry is tip-anchored at
+ *                                          the group origin, base at −headLength
+ *                                          after scaling — same as ArrowHelper's
+ *                                          translated shared cone)
+ *
+ * `setDirection` is the same +Y→dir quaternion ArrowHelper wrote (identity
+ * at +Y, 180°-about-X at −Y, else axis (z,0,−x) by acos(dir.y)), so the
+ * arrow's quaternion IS its direction and the frame loop's pose code is
+ * unchanged in shape. Both children share ONE MeshBasicMaterial (unlit,
+ * toneMapped:false — the flat overlay look ArrowHelper's cone had, and the
+ * echo-ring material family) so a length change never touches a material
+ * and disposal is two geometries + one material.
+ *
+ * The geometries are module-level ONE-TIME allocations (unit cylinder /
+ * unit cone), deliberately NOT disposed with an arrow instance: three's own
+ * ArrowHelper shares its line/cone geometries the same way, and disposing a
+ * shared geometry would free it under the five surviving arrows. The
+ * per-instance material is disposed by `dispose()`.
+ */
+const SHAFT_RADIUS = 0.06;
+const HEAD_RADIAL_SEGMENTS = 12;
+
+/** Unit shaft: radius 1 (scaled), height 1 centred at y=+0.5 — spans [0,1]
+ *  along +Y before `setLength` scales it, so the shaft base sits at the
+ *  arrow origin exactly like the old line did. */
+let unitShaftGeometry: THREE.CylinderGeometry | undefined;
+/** Unit head: radius 0.5, height 1, geometry translated so the TIP is at the
+ *  origin and the base at y=−1 — after `setLength` scaling the tip lands at
+ *  y=length and the base at y=length−headLength, flush with the shaft end.
+ *  Identical anchoring to ArrowHelper's shared cone geometry. */
+let unitConeGeometry: THREE.ConeGeometry | undefined;
+
+function sharedShaftGeometry(): THREE.CylinderGeometry {
+  if (!unitShaftGeometry) {
+    unitShaftGeometry = new THREE.CylinderGeometry(1, 1, 1, HEAD_RADIAL_SEGMENTS, 1);
+    unitShaftGeometry.translate(0, 0.5, 0);
+  }
+  return unitShaftGeometry;
+}
+
+function sharedConeGeometry(): THREE.ConeGeometry {
+  if (!unitConeGeometry) {
+    unitConeGeometry = new THREE.ConeGeometry(0.5, 1, HEAD_RADIAL_SEGMENTS, 1);
+    unitConeGeometry.translate(0, -0.5, 0);
+  }
+  return unitConeGeometry;
+}
+
+class GuidanceArrow extends THREE.Object3D {
+  readonly shaft: THREE.Mesh;
+  readonly cone: THREE.Mesh;
+  private readonly material: THREE.MeshBasicMaterial;
+
+  constructor(
+    dir: THREE.Vector3,
+    origin: THREE.Vector3,
+    length: number,
+    color: number,
+    headLength: number,
+    headWidth: number,
+  ) {
+    super();
+    // `type` is readonly in three's types (Object3D sets it as a plain field
+    // per subclass); defineProperty mirrors three's own runtime assignment.
+    Object.defineProperty(this, 'type', { value: 'GuidanceArrow' });
+    this.position.copy(origin);
+    this.material = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    this.shaft = new THREE.Mesh(sharedShaftGeometry(), this.material);
+    this.cone = new THREE.Mesh(sharedConeGeometry(), this.material);
+    this.add(this.shaft, this.cone);
+    this.setDirection(dir);
+    this.setLength(length, headLength, headWidth);
+  }
+
+  setDirection(dir: THREE.Vector3): void {
+    // Same +Y→dir rotation ArrowHelper.setDirection wrote. `dir` is assumed
+    // normalized (the frame loop's transforms all normalize); a zero vector
+    // acos→π/2 about a NaN-free axis still yields a finite quaternion.
+    if (dir.y > 0.99999) {
+      this.quaternion.set(0, 0, 0, 1);
+    } else if (dir.y < -0.99999) {
+      this.quaternion.set(1, 0, 0, 0);
+    } else {
+      const axisLen = Math.hypot(dir.z, dir.x);
+      if (axisLen > 0) {
+        _tmpAxis.set(dir.z / axisLen, 0, -dir.x / axisLen);
+      } else {
+        _tmpAxis.set(1, 0, 0);
+      }
+      this.quaternion.setFromAxisAngle(_tmpAxis, Math.acos(
+        Math.max(-1, Math.min(1, dir.y)),
+      ));
+    }
+  }
+
+  setLength(length: number, headLength: number, headWidth: number): void {
+    // ArrowHelper semantics, preserved: the 0.0001 floor keeps a degenerate
+    // (headLength ≥ length) arrow from inverting the shaft; headWidth is the
+    // cone's diameter scale (unit cone radius 0.5 × 2×headWidth = headWidth
+    // world radius — the value the old params named).
+    const shaftLen = Math.max(0.0001, length - headLength);
+    this.shaft.scale.set(SHAFT_RADIUS, shaftLen, SHAFT_RADIUS);
+    this.cone.scale.set(headWidth * 2, headLength, headWidth * 2);
+    this.cone.position.y = length;
+  }
+
+  /** Releases this arrow's material. The shared unit geometries are
+   *  module-level and intentionally outlive every arrow (see class docs). */
+  dispose(): void {
+    this.material.dispose();
+  }
+}
+
+const _tmpAxis = new THREE.Vector3(1, 0, 0);
+
 export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, showVectors }) => {
-  const arrowHelpers = useMemo(() => {
+  const arrows = useMemo(() => {
     // Seed from the single-source live sun state (D-32): the first frame
     // re-orients it anyway, and there is no hard-coded literal to drift.
-    const sunArrow = new THREE.ArrowHelper(sceneSunState.dir.clone(), new THREE.Vector3(0, 0, 0), 2.5, COLOR_SUN_VEC_AMBER, 0.35, 0.18);
-    const nadirArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 0), 2.2, COLOR_NADIR_VEC_SKY, 0.35, 0.18);
-    const velArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 2.0, COLOR_VEL_VEC_GREEN, 0.35, 0.18);
+    // Length/head params are the ArrowHelper values these meshes replace:
+    // guidance 0.35 head / 0.18 width, body axes 0.12 / 0.08.
+    const sunArrow = new GuidanceArrow(sceneSunState.dir.clone(), new THREE.Vector3(0, 0, 0), 2.5, COLOR_SUN_VEC_AMBER, 0.35, 0.18);
+    const nadirArrow = new GuidanceArrow(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 0), 2.2, COLOR_NADIR_VEC_SKY, 0.35, 0.18);
+    const velArrow = new GuidanceArrow(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 2.0, COLOR_VEL_VEC_GREEN, 0.35, 0.18);
     return { sunArrow, nadirArrow, velArrow };
   }, []);
 
   const bodyAxes = useMemo(() => {
-    const x = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.5, COLOR_X_AXIS_RED, 0.12, 0.08);
-    const y = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 0.5, COLOR_Y_AXIS_GREEN, 0.12, 0.08);
-    const z = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0), 0.5, COLOR_Z_AXIS_BLUE, 0.12, 0.08);
+    const x = new GuidanceArrow(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 0.5, COLOR_X_AXIS_RED, 0.12, 0.08);
+    const y = new GuidanceArrow(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 0.5, COLOR_Y_AXIS_GREEN, 0.12, 0.08);
+    const z = new GuidanceArrow(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0), 0.5, COLOR_Z_AXIS_BLUE, 0.12, 0.08);
     return { x, y, z };
   }, []);
 
@@ -109,27 +238,29 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
   // granularity the README documents for time-dependent visuals.
   const fallbackEpochMs = useMemo(() => Date.now(), []);
 
-  // A16-M4 fix: ArrowHelpers are handed to <primitive>, which R3F never
-  // auto-disposes — every mount/unmount leaked 6 Line+cone geometries and
-  // materials. ArrowHelper.dispose() releases both children.
+  // A16-M4 fix: arrows are handed to <primitive>, which R3F never
+  // auto-disposes — every mount/unmount leaked their materials (and, under
+  // ArrowHelper, their private geometries). GuidanceArrow.dispose()
+  // releases the per-arrow material; the two shared unit geometries are
+  // module-level by design (see the class docs) and never disposed.
   useEffect(() => {
     return () => {
-      for (const helper of [
-        arrowHelpers.sunArrow,
-        arrowHelpers.nadirArrow,
-        arrowHelpers.velArrow,
+      for (const arrow of [
+        arrows.sunArrow,
+        arrows.nadirArrow,
+        arrows.velArrow,
         bodyAxes.x,
         bodyAxes.y,
         bodyAxes.z,
       ]) {
         try {
-          helper.dispose();
+          arrow.dispose();
         } catch {
           /* already disposed / older three */
         }
       }
     };
-  }, [arrowHelpers, bodyAxes]);
+  }, [arrows, bodyAxes]);
 
   // B-06 fix: re-orient guidance arrows from the live body attitude and
   // scale the velocity arrow by velocityKmS (mirrors the model's own
@@ -184,20 +315,20 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
       tmpQuatRef.current,
       tmpDir
     );
-    arrowHelpers.sunArrow.setDirection(tmpDir);
+    arrows.sunArrow.setDirection(tmpDir);
 
     // Nadir is always -Z in body frame (Earth-pointing).
-    arrowHelpers.nadirArrow.setDirection(tmpDir.set(0, 0, -1));
+    arrows.nadirArrow.setDirection(tmpDir.set(0, 0, -1));
 
     // Velocity arrow: prograde (+Y in LVLH), scaled by velocity (7.5 km/s nominal).
     //
     // W59: the scale folds a non-finite `velocityKmS` to VELOCITY_ARROW_MIN_SCALE
-    // instead of passing NaN to ArrowHelper.setLength. `src/sim/orbitPropagator.ts`
+    // instead of passing NaN to the arrow's setLength. `src/sim/orbitPropagator.ts`
     // publishes that field straight from satellite.js with no finiteness check,
     // and three's own MathUtils.clamp PROPAGATES NaN — so the old inline clamp
-    // wrote an all-NaN scale on the arrow's line and cone, which never recovers.
+    // wrote an all-NaN scale on the arrow's shaft and head, which never recovers.
     applyVelocityArrowPose(
-      arrowHelpers.velArrow,
+      arrows.velArrow,
       tmpDir,
       s.velocityKmS,
       VELOCITY_REF_KMS,
@@ -217,9 +348,9 @@ export const GuidanceVectors: React.FC<GuidanceVectorsProps> = ({ stateRef, show
           arrows are already posed correctly on the frame they appear, and
           toggling costs a boolean write instead of 3 unmount/mount cycles. */}
       <group name="OrbitalVectors" visible={!!showVectors}>
-        <primitive object={arrowHelpers.sunArrow} />
-        <primitive object={arrowHelpers.nadirArrow} />
-        <primitive object={arrowHelpers.velArrow} />
+        <primitive object={arrows.sunArrow} />
+        <primitive object={arrows.nadirArrow} />
+        <primitive object={arrows.velArrow} />
       </group>
       {/* 9. BODY-FRAME AXES INDICATOR (X red, Y green, Z blue) — gated by the
           SAME `showVectors` toggle as the guidance trio (audit): these used

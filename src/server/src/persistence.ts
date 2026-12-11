@@ -41,7 +41,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'url';
-import { openAarIndex, indexAar, getIndexedAar, pageIndexedAars, backfillAarIndex, indexedAarCount, trimIndexToCap } from './aarIndex.js';
+import { openAarIndex, indexAar, getIndexedAar, pageIndexedAars, backfillAarIndex, indexedAarCount, trimIndexToCap, deleteAarRowsAbsentFromIds } from './aarIndex.js';
 import { log } from './logger.js';
 // ENH-10: single canonicalization shared with the client — kills the
 // hand-mirrored buildCertificateHashInput drift class permanently.
@@ -153,7 +153,18 @@ export function appendAar(record: Record<string, unknown>): Promise<AarEntry> {
     // Built INSIDE the queued closure so storedAt ordering equals file order.
     const entry: AarEntry = { storedAt: new Date().toISOString(), record };
     await fs.promises.mkdir(getDataDir(), { recursive: true }); // W47: lazy create
-    await fs.promises.appendFile(getAarFilePath(), JSON.stringify(entry) + '\n', 'utf8');
+    // Item 1 (torn-tail separator): a crash mid-append leaves a partial final
+    // line with NO trailing newline. Appending the next complete JSON line
+    // directly onto those torn bytes merges the new record onto the malformed
+    // line, and parseAarLine null-skips BOTH forever — one crash losing two
+    // records. Before writing, ensure the file ends with '\n' — probed on
+    // EVERY append (stat + 1-byte read of the last byte inside
+    // ensureAarTailTerminated, deliberately uncached), prepending a
+    // separator newline when a torn tail is found. The torn line itself stays
+    // skipped; the new record lands on its own line. Queue serialization is
+    // preserved (this runs inside the queued closure).
+    const prefix = await ensureAarTailTerminated();
+    await fs.promises.appendFile(getAarFilePath(), prefix + JSON.stringify(entry) + '\n', 'utf8');
     // G5: keep the SQLite index alongside the authoritative log. The file write
     // above is the durable one; the index is a query accelerator, so a failure
     // here is swallowed inside indexAar and never breaks the append.
@@ -222,6 +233,39 @@ async function readAarLines(): Promise<string[]> {
     return []; // store not created yet — an empty list, not an error
   }
   return raw.split('\n').filter((l) => l.trim().length > 0);
+}
+
+/**
+ * Item 1: return '\n' when the next append must be preceded by a separator,
+ * '' when the file already ends with a newline (or does not exist / is empty).
+ * Callers must already hold the store queue (appendAar does).
+ *
+ * The probe reads only the last byte (stat + a 1-byte read at size-1), never
+ * the whole file, and runs on every append inside the serialized queue — cheap
+ * enough that no cross-append cache is worth the staleness reasoning. An
+ * externally seeded torn tail is therefore always caught.
+ */
+async function ensureAarTailTerminated(): Promise<string> {
+  const target = getAarFilePath();
+  let size: number;
+  try {
+    size = (await fs.promises.stat(target)).size;
+  } catch {
+    return ''; // no file yet — the append creates it, empty tail needs no separator
+  }
+  if (size === 0) return '';
+  try {
+    const handle = await fs.promises.open(target, 'r');
+    try {
+      const buf = Buffer.alloc(1);
+      await handle.read(buf, 0, 1, size - 1);
+      return buf[0] !== 0x0a ? '\n' : ''; // torn final line — separate before the next record
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return ''; // unreadable tail — fall through to the plain append (pre-fix behaviour)
+  }
 }
 
 /** Parse one aar.jsonl line into its envelope, or null when malformed. */
@@ -327,7 +371,11 @@ export async function listAars(
   // authoritative file scan below, so the index makes reads faster but never
   // different. An append withdraws the proof (withdrawIndexVerified), which
   // rules out the one ordering hazard: a storedAt TIE where the file walk
-  // (last-line first) and the index (rowid fallback) could disagree.
+  // (last-line first) and the index (rowid fallback) could disagree. The
+  // verified fast path never rescans, so an EXTERNAL truncation of the log
+  // under a live proof is undetected until the proof is withdrawn (F5
+  // residual — see healDivergentIndexFromFreshScan); internal compaction
+  // never empties the log.
   //
   // F3 REGRESSION (H1/H2, found by a regression scout hours after shipping):
   // the proof used to be granted UNCONDITIONALLY after a scan. That was wrong
@@ -369,12 +417,19 @@ export async function listAars(
   const end = Math.max(0, lines.length - safeOffset);
   const aars: AarEntry[] = [];
   let total = 0;
+  // Finding 2: the UNFILTERED parseable count — the proof denominator. The
+  // index count is global (all owners), so the equality below must compare
+  // against every parseable record in the log, collected here BEFORE the
+  // owner filter — never against the owner-scoped `total`, which is the
+  // RETURNED page's ceiling and nothing more.
+  let parseable = 0;
   // Single newest-first pass over the WHOLE file: count every matching record
   // for `total`, but only materialise records INSIDE the post-offset window
   // (i < end) and stop paging once `limit` is reached.
   for (let i = lines.length - 1; i >= 0; i--) {
     const parsed = parseAarLine(lines[i]);
     if (!parsed) continue;
+    parseable++;
     if (ownerOperatorId && parsed.record.ownerOperatorId !== ownerOperatorId) continue;
     total++;
     if (i < end && aars.length < safeLimit) aars.push(parsed);
@@ -383,10 +438,18 @@ export async function listAars(
   // this scan — the index is open and holds exactly the parseable records the
   // file holds. A partial backfill (H1) or a closed/unopenable index (H2)
   // fails the equality and the next read simply rescans.
-  if (indexOpen && indexedAarCount() === total) {
+  if (indexOpen && indexedAarCount() === parseable) {
     setIndexVerified(getDataDir());
-  } else {
-    withdrawIndexVerified();
+  } else if (indexOpen) {
+    // Divergent: heal BEFORE granting — a ghost row would otherwise keep
+    // failing this equality on every read forever (permanent full scans).
+    // Finding 1: the purge must NOT run against the snapshot above — it was
+    // taken OUTSIDE the store queue, so a concurrent append/indexAar can
+    // have landed a real record that the stale scanIds would wrongly purge.
+    // Re-scan + heal + proof-check INSIDE enqueueStoreTask, where appends
+    // cannot interleave. The page computed above is still returned as-is
+    // (scan-wins semantics unchanged); only heal/proof safety moves inside.
+    await enqueueStoreTask(() => healDivergentIndexFromFreshScan());
   }
   return { aars, total };
 }
@@ -403,15 +466,59 @@ export async function getAar(id: string): Promise<AarEntry | undefined> {
   // rather than reading the file. Falls through to the scan below whenever the
   // index is unavailable — unopened, failed, or not yet backfilled — so a
   // missing index costs speed, never a record.
+  //
+  // Item 2 (retention ghosts): the index hit was trusted UNCONDITIONALLY, but
+  // the two retention axes disagree — JSONL compaction keeps <10k lines by
+  // BYTES (32 MiB) while the index trim (before compaction) kept 10k by COUNT.
+  // A record dropped by byte-compaction could therefore still be served from
+  // the index forever: a ghost listAars never shows (it is protected by its
+  // count-equality proof) but getAar happily returned. Mirror that proof
+  // here: an index hit is served only when the index is PROVEN to mirror the
+  // file (markIndexVerified — no append since the proof — AND row count equals
+  // the parseable record count a fresh scan just measured). Any doubt falls
+  // through to the authoritative scan, which also covers pre-fix ghost rows
+  // already sitting in deployed indexes. The scan is the price of the proof;
+  // correctness first, exactly as listAars does.
   openAarIndex(getDataDir());
-  const indexed = ensureIndexPopulated().then(() => getIndexedAar(id));
-  const hit = await indexed;
-  if (hit) {
+  const hit = await ensureIndexPopulated().then(() => getIndexedAar(id));
+  if (hit && markIndexVerified(getDataDir())) {
     try {
-      return { storedAt: hit.storedAt, record: JSON.parse(hit.json) as Record<string, unknown> };
+      JSON.parse(hit.json) as Record<string, unknown>; // corrupt blob ⇒ catch ⇒ fall through to the scan
+      // Authoritative scan is also the proof: count parseable records and
+      // locate the id in one pass. The index hit is returned only on exact
+      // count equality (ghost rows make the index count exceed the file's).
+      const lines = await readAarLines();
+      let parseable = 0;
+      let found: AarEntry | undefined;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const parsed = parseAarLine(lines[i]);
+        if (!parsed) continue;
+        parseable++;
+        if (!found && parsed.record.id === id) found = parsed;
+      }
+      if (indexedAarCount() === parseable) {
+        // Proven mirror: answer from the scan just taken (the same record the
+        // index holds, now verified against the authoritative log). If the id
+        // is absent from the log the scan answer — undefined — wins even when
+        // the counts coincide, so a coincidentally-equal ghost cannot leak.
+        return found;
+      }
+      // Proof failed (a ghost or a stale row): heal, then return the
+      // already-taken scan answer — undefined when the log dropped it. The
+      // heal makes the proof re-grantable instead of failing it forever.
+      // Finding 1: same discipline as listAars — the purge must run against a
+      // FRESH scan inside the store queue, never against the snapshot above,
+      // whose ids may already be stale (a concurrent append may have indexed
+      // a real record after our read straddled it).
+      await enqueueStoreTask(() => healDivergentIndexFromFreshScan());
+      if (found) return found;
+      return undefined;
     } catch {
       // A corrupt JSON blob in the index is not authoritative; fall through.
     }
+  } else if (hit) {
+    // Exists in the index but the mirror is unproven — never serve it blind.
+    // Fall through to the scan, which finds the record iff the log holds it.
   }
   // Authoritative path (also the fallback). K6R-09: early-exit reverse scan.
   const lines = await readAarLines();
@@ -434,13 +541,16 @@ export async function getAar(id: string): Promise<AarEntry | undefined> {
  * F3: read-path verification state for the index (see listAars).
  *
  * `verifiedDir` names the data dir whose index is proven to mirror the file:
- * set after a successful backfill (which built it FROM the file) or after the
- * first file-scan read of a session (which compared nothing but scanned the
- * truth). The proof is deliberately CONSERVATIVE: the very first append after
- * verification withdraws it, and it is never re-granted in this process. That
- * makes the storedAt-tie hazard (file walks last-first; SQLite falls back to
- * rowid) impossible — between the proof and any indexed read there is no new
- * row at all. The cost is that an append-active store reads from the file;
+ * set after a successful backfill (which built it FROM the file), after a
+ * file-scan read whose count exactly equals the index row count, or after the
+ * heal helper's fresh scan equally proves the mirror (inside the store queue
+ * when healing, so no append can interleave the scan and the proof). The
+ * proof is deliberately CONSERVATIVE: the very first append after
+ * verification withdraws it, and it is re-granted ONLY on such a provable
+ * count equality measured by a fresh scan — never carried across an append.
+ * That makes the storedAt-tie hazard (file walks last-first; SQLite falls back
+ * to rowid) impossible — between the proof and any indexed read there is no
+ * new row at all. The cost is that an append-active store reads from the file;
  * that is the correct trade (a review board reading a big log is not the
  * writer that needs speed).
  */
@@ -458,6 +568,121 @@ function clearBackfillNeeded(dataDir: string): void {
 function withdrawIndexVerified(): void {
   verifiedDir = null;
 }
+
+/**
+ * Heal a divergent index from an authoritative scan: purge index rows whose
+ * ids are absent from the scan, and backfill every scan record the index is
+ * missing. Without this the 10k-count trim (which runs before byte
+ * compaction) leaves a ghost row whose presence makes the count-equality
+ * proof fail on EVERY subsequent read — the proof is withdrawn but nothing
+ * deletes the row, so reads are permanent full-scans until a later trim
+ * happens to evict the ghost. After a successful heal the counts are equal
+ * again and `setIndexVerified` CAN re-grant the proof — both readers do so
+ * in the same read when the post-heal equality holds (listAars, and getAar
+ * via this helper). Verified reads never rescan, so the only re-grants are
+ * the ones this heal path itself performs.
+ *
+ * FINDING 1 (queue discipline): callers must NEVER purge against a scan
+ * taken OUTSIDE `enqueueStoreTask`. The scan snapshot races concurrent
+ * appends: readAarLines can straddle an appendAar, whose queued
+ * appendFile+indexAar then lands a REAL record before the reader's
+ * continuation purges it as absent-from-scan (permanent verified-read
+ * omission until the next append). So this helper runs its OWN fresh
+ * readAarLines, and callers invoke it inside `enqueueStoreTask` — where
+ * appends cannot interleave between the read and the purge. Missing scan
+ * records are backfilled from the very lines just read, so the heal never
+ * takes a second, racer-unsafe line read. Scan-wins correctness is
+ * unchanged: the caller's snapshot scan still answers this read; only
+ * heal/proof safety moves inside the queue.
+ *
+ * FINDING 5 (empty scan, minimal-safe): an empty scan conflates a
+ * read-failure [] with a genuinely emptied log (readAarLines returns [] on
+ * error). Healing a genuine empty log purges every row and withdraws the
+ * proof; healing a read FAILURE must purge nothing. The fresh read above
+ * cannot tell the two apart, so an empty fresh scan is verified by a
+ * direct stat probe of the log file: present-and-zero-bytes ⇒ readable-
+ * empty ⇒ purge; absent or non-zero (read failure) ⇒ leave the index
+ * untouched. This distinguishes them WITHOUT changing readAarLines'
+ * contract for its other callers.
+ *
+ * On a non-empty scan: purge absent rows, backfill missing records
+ * (oldest-first — Finding 4, see below), then re-grant the proof iff the
+ * post-heal index count equals the fresh scan's parseable count; otherwise
+ * withdraw it. On a readable-empty scan: purge all rows and withdraw the
+ * proof (counts equal at zero, but the proof is not RE-granted — the next
+ * read re-verifies, still cheaply via the empty file). RESIDUAL (F5): an
+ * EXTERNAL truncation of the log to empty while a proof is live is not
+ * detected until that proof is withdrawn — listAars' verified fast path
+ * answers from the index without rescanning — but internal compaction
+ * never empties the log (the newest record is always kept), so only an
+ * out-of-process truncation can strand a stale proof.
+ */
+async function healDivergentIndexFromFreshScan(): Promise<void> {
+  const dataDir = getDataDir();
+  const lines = await readAarLines();
+  const scanIds = new Set<string>();
+  const scanEntries: AarEntry[] = [];
+  let parseable = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const parsed = parseAarLine(lines[i]);
+    if (!parsed) continue;
+    parseable++;
+    if (typeof parsed.record.id === 'string') scanIds.add(parsed.record.id);
+    scanEntries.push(parsed);
+  }
+
+  if (scanIds.size === 0) {
+    // Finding 5 gate: only a genuinely readable-empty log may purge.
+    // Absent (never created / read failure) or non-zero (read failure on a
+    // non-empty log) ⇒ the empty scan is untrustworthy ⇒ purge nothing.
+    let readableEmpty = false;
+    try {
+      readableEmpty = (await fs.promises.stat(getAarFilePath())).size === 0;
+    } catch {
+      readableEmpty = false;
+    }
+    if (readableEmpty) {
+      // Every row is a ghost. `deleteAarRowsAbsentFromIds(∅)` refuses an
+      // empty keep-set by design, so reach the same total delete through
+      // the existing global-cap seam: keep-newest-0 deletes every row.
+      const removedAll = trimIndexToCap(0);
+      if (removedAll > 0) {
+        log.info(`[AAR] healed index: removed ${removedAll} divergent row(s) absent from aar.jsonl (log readable-empty)`);
+      }
+    }
+    withdrawIndexVerified();
+    return;
+  }
+
+  const removed = deleteAarRowsAbsentFromIds(scanIds);
+  if (removed > 0) {
+    log.info(`[AAR] healed index: removed ${removed} divergent row(s) absent from aar.jsonl`);
+  }
+  if (indexedAarCount() < scanIds.size) {
+    // Finding 4: scanEntries is newest-first (the loop above walks backwards),
+    // but backfill must insert OLDEST-first so rowid order mirrors file order —
+    // pageIndexedAars breaks same-ms ties by rowid DESC, and a newest-first
+    // backfill would reverse the tie order relative to the file scan. Same
+    // order ensureIndexPopulated uses (raw lines, oldest first).
+    const stamp = (e: AarEntry) => JSON.stringify(e);
+    const n = backfillAarIndex(
+      [...scanEntries].reverse().map(stamp),
+      parseAarLine,
+      (record) => (typeof record.id === 'string' ? record.id : undefined),
+    );
+    if (n > 0) log.info(`[AAR] healed index: backfilled ${n} missing record(s) from the scan`);
+  }
+  // Finding 3: re-grant on fresh equality — this is the single heal+grant
+  // point both readers share (mirrors listAars' former inline behaviour and
+  // fixes getAar, which previously withdrew the proof and never re-granted
+  // it from its heal path).
+  if (indexedAarCount() === parseable) {
+    setIndexVerified(dataDir);
+  } else {
+    withdrawIndexVerified();
+  }
+}
+
 /** True when the index holds no rows yet (first read of an upgraded store). */
 function indexEmpty(): boolean {
   return indexedAarCount() === 0;
@@ -940,26 +1165,109 @@ export function saveSessionCheckpoint(reason: string, sessions: Record<string, s
   });
 }
 /**
+ * Shared checkpoint parsing core — raw text in, validated checkpoint (or null)
+ * out. Both the peek loader and the atomic consume run this, so their notion
+ * of "malformed" can never drift apart. A corrupt per-room entry (non-string)
+ * is dropped rather than handed back as a session that would crash hydrate().
+ */
+function parseSessionCheckpoint(raw: string): SessionCheckpoint | null {
+  let parsed: Partial<SessionCheckpoint> | null;
+  try {
+    parsed = JSON.parse(raw) as Partial<SessionCheckpoint> | null;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (typeof parsed.savedAt !== 'number' || typeof parsed.sessions !== 'object' || parsed.sessions === null) return null;
+  const sessions: Record<string, string> = {};
+  for (const [roomId, value] of Object.entries(parsed.sessions as Record<string, unknown>)) {
+    if (typeof value === 'string') sessions[roomId] = value;
+  }
+  return { savedAt: parsed.savedAt, reason: typeof parsed.reason === 'string' ? parsed.reason : 'unknown', sessions };
+}
+/**
  * Read the checkpoint back. Returns null when there is none, it is unreadable,
  * or it is malformed — the caller then falls back to an empty store rather than
- * crashing. Never throws.
+ * crashing. Never throws. This is a non-consuming PEEK: the file is left in
+ * place (round-trip tests, diagnostics).
  */
 export async function loadSessionCheckpoint(): Promise<SessionCheckpoint | null> {
   try {
     const raw = await fs.promises.readFile(sessionCheckpointPath(), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<SessionCheckpoint> | null;
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (typeof parsed.savedAt !== 'number' || typeof parsed.sessions !== 'object' || parsed.sessions === null) return null;
-    // Every value must be a serialized session string; a corrupt entry is
-    // dropped rather than handed back as a session that would crash hydrate().
-    const sessions: Record<string, string> = {};
-    for (const [roomId, value] of Object.entries(parsed.sessions as Record<string, unknown>)) {
-      if (typeof value === 'string') sessions[roomId] = value;
-    }
-    return { savedAt: parsed.savedAt, reason: typeof parsed.reason === 'string' ? parsed.reason : 'unknown', sessions };
+    return parseSessionCheckpoint(raw);
   } catch {
     return null; // never written yet, or unreadable — an empty store is the honest fallback
   }
+}
+/**
+ * Item 3 (zombie checkpoint): load AND consume in one ATOMIC queued step, for
+ * the boot restore path. Read + parse + rename-away all happen inside ONE
+ * `enqueueStoreTask` closure, so the consume is atomic against concurrent
+ * saves and concurrent consumes: a saveSessionCheckpoint(B) cannot land
+ * between the read and the rename (no load→rename gap for B to be renamed
+ * away by), and a second consume queued behind the first finds the file
+ * already moved aside and returns null instead of double-restoring.
+ * A successful load moves the checkpoint to
+ * `session-checkpoint.json.consumed`, so a restore can
+ * never be replayed: shutdown writes A → boot restores A (consuming it) →
+ * A is legitimately deleted during the run → SIGKILL writes no new
+ * checkpoint → the next boot finds nothing instead of resurrecting zombie
+ * A forever.
+ *
+ * Preservation on a repeat consume: if `.consumed` already exists — a
+ * prior boot's preserved original — the checkpoint is instead retired to
+ * `.consumed-<savedAt>` (the parsed checkpoint's savedAt; Date.now() when
+ * the file was malformed and nothing parsed), appending `-2`, `-3`, … until
+ * the name is free, so a second boot's consume of a remainder-only live
+ * file can never destroy the first boot's preserved bytes. The existence
+ * check and the rename run inside the same queued closure as the read, so
+ * no concurrent save/consume can race the name choice. With no
+ * pre-existing `.consumed`, the rename target is exactly
+ * `session-checkpoint.json.consumed`, unchanged.
+ *
+ * Semantics: a malformed checkpoint yields null and is still moved aside (a
+ * corrupt file must not be retried on every boot); an absent/unreadable one
+ * yields null. A rename failure degrades to the old replayable behaviour —
+ * the parsed checkpoint read inside the same closure is still returned, so
+ * boot must not lose restorable sessions to a rename error.
+ *
+ * `loadSessionCheckpoint` above stays a non-consuming PEEK (round-trip tests
+ * and diagnostics sanity-load before restoring). Production restore MUST call
+ * this function instead — see the server.ts wiring in
+ * restoreSessionCheckpoint, which peeks first, hydrates, and only then
+ * consumes (DEFECT-1 ordering fix: a kill mid-hydrate must not lose
+ * unrestored sessions).
+ */
+export function consumeSessionCheckpoint(): Promise<SessionCheckpoint | null> {
+  return enqueueStoreTask(async () => {
+    const target = sessionCheckpointPath();
+    let loaded: SessionCheckpoint | null = null;
+    try {
+      loaded = parseSessionCheckpoint(await fs.promises.readFile(target, 'utf8'));
+    } catch {
+      loaded = null; // absent / unreadable — nothing to restore
+    }
+    // Retirement target: plain `.consumed` when free; otherwise a distinct
+    // `.consumed-<savedAt>` name (suffixing -2, -3, … until free) so this
+    // rename can never destroy a prior boot's preserved original. The
+    // existence check and the rename are both inside this queued closure.
+    let retiredTo = target + '.consumed';
+    if (fs.existsSync(retiredTo)) {
+      const stamp = loaded ? loaded.savedAt : Date.now();
+      retiredTo = `${target}.consumed-${stamp}`;
+      for (let n = 2; fs.existsSync(retiredTo); n += 1) {
+        retiredTo = `${target}.consumed-${stamp}-${n}`;
+      }
+    }
+    try {
+      await fs.promises.rename(target, retiredTo);
+    } catch {
+      // Absent (already consumed / never written) or unmovable — nothing to do.
+      // ENOENT is the expected case on a fresh install. On any other failure
+      // the parsed checkpoint above is still returned.
+    }
+    return loaded;
+  });
 }
 /** Remove the checkpoint (room lifecycle / operator-requested discard). */
 export function clearSessionCheckpoint(): Promise<void> {

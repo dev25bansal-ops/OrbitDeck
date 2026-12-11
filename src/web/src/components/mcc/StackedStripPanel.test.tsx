@@ -21,6 +21,7 @@ import StackedStripPanelDefault, {
   type StripChannel,
 } from './StackedStripPanel';
 import type { StripLimits, StripRange, StripSample } from './stripMath';
+import type { ChannelProvenance } from '../../types/channels';
 
 /** Props StripChart must accept — mirrors StripChartProps exactly. */
 interface ChartStubProps {
@@ -30,6 +31,7 @@ interface ChartStubProps {
   range: StripRange;
   limits?: StripLimits;
   nominalValue?: number;
+  provenance?: ChannelProvenance;
   windowS: number;
 }
 
@@ -48,6 +50,7 @@ vi.mock('./StripChart', () => ({
       data-range={JSON.stringify(props.range)}
       data-limits={props.limits === undefined ? null : JSON.stringify(props.limits)}
       data-nominal={props.nominalValue === undefined ? null : String(props.nominalValue)}
+      data-provenance={props.provenance === undefined ? null : props.provenance}
     >
       {props.title}
     </div>
@@ -207,6 +210,17 @@ describe('channel → StripChart mapping', () => {
     expect(attr(plain!, 'data-nominal')).toBeNull();
     expect(JSON.parse(attr(dressed!, 'data-limits') ?? 'null')).toEqual(LIMITS);
     expect(attr(dressed!, 'data-nominal')).toBe('82');
+  });
+
+  it('forwards a declared provenance to its chart only — absent stays absent', () => {
+    const channels: StripChannel[] = [
+      makeChannel(),
+      makeChannel({ id: 'eps-est', title: 'EST SOC', unit: '%', provenance: 'estimated' }),
+    ];
+    render(<StackedStripPanel subsystem="EPS" channels={channels} />);
+    const [plain, estimated] = getCharts();
+    expect(attr(plain!, 'data-provenance')).toBeNull();
+    expect(attr(estimated!, 'data-provenance')).toBe('estimated');
   });
 
   it('lets a channel override the lap window without touching its siblings', () => {

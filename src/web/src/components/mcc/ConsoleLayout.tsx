@@ -23,11 +23,11 @@
  * (three.js-free but still heavy: recharts, SGP4, world map); strips,
  * alarms and the clock are lightweight MCC modules imported directly.
  */
-import React, { useMemo, useState, useSyncExternalStore } from 'react';
-import { Modal } from '../layout/Modal';
+import React, { Profiler, useCallback, useMemo, useSyncExternalStore } from 'react';
+import { openModalId } from '../../state/modalStore';
 import { useMissionClock } from '../../hooks/useMissionClock';
 import type { TelemetrySnapshot } from '../../types/replay';
-import { getChannel, subscribeProfileChanged, getProfileRevision } from '../../data/channelResolver';
+import { getActiveProfile, getChannel, getChannelCatalog, subscribeProfileChanged, getProfileRevision } from '../../data/channelResolver';
 import { subscribeRecording, getRecordingRevision } from '../../state/recordingStore';
 import { twinStore } from '../../state/twinStore';
 import {
@@ -62,9 +62,6 @@ const TelemetryDashboard = React.lazy(() =>
 const FDIRChecklistPanel = React.lazy(() =>
   import('../fdir/FDIRChecklistPanel').then((m) => ({ default: m.FDIRChecklistPanel })),
 );
-const SpaceWeatherHUDModal = React.lazy(() =>
-  import('../spaceweather/SpaceWeatherHUDModal').then((m) => ({ default: m.SpaceWeatherHUDModal })),
-);
 
 // ── channel id → SatelliteState extraction ──────────────────────────────────
 // Resolution goes through data/channelResolver.ts — the single resolution
@@ -80,7 +77,7 @@ const SpaceWeatherHUDModal = React.lazy(() =>
 // rule is exactly how the docked console and the floating panels drift apart
 // about the same channel. The G3 imported-recording branch (the recording's
 // own time axis wins over the twin history) is part of that single fold.
-import { samplesForChannel } from './panelSampling';
+import { deriveProfileOnlyChannelIds, samplesForChannel } from './panelSampling';
 
 /** 1 Hz presentation history as a signature-cached slice. useTwinReplay is
  *  NOT usable here: its signature is length-based, so once the store caps
@@ -229,6 +226,10 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
           range: def.range,
           limits: def.limits,
           nominalValue: def.nominalValue,
+          // Conditional spread, never `provenance: def.provenance`: the
+          // no-key-when-absent invariant (g1SpacecraftProfile.test.ts:366)
+          // keeps every shipped bundled def byte-identical.
+          ...(def.provenance ? { provenance: def.provenance } : {}),
         });
       } else {
         dead.push(def);
@@ -240,6 +241,37 @@ const StripTile: React.FC<{ panel: PanelRef; history: TelemetrySnapshot[] }> = (
   }, [defs, history, recRevision]);
 
   const title = panel.title ?? 'ENGINEERING STRIPS';
+  // PROFILE EMPTY INTERSECTION: under an active spacecraft profile the defs
+  // memo above is the curated ids ∩ the profile's channels (getChannel drops
+  // absent ids silently — individual absences are silent omission by design:
+  // the profile IS the spacecraft definition). When that drops EVERY curated
+  // id, `defs` is empty and both banks below vanish, leaving the tile body a
+  // bare empty div — indistinguishable from a rendering failure. Render the
+  // header plus one explicit line instead. Present-but-dark channels stay on
+  // the NoDataStub path (dead.length > 0); profile-only ids are a deferred
+  // "PROFILE CHANNELS" strip, not this tile's job. `getActiveProfile()` is
+  // read during render keyed on `profileRevision` (the same subscription the
+  // defs memo uses), so a profile swap re-renders this state. With no profile
+  // active the branch never fires and rendering is byte-identical.
+  const profileActive = getActiveProfile() !== null;
+  if (profileActive && defs.length === 0) {
+    return (
+      <section
+        className="mcc-panel min-w-0"
+        aria-label={`${title} engineering strips — no channels for this position in the active spacecraft profile`}
+      >
+        <header className="mcc-tile-head flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2.5">
+          <h3 className="text-sm font-semibold text-mcc-text">{title}</h3>
+        </header>
+        <p
+          data-testid={`strip-empty-${title}`}
+          className="px-3 py-2.5 text-[13px] text-mcc-dim"
+        >
+          No channels for this position in the active spacecraft profile
+        </p>
+      </section>
+    );
+  }
   // StackedStripPanel is its own framed tile (header + channel count); NO
   // DATA stubs join the same column so a mixed group reads as one strip
   // bank. When nothing is live the stub section carries the header itself.
@@ -314,42 +346,33 @@ const BigClockTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   );
 };
 
-/** Space weather: compact dock tile that opens the existing HUD modal. */
-const SpaceWxTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <TileFrame title={panel.title ?? 'SPACE WEATHER'}>
-      <div className="mcc-inset flex flex-col items-start gap-3 p-4">
-        <span className="text-[13px] text-mcc-dim">
-          Orbital environment and space weather conditions.
-        </span>
-        <button
-          type="button"
-          data-testid="spacewx-open-btn"
-          onClick={() => setOpen(true)}
-          className="od-control"
-        >
-          Open space weather
-        </button>
-      </div>
-      {open && (
-        <React.Suspense fallback={<TileFallback title="space weather hud" />}>
-          <SpaceWxMount onClose={() => setOpen(false)} />
-        </React.Suspense>
-      )}
-    </TileFrame>
-  );
-};
-
-/** Modal mount: isolates the 10 Hz state subscription to while it is open. */
-const SpaceWxMount: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const state = useTwinState();
-  return (
-    <Modal title="Space weather and orbital environment">
-      <SpaceWeatherHUDModal state={state} onClose={onClose} />
-    </Modal>
-  );
-};
+/** Space weather: compact dock tile that opens the registered HUD modal.
+ *
+ *  The dialog itself is mounted ONCE by the registry layer
+ *  (layout/modalRegistry.tsx `spaceweather` def → ModalSlot in
+ *  ModalChrome.tsx, rendered by ModalLayer in App). This tile only flips
+ *  the store flag — the same `openModalId` door MissionHeader
+ *  (MissionHeader.tsx:319) and the Tools menu (ModalChrome.tsx:146) use.
+ *  A local <Modal> mount here would be a second aria-modal dialog with
+ *  the same title, invisible to ModalLayer's Escape chain and inert on
+ *  backdrop click (Modal only dismisses when given an onClose). */
+const SpaceWxTile: React.FC<{ panel: PanelRef }> = ({ panel }) => (
+  <TileFrame title={panel.title ?? 'SPACE WEATHER'}>
+    <div className="mcc-inset flex flex-col items-start gap-3 p-4">
+      <span className="text-[13px] text-mcc-dim">
+        Orbital environment and space weather conditions.
+      </span>
+      <button
+        type="button"
+        data-testid="spacewx-open-btn"
+        onClick={() => openModalId('spaceweather')}
+        className="od-control"
+      >
+        Open space weather
+      </button>
+    </div>
+  </TileFrame>
+);
 
 /** M10: MCC map tile = GroundTrackWall (coastlines + footprint + station
  *  visibility) over a live pass LUT. Track samples are derived from the twin
@@ -402,7 +425,7 @@ const MapTile: React.FC<{ panel: PanelRef }> = ({ panel }) => {
   return (
     <TileFrame title={panel.title ?? 'GROUND TRACK WALL — STATION NETWORK'} className="@2xl:col-span-2">
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="h-52 sm:h-72">
+        <div className="h-52 @sm:h-72">
           <GroundTrackWall
             trackSamples={samples}
             scLat={state.latitudeDeg}
@@ -505,7 +528,7 @@ const ConsoleStatus: React.FC<{ callsign: string; title: string; blurb: string }
         </p>
         {!clock.running && (
           <p className="mt-1 text-[13px] leading-relaxed text-mcc-dim">
-            Press <strong className="text-mcc-text">BEGIN COUNTDOWN</strong> in the{' '}
+            Press <strong className="text-mcc-text">Begin countdown</strong> in the{' '}
             <a
               href="#flight-director-rail"
               className="font-medium text-mcc-info underline decoration-mcc-line-strong underline-offset-2 hover:text-mcc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mcc-info"
@@ -561,6 +584,46 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
   useTwinTicker();
   const pos = getConsolePosition(position);
   const history = useTwinHistory();
+  // T4: the synthetic PROFILE CHANNELS tile (pos.panels map below) must
+  // appear/disappear when the active profile swaps after mount — the parent
+  // therefore subscribes to the profile revision itself, keying the
+  // derivation memo on it. Without this the tile list would only change on
+  // the next 1 Hz history tick.
+  const profileRevision = useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
+  const profileOnlyChannelIds = useMemo(
+    () => (pos?.id === 'FLIGHT' ? deriveProfileOnlyChannelIds(getChannelCatalog()) : []),
+    // profileRevision is intentional: see the comment above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pos?.id, profileRevision],
+  );
+  // React-19 pilot instrumentation (dev-only): Profiler onRender logger for
+  // strip tiles. Mounted ONLY under `import.meta.env.DEV` below (the ternary
+  // at the strip case dead-code-eliminates it in production builds).
+  //
+  // ENABLING A PROFILER-LINKED RENDER: with the React DevTools extension
+  // installed, open DevTools → ⚛ Components → Profiler tab ("Record why
+  // each component rendered") and click Record; the `profiler-render`
+  // console.debug lines from this callback must appear as strips commit,
+  // and DevTools' highlight/profiling panels light up for the named
+  // `strip:*` profilers only (the wrapper is dev-only, so production is
+  // unaffected).
+  const onStripProfilerRender = useCallback(
+    (
+      id: string,
+      _phase: 'mount' | 'update' | 'nested-update',
+      actualDuration: number,
+      baseDuration: number,
+    ) => {
+      if (!import.meta.env.DEV) return;
+      console.debug(`profiler-render ${id}`, {
+        id,
+        phase: _phase,
+        actualDuration,
+        baseDuration,
+      });
+    },
+    [],
+  );
 
   if (!pos) {
     return (
@@ -585,14 +648,43 @@ export const ConsoleLayout: React.FC<ConsoleLayoutProps> = ({ position, classNam
         <ConsoleStatus callsign={pos.callsign} title={pos.title} blurb={pos.blurb} />
         <div className="grid min-w-0 auto-rows-min items-start gap-4 @2xl:grid-cols-2">
           {(() => {
-            const keyFor = panelKey(pos.panels);
-            return pos.panels.map((panel) => {
+            // T4: profile-only channels (panelSampling
+            // `deriveProfileOnlyChannelIds`) dock LAST on FLIGHT only, as
+            // ONE synthetic strip tile through the unchanged StripTile —
+            // telemetered (alias) ids plot live, dark ids keep their honest
+            // NO DATA stubs, and a loaded recording promotes a recorded
+            // profile-only column exactly as it does for curated ids. The
+            // tile is NOT added to the static CONSOLE_POSITIONS roster: it is
+            // derived from the active catalog, so it appears/disappears with
+            // the profile via `profileOnlyChannelIds` above. `panelKey`
+            // identity (kind + title) keys it, so it survives roster edits.
+            const panels: PanelRef[] =
+              profileOnlyChannelIds.length > 0
+                ? [
+                    ...pos.panels,
+                    { kind: 'strip', title: 'PROFILE CHANNELS', channelIds: profileOnlyChannelIds },
+                  ]
+                : pos.panels;
+            const keyForPanels = panelKey(panels);
+            return panels.map((panel) => {
               // CORRECTNESS (F3): identity key, never the array index — see
               // panelKey above.
-              const key = keyFor(panel);
+              const key = keyForPanels(panel);
               switch (panel.kind) {
-                case 'strip':
-                  return <StripTile key={key} panel={panel} history={history} />;
+                case 'strip': {
+                  const tile = <StripTile key={key} panel={panel} history={history} />;
+                  return import.meta.env.DEV ? (
+                    <Profiler
+                      key={key}
+                      id={`strip:${panel.title ?? key}`}
+                      onRender={onStripProfilerRender}
+                    >
+                      {tile}
+                    </Profiler>
+                  ) : (
+                    tile
+                  );
+                }
                 case 'alarms':
                   return (
                     <section key={key} aria-label={panel.title ?? 'MASTER ALARM'} className="min-w-0">

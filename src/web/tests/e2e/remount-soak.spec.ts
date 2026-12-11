@@ -117,7 +117,11 @@ async function medianHeap(page: Page, cdp: CDPSession, n: number): Promise<numbe
 
 const MB = 1024 * 1024;
 
-test('remount soak: 20 mount/unmount cycles keep JS heap growth under 20 MB', async ({ page }) => {
+test('remount soak: 20 mount/unmount cycles keep JS heap growth under 20 MB', async ({ page, browserName }) => {
+  // CDP (newCDPSession) is Chromium-only — skip here BEFORE any CDP call
+  // (the newCDPSession call below is outside its try/catch and throws on
+  // Firefox/WebKit), rather than falling through to the 'none' channel path.
+  test.skip(browserName !== 'chromium', 'CDP Runtime.getHeapUsage is Chromium-only (newCDPSession unsupported off-Chromium)');
   // Safety timeout absorbs cold starts; the NOMINAL path is ~95 s (measured
   // cycle ≈ 2.7 s → ~60 s loop + ~15 s load/settle + two 5-sample post-GC
   // median reads). AUDIT raised it from 150 s because the live CDP metric adds

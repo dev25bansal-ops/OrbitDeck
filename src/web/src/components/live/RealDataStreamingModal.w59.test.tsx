@@ -452,6 +452,26 @@ describe('W59 — a MEASURED ZERO is telemetry, not an absence (10 Hz honesty)',
     expect(strip.sequences).toBe('2');
   });
 
+  // Contrast/citation audit (2026-12-10): the attribution source cells were
+  // pinned only by the source scan in tests/unit/lightSurfaceContrast.test.ts
+  // (asserts `text-mcc-faint` in the .tsx text). This rendered-DOM twin pins
+  // the same fact behaviourally: each attribution string must actually reach
+  // the DOM inside a `text-mcc-faint` element — the scan would stay green if
+  // the cell stopped rendering `source` or dropped the class.
+  it('renders every tile attribution in the legible text-mcc-faint tier', async () => {
+    const view = render(<RealDataStreamingModal onClose={() => undefined} />);
+    await settle();
+
+    for (const source of ['NOAA SWPC', 'CelesTrak GP', 'NASA WIND RTSW']) {
+      const cell = Array.from(view.container.querySelectorAll('dd')).find(
+        (node) => (node.textContent ?? '').trim() === source,
+      );
+      expect(cell, `attribution "${source}" is not rendered`).toBeTruthy();
+      expect(cell!.className, `attribution "${source}" is not in the legible tier`).toContain('text-mcc-faint');
+      expect(cell!.className, `attribution "${source}" regressed to the 8px muted pairing`).not.toContain('text-[8px]');
+    }
+  });
+
   it('preserves a measured zero totalRows in the OPS-SAT detail card', async () => {
     feed.getCorpusMetadata.mockResolvedValue({
       esa: { available: true, totalRows: 0, source: 'Empty test corpus', doi: '', license: '' },
@@ -470,12 +490,12 @@ describe('W59 — a MEASURED ZERO is telemetry, not an absence (10 Hz honesty)',
 });
 it('exposes exactly one shared dialog and keeps its catalog reachable from inside', () => {
   const { container } = render(
-    <Modal title="Real-Time Telemetry Feeds & Public On-Orbit Data Assets">
+    <Modal title="Telemetry feeds and archives">
       <RealDataStreamingModal onClose={() => undefined} />
     </Modal>,
   );
   expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-  const dialog = screen.getByRole('dialog', { name: 'Real-Time Telemetry Feeds & Public On-Orbit Data Assets' });
+  const dialog = screen.getByRole('dialog', { name: 'Telemetry feeds and archives' });
   const catalog = screen.getByRole('region', { name: 'Public data catalog table' });
   expect(dialog.contains(catalog)).toBe(true);
   expect(catalog.tabIndex).toBe(0);

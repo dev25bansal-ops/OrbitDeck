@@ -29,10 +29,12 @@
  * StripAnnotationLayer mount (hardcoded `annotations={[]}` — no marker ever
  * rendered) and the "Annotate this strip" button had NO production caller:
  * the only mounter (StackedStripPanel) never passed the prop, so the whole
- * path was dead UI behind an opt-in nobody took. The layer component itself
- * (`StripAnnotationLayer.tsx`) and its suites stay — re-wiring it means
- * passing REAL annotation state from a caller in the same change, not
- * mounting an empty layer. The canvas remains role="img" + aria-label.
+ * path was dead UI behind an opt-in nobody took. The layer component
+ * (`StripAnnotationLayer.tsx`), its `annotationPointY` adapter, and their
+ * suites were deleted with the path — re-wiring instructor annotation means
+ * rebuilding the layer against REAL annotation state from a caller in the
+ * same change, not resurrecting an unused module. The canvas remains
+ * role="img" + aria-label.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import {
@@ -58,6 +60,8 @@ import {
   type StripPaperInputs,
 } from './stripPaperCache';
 
+import type { ChannelProvenance } from '../../types/channels';
+
 export type { StripLimits, StripRange, StripSample };
 
 export interface StripChartProps {
@@ -75,6 +79,13 @@ export interface StripChartProps {
   windowS: number;
   /** Nominal operating value — dashed green reference line. */
   nominalValue?: number;
+  /**
+   * Declared value origin (types/channels `ChannelProvenance`). Absent =
+   * undeclared (every shipped bundled def) and renders NO badge at all —
+   * bundled strips stay byte-identical. Present renders a capitalised
+   * origin label beside the Caution/Redline caption.
+   */
+  provenance?: ChannelProvenance;
 }
 
 /* Canvas paint uses literals matching the Flight Test operating palette.
@@ -235,6 +246,7 @@ export function StripChart({
   limits,
   windowS,
   nominalValue,
+  provenance,
 }: StripChartProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -293,6 +305,8 @@ export function StripChart({
         const cssH = canvas.clientHeight;
         if (cssW >= 8 && cssH >= 8) {
           const cacheKey: StripPaperInputs = {
+            owner: 'StripChart',
+            padL: PAD_L,
             cssW,
             cssH,
             rangeMax: rng.max,
@@ -338,6 +352,8 @@ export function StripChart({
 
       // ── paper (W54: cached — repainted only when size/range/limits change) ──
       const cacheKey: StripPaperInputs = {
+        owner: 'StripChart',
+        padL: PAD_L,
         cssW,
         cssH,
         rangeMax: rng.max,
@@ -547,12 +563,10 @@ export function StripChart({
       ? '----'
       : formatStripValue(latest.value);
 
-  // MCC audit: the positioned host below keeps `measureRef` attached (the
-  // NEW-SAL-5 mount contract pins this host shape for a future annotation
-  // layer re-mount); the ResizeObserver width state that fed the removed
-  // layer is gone with it — no consumer remains.
-  const measureRef = useRef<HTMLDivElement | null>(null);
-
+  // (The positioned host below was kept for the removed annotation layer's
+  // mount contract; the ResizeObserver width state that fed that layer is
+  // gone with it — no consumer remains. The `relative` host itself also
+  // now only anchors the no-data overlay.)
   return (
     <div ref={wrapRef} className="min-w-0 px-3 py-2.5">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -562,6 +576,11 @@ export function StripChart({
             <span className="text-xs font-semibold text-mcc-critical" aria-hidden>Redline</span>
           ) : caution ? (
             <span className="text-xs font-semibold text-mcc-caution">Caution</span>
+          ) : null}
+          {provenance ? (
+            <span data-testid="strip-provenance" className="text-xs font-semibold capitalize text-mcc-info">
+              {provenance}
+            </span>
           ) : null}
           <span
             className={[
@@ -579,7 +598,7 @@ export function StripChart({
           </span>
         </div>
       </div>
-      <div ref={measureRef} className="relative">
+      <div className="relative">
         <canvas
           ref={canvasRef}
           tabIndex={0}

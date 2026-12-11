@@ -137,7 +137,10 @@ describe('F7 — MCC semantic colour goes through the mcc-* token ladder, never 
       ['console/TelemetryDashboard.tsx', ['text-mcc-critical', 'text-mcc-caution']],
       ['fdir/FDIRChecklistPanel.tsx', ['text-mcc-nominal', 'text-mcc-caution', 'text-mcc-critical', 'text-mcc-info']],
       ['mcc/AlarmHistoryModal.tsx', ['od-dialog-backdrop', 'od-dialog-surface', 'od-dialog-header']],
-      ['pilot/PilotReportModal.tsx', ['od-dialog-backdrop', 'od-dialog-surface', 'od-dialog-header']],
+      // DialogShell migration: PilotReportModal no longer hand-rolls the
+      // backdrop/surface (DialogShell owns them); its header now renders
+      // through the shared DialogHeader. Pin the shared-chrome tokens.
+      ['pilot/PilotReportModal.tsx', ['DialogShell', 'DialogHeader']],
       ['layout/ModalLayer.tsx', ['ToolLoading']],
       ['layout/WorkspaceGrid.tsx', ['mcc-panel', 'text-mcc-dim']],
     ];

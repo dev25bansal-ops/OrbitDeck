@@ -18,6 +18,11 @@
 # A profile REPLACES the bundled catalog rather than merging with it, so every
 # channel this spacecraft wants must be declared below. This example declares
 # six: three re-labelled shipped signals and three dark declarations.
+#
+# The optional `spacecraft:` block below names the VEHICLE itself — orbit,
+# inclination and TLE — as plain data. When this profile activates at boot the
+# twin adopts it (once, before any manual vehicle pick in the header); omit
+# the block and the twin keeps driving the bundled default spacecraft.
 schemaVersion: 1
 id: example-cubesat
 name: Example 3U CubeSat (fictional)
@@ -113,3 +118,24 @@ faults:
     # scenario's own inject.intensity. The comms ramp is deliberately gentle:
     # this team wants time to notice the TX-power drop before carrier lock goes.
     COMMS_LINK_LOSS: 1.2
+
+# ── Spacecraft: the vehicle this profile flies ──────────────────────────────
+# Plain data only — this block (and only this block) crosses to the physics
+# worker, through the same setSpacecraftModel call the header picker uses.
+# `category`/`busType` are closed strings: an unknown value rejects the whole
+# profile rather than being guessed at. The TLE element set is the bundled
+# Pixxel Firefly-01 representative set (NORAD 59112), checksums included —
+# a bad checksum rejects the profile. 520 km SSO at 97.4° is this bus's orbit.
+spacecraft:
+  id: example-cubesat-01
+  name: Example 3U CubeSat (fictional)
+  category: 16U CubeSat
+  busType: Pixxel Firefly Class
+  massKg: 8.5
+  orbitAltitudeKm: 520
+  inclinationDeg: 97.4
+  primaryMission: Hyperspectral Earth observation (customer example)
+  payloadType: VNIR+SWIR 5-meter Hyperspectral Imager
+  orbitalPeriodMin: 95.2
+  tleLine1: "1 59112U 24123A   25238.50000000  .00001234  00000-0  45678-4 0  9999"
+  tleLine2: "2 59112  97.4000  45.0000 0012000  90.0000 270.0000 15.15322385 12345"

@@ -189,7 +189,7 @@ export const FmecaMappingModal: React.FC<FmecaMappingModalProps> = ({ onClose, o
                   <h4 className="text-base font-semibold">Next steps</h4>
                   <p className="mt-1 text-sm leading-relaxed text-brief-muted">Use the adoption guide to check model fit and scope any gaps.</p>
                   <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                    <button type="button" onClick={() => downloadCoverageNotes(report)} className="od-public-button od-public-primary">
+                    <button type="button" onClick={() => downloadCoverageNotes(report)} className="od-public-button">
                       <Download className="size-4" aria-hidden="true" /> Download coverage notes
                     </button>
                     {onOpenAdoption && (

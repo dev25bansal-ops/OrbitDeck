@@ -24,12 +24,18 @@
  * would only prove the constant was copied twice.
  *
  * WHAT IT DOES NOT PROVE. It does not check the UI renders these numbers — the
- * web suite does that in RealDataStreamingModal.test.tsx. If the dataset is
- * absent this skips rather than failing: a checkout without the 24 GB corpus
- * still has to pass its gate.
+ * web suite does that in RealDataStreamingModal.test.tsx.
+ *
+ * WHY A SYNTHESIZED FIXTURE. This suite used to gate on the real corpus file
+ * (`datasets/.../anomaly_types.csv`), which is gitignored and absent from CI —
+ * so these tests never ran there, and the defects above stayed invisible. They
+ * now run against a 10-row synthesized CSV (below) bound as the repo root
+ * before import, in every checkout. A fifth, still-gated test recomputes from
+ * the REAL corpus file when one is present on disk.
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -44,8 +50,51 @@ if (fs.existsSync(path.join(KEYS_DIR, 'jwt_private.pem')) && fs.existsSync(path.
   process.env.JWT_PUBLIC_KEY = fs.readFileSync(path.join(KEYS_DIR, 'jwt_public.pem'), 'utf8');
 }
 
-const TAXONOMY_CSV = path.resolve(__dirname, '../../../datasets/raw/esa_adb/ESA-Mission1/anomaly_types.csv');
-const HAS_TAXONOMY = fs.existsSync(TAXONOMY_CSV);
+// --- Synthesized fixture (NOT the real corpus; temp dir only) -------------
+// 10 rows reproducing the three defect classes above at miniature scale:
+//   - 2 blank-Dimensionality/Length/Locality `Communication Gap` rows
+//     (sample of the real corpus's 4 of 200);
+//   - 2 `Point` rows (Univariate + Multivariate, so a fold into either
+//     subsequence bucket is detectable);
+//   - both dimensionalities across Subsequence rows (3 Multivariate +
+//     3 Univariate).
+// Derived expectations (never hardcoded to server output):
+//   totalTypes=10, fullyTagged=8 (10-2 blanks)
+//   byCategory: {Anomaly:4, 'Rare Event':4, 'Communication Gap':2}
+//   byDimensionality: {Multivariate:5, Univariate:3}  (sums to 8, no '')
+//   byLength: {Subsequence:6, Point:2}               (sums to 8, no '')
+//   byLocality: {Global:4, Local:4}                   (sums to 8, no '')
+//   shape: {multivariateSubsequence:3, univariateSubsequence:3, point:2}
+const FIXTURE_CSV = [
+  'ID,Class,Subclass,Category,Dimensionality,Locality,Length',
+  'fix_1,class_6,subclass_1,Rare Event,Multivariate,Global,Subsequence',
+  'fix_2,class_7,subclass_1,Anomaly,Multivariate,Local,Subsequence',
+  'fix_3,class_7,subclass_2,Anomaly,Multivariate,Global,Subsequence',
+  'fix_4,class_7,subclass_1,Anomaly,Univariate,Local,Subsequence',
+  'fix_5,class_8,subclass_1,Rare Event,Univariate,Global,Subsequence',
+  'fix_6,class_8,subclass_2,Rare Event,Univariate,Local,Subsequence',
+  'fix_7,class_6,subclass_2,Rare Event,Univariate,Local,Point',
+  'fix_8,class_7,subclass_3,Anomaly,Multivariate,Global,Point',
+  'fix_9,class_5,unknown,Communication Gap,,,',
+  'fix_10,class_5,unknown,Communication Gap,,,',
+  '',
+].join('\r\n');
+
+// Bind the repo root BEFORE importing server.ts (telemetry.ts captures
+// REPO_ROOT at module load; DATASETS_DIR derives from it). Same pattern as
+// esaAdbReadFailure.test.ts:43-48. Vitest per-file isolation keeps this env
+// var out of every other suite.
+const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-esaadb-taxonomy-'));
+process.env.ORBITDECK_REPO_ROOT = TMP_ROOT;
+const TAXONOMY_DIR = path.join(TMP_ROOT, 'datasets', 'raw', 'esa_adb', 'ESA-Mission1');
+fs.mkdirSync(TAXONOMY_DIR, { recursive: true });
+const TAXONOMY_CSV = path.join(TAXONOMY_DIR, 'anomaly_types.csv');
+fs.writeFileSync(TAXONOMY_CSV, FIXTURE_CSV, 'utf8');
+
+// Real corpus (gitignored; present only on dev machines). Only the
+// recomputation-against-the-real-file test is gated on it.
+const REAL_TAXONOMY_CSV = path.resolve(__dirname, '../../../datasets/raw/esa_adb/ESA-Mission1/anomaly_types.csv');
+const HAS_REAL_TAXONOMY = fs.existsSync(REAL_TAXONOMY_CSV);
 
 interface TaxonomyBody {
   totalTypes: number;
@@ -58,8 +107,8 @@ interface TaxonomyBody {
 }
 
 /** Independent recomputation: naive line split, no csv-parse, no shared helper. */
-function recomputeFromCsv(): TaxonomyBody {
-  const lines = fs.readFileSync(TAXONOMY_CSV, 'utf8').trim().split(/\r?\n/);
+function recomputeFromCsv(csvPath: string): TaxonomyBody {
+  const lines = fs.readFileSync(csvPath, 'utf8').trim().split(/\r?\n/);
   const header = lines[0].split(',').map((s) => s.trim());
   const col = (name: string): number => header.indexOf(name);
   const rows = lines.slice(1).map((l) => l.split(',').map((s) => s.trim()));
@@ -100,19 +149,29 @@ function recomputeFromCsv(): TaxonomyBody {
 
 let request: typeof import('supertest').default;
 let app: import('express').Express;
+let telemetryRateLimiter: { clear?(): void } | undefined;
 
 beforeAll(async () => {
   const mod = await import('../src/server.js');
   const supertestMod = await import('supertest');
   request = supertestMod.default;
   app = mod.__test__.app;
+  telemetryRateLimiter = (mod.__test__ as unknown as { telemetryRateLimiter?: typeof telemetryRateLimiter })
+    .telemetryRateLimiter;
 });
 
-describe.skipIf(!HAS_TAXONOMY)('ESA-ADB taxonomy aggregation', () => {
+afterAll(async () => {
+  const { closeAarIndex } = await import('../src/aarIndex.js');
+  closeAarIndex();
+  fs.rmSync(TMP_ROOT, { recursive: true, force: true });
+});
+
+describe('ESA-ADB taxonomy aggregation (synthesized fixture)', () => {
   it('matches an independent recomputation of the CSV, field for field', async () => {
+    telemetryRateLimiter?.clear?.();
     const res = await request(app).get('/api/telemetry/esaadb-taxonomy').expect(200);
     const body = res.body as TaxonomyBody;
-    const expected = recomputeFromCsv();
+    const expected = recomputeFromCsv(TAXONOMY_CSV);
     // The response also carries provenance (source/license/doi); compare the
     // computed fields exactly rather than requiring the recomputation to
     // reproduce immutable metadata it has no business deriving.
@@ -120,11 +179,12 @@ describe.skipIf(!HAS_TAXONOMY)('ESA-ADB taxonomy aggregation', () => {
   });
 
   it('counts only the four axes that are present, never the blank Communication Gap cells', async () => {
+    telemetryRateLimiter?.clear?.();
     const res = await request(app).get('/api/telemetry/esaadb-taxonomy').expect(200);
     const body = res.body as TaxonomyBody;
 
-    // The four Communication Gap rows have no dimensionality/length, so those
-    // two tallies must sum to fullyTagged — if `''` had been counted they
+    // The fixture's two Communication Gap rows have no dimensionality/length,
+    // so those tallies must sum to fullyTagged — if `''` had been counted they
     // would sum to totalTypes instead. This is the assertion that goes RED if
     // countBy ever stops skipping blanks.
     const dimSum = Object.values(body.byDimensionality).reduce((a, b) => a + b, 0);
@@ -142,6 +202,7 @@ describe.skipIf(!HAS_TAXONOMY)('ESA-ADB taxonomy aggregation', () => {
   });
 
   it('keeps point events out of both subsequence buckets', async () => {
+    telemetryRateLimiter?.clear?.();
     const res = await request(app).get('/api/telemetry/esaadb-taxonomy').expect(200);
     const body = res.body as TaxonomyBody;
     const { multivariateSubsequence, univariateSubsequence, point } = body.shape;
@@ -154,8 +215,32 @@ describe.skipIf(!HAS_TAXONOMY)('ESA-ADB taxonomy aggregation', () => {
   });
 
   it('states its licence and DOI, because the data is ESA\'s and attribution is a licence term', async () => {
+    telemetryRateLimiter?.clear?.();
     const res = await request(app).get('/api/telemetry/esaadb-taxonomy').expect(200);
     expect(res.body.license).toBe('CC-BY-3.0 IGO');
     expect(res.body.doi).toBe('10.5281/zenodo.12528696');
+  });
+});
+
+// The 4 tests above cover the aggregation against a synthesized fixture in
+// every checkout (including CI). This one additionally recomputes from the
+// REAL corpus file when present — it stays gated because the real file is
+// gitignored and absent from CI checkouts. It asserts the real file's shape
+// (200 rows / 196 fully-tagged / 153 multivariate-subsequence / 12 point)
+// only against the independent recomputation, never against the server off
+// its synthetic fixture.
+describe.skipIf(!HAS_REAL_TAXONOMY)('ESA-ADB taxonomy aggregation (real corpus)', () => {
+  it('matches an independent recomputation of the real anomaly_types.csv', () => {
+    const expected = recomputeFromCsv(REAL_TAXONOMY_CSV);
+    expect(expected.totalTypes).toBe(200);
+    expect(expected.fullyTagged).toBe(196);
+    expect(expected.shape).toEqual({
+      multivariateSubsequence: 153,
+      univariateSubsequence: 31,
+      point: 12,
+    });
+    expect(expected.byCategory['Communication Gap']).toBe(4);
+    expect('' in expected.byDimensionality).toBe(false);
+    expect('' in expected.byLength).toBe(false);
   });
 });

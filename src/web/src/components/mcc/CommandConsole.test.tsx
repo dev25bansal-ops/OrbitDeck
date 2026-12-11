@@ -34,6 +34,7 @@ import { parseCommandSnippet } from './commandConsoleLogic';
 const mocks = vi.hoisted(() => ({
   executeCommand: vi.fn(),
   isHosting: vi.fn(),
+  getLastState: vi.fn(),
   sendTelecommand: vi.fn(),
   getJoinedRoomId: vi.fn(),
   getRoomRole: vi.fn(),
@@ -45,12 +46,30 @@ const mocks = vi.hoisted(() => ({
   // MET is settable per test: a non-finite MET is the honest-stamp path.
   metSeconds: 0 as number,
   metDisplay: 'T+000:00:00',
+  // Mission-clock arm state (Item 2): liftoffReached drives "armed" in the
+  // component; tMinusSeconds/running/liftoffAtMs stay cold by default.
+  clockArmed: false,
+  clockRunning: false,
+  clockTMinus: null as number | null,
+  clockLiftoffAtMs: null as number | null,
 }));
 
 vi.mock('../../state/twinStore', () => ({
   twinStore: {
     executeCommand: mocks.executeCommand,
     isHosting: mocks.isHosting,
+    getLastState: () => mocks.getLastState(),
+  },
+}));
+
+vi.mock('../../state/missionClock', () => ({
+  missionClock: {
+    getSnapshot: () => ({
+      liftoffReached: mocks.clockArmed,
+      running: mocks.clockRunning,
+      tMinusSeconds: mocks.clockTMinus,
+      liftoffAtMs: mocks.clockLiftoffAtMs,
+    }),
   },
 }));
 
@@ -148,6 +167,11 @@ beforeEach(() => {
   mocks.sessionHandlers = [];
   mocks.metSeconds = 0;
   mocks.metDisplay = 'T+000:00:00';
+  mocks.clockArmed = false;
+  mocks.clockRunning = false;
+  mocks.clockTMinus = null;
+  mocks.clockLiftoffAtMs = null;
+  mocks.getLastState.mockReturnValue({ missionTimeSeconds: 0 });
   mocks.executeCommand.mockReset();
   mocks.executeCommand.mockResolvedValue({ success: true, message: 'ACK' });
   mocks.isHosting.mockReset();
@@ -310,7 +334,23 @@ describe('CommandConsole — the scrollback stamp never invents a mission time',
   // Operator impact: the scrollback IS the record of the shift. A line stamped
   // "T+NaN:NaN" says the command flew at a moment the mission never had.
   it('stamps T+000:00:00 (not T+NaN) when the twin reports no MET yet', async () => {
+    // Item 4: armed clock (like the two moved siblings below) so the
+    // merged Number.isFinite guard (CommandConsole.tsx:219-ish) is the
+    // branch under test — pre-fix this pin ran through the UNARMED
+    // fallback (getLastState 0) and never exercised the guard. With the
+    // clock armed, effectiveSeconds = clock.metSeconds = NaN, and only
+    // the isFinite branch can stamp T+000:00:00.
+    // Sentinel: the twin fallback below is a distinct 3725.4 s, so a
+    // mutation that fell back to the twin on the armed-NaN branch would
+    // stamp T+001:02:05 and red — the guard, not the fallback, stamps 0.
+    // Verify-by-construction: deleting the isFinite guard also reds this
+    // pin — NaN * 1000 reaches formatTplus, whose CLOCK_3H contract
+    // (missionClockFormat.ts:113 nonFinite 'invalid'; :122-133) renders
+    // T+---:--:--, not [T+000:00:00]. It neither prints NaN nor throws.
+    mocks.clockArmed = true;
+    mocks.clockLiftoffAtMs = 1_700_000_000_000;
     mocks.metSeconds = Number.NaN;
+    mocks.getLastState.mockReturnValue({ missionTimeSeconds: 3725.4 });
     // Host seat: the LOCAL route settles in the same tick. A follower seat would
     // wait out the 5 s gateway ACK window before printing anything, which is a
     // different behaviour and is covered separately.
@@ -323,6 +363,11 @@ describe('CommandConsole — the scrollback stamp never invents a mission time',
   });
 
   it('stamps a real T+ when MET is finite', async () => {
+    // Armed clock (liftoff-referenced) — the LaunchSequencer path. An
+    // unarmed clock with a finite mocked MET is covered by the Item 2
+    // fallback suite below.
+    mocks.clockArmed = true;
+    mocks.clockLiftoffAtMs = 1_700_000_000_000;
     mocks.metSeconds = 3725.4; // 1h 02m 05s
     mocks.isHosting.mockReturnValue(true);
     render(<CommandConsole />);
@@ -334,6 +379,8 @@ describe('CommandConsole — the scrollback stamp never invents a mission time',
   it('the status line stamps the LAST command, not the live clock', async () => {
     // A "LAST" line that ticks with the wall clock is a lie about when the
     // command actually flew.
+    mocks.clockArmed = true; // armed-clock stamp path (see above)
+    mocks.clockLiftoffAtMs = 1_700_000_000_000;
     mocks.metSeconds = 100; // T+00:01:40
     mocks.isHosting.mockReturnValue(true);
     const { rerender } = render(<CommandConsole />);
@@ -352,6 +399,118 @@ describe('CommandConsole — the scrollback stamp never invents a mission time',
     expect(screen.getByTestId('cmd-status').textContent).toContain('NO CMD');
     expect(screen.queryAllByTestId('cmd-line')).toHaveLength(0);
     expect(screen.getByText(/Console clear/)).not.toBe(null);
+  });
+});
+
+// ── Item 2: an unarmed mission clock falls back to the twin's mission time ──
+
+describe('CommandConsole — solo-operator stamp fallback when the mission clock is unarmed', () => {
+  // missionClock is armed ONLY by LaunchSequencer BEGIN COUNTDOWN
+  // (LaunchSequencer.tsx:312). A solo operator who never opens that panel
+  // sits on a PRELAUNCH clock (metSeconds=0) while the twin advances. The
+  // console must stamp state.missionTimeSeconds instead — the same source
+  // TelemetryDashboard uses (:284). RED-before: with an unarmed clock the
+  // line stamped [T+000:00:00] despite MET>0 in the twin.
+  it('stamps the twin mission time when the mission clock is unarmed', async () => {
+    mocks.clockArmed = false;
+    mocks.metSeconds = 0; // unarmed singleton: deriveClock yields 0
+    mocks.getLastState.mockReturnValue({ missionTimeSeconds: 3725.4 });
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+001:02:05]');
+    expect(logText()).not.toContain('T+000:00:00');
+  });
+
+  it('an armed clock wins over the twin time (LaunchSequencer path unchanged)', async () => {
+    // A live, liftoff-referenced clock (sequencer armed) is authoritative
+    // even when it differs from the twin's elapsed seconds.
+    mocks.clockArmed = true;
+    mocks.clockLiftoffAtMs = 1_700_000_000_000;
+    mocks.metSeconds = 61; // armed MET: T+00:01:01
+    mocks.getLastState.mockReturnValue({ missionTimeSeconds: 3725.4 });
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+000:01:01]');
+    expect(logText()).not.toContain('T+001:02:05');
+  });
+
+  it('an armed clock at a genuine zero MET still stamps zero (no fallback leak)', async () => {
+    // Liftoff just reached: MET is honestly 0 while the twin reads high.
+    // Falling back here would fabricate a stamp the mission clock denies.
+    mocks.clockArmed = true;
+    mocks.clockLiftoffAtMs = 1_700_000_000_000;
+    mocks.metSeconds = 0;
+    mocks.getLastState.mockReturnValue({ missionTimeSeconds: 3725.4 });
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+000:00:00]');
+  });
+
+  it('running alone does NOT count as armed — falls back to twin time (item 5)', async () => {
+    // A startMission-only clock: running=true, liftoffAtMs=null,
+    // tMinusSeconds=null, liftoffReached=false. Counting `running` as
+    // armed (pre-fix) derived metSeconds=0 and suppressed the fallback,
+    // stamping T+000:00:00 while the twin read 3725.4. Dropping `running`
+    // from the predicate restores the twin stamp. RED-before: the stamp
+    // was [T+000:00:00].
+    mocks.clockArmed = false;
+    mocks.clockRunning = true;
+    mocks.clockTMinus = null;
+    mocks.clockLiftoffAtMs = null;
+    mocks.metSeconds = 0; // startMission-only deriveClock pins MET to 0
+    mocks.getLastState.mockReturnValue({ missionTimeSeconds: 3725.4 });
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+    typeAndEnter('ADCS_ENTER_SAFE_HOLD');
+    await waitFor(() => expect(lineCount()).toBe(1));
+    expect(logText()).toContain('[T+001:02:05]');
+    expect(logText()).not.toContain('T+000:00:00');
+  });
+});
+
+// ── Item 3: recall history is capped at 200 (drop-oldest) ───────────────────
+
+describe('CommandConsole — ↑/↓ recall history is capped at 200, drop-oldest', () => {
+  // Explicit per-test budget (suite pattern, cf. fallbackOrbitModel.test.ts):
+  // 205 submits + a 200-step recall walk measured ~3.6 s isolated but timed
+  // out at the 10 s global testTimeout under the loaded coverage run.
+  it('keeps only the newest 200 lines recallable after 205 distinct submits', { timeout: 30_000 }, async () => {
+    mocks.isHosting.mockReturnValue(true);
+    render(<CommandConsole />);
+
+    // Item 3: BATCHED submits. The old pin awaited a waitFor per submit
+    // (205 sequential polls — 7.5 s isolated, timed out at the 10 s
+    // testTimeout under load). Every line here is a parse REJECT with no
+    // async uplink, so the history append is synchronous per submit():
+    // fire all changes, flush once, then walk recall. The discriminating
+    // assertions below (→ NOT_A_COMMAND_204 → …_5, clamp) are unchanged.
+    for (let i = 0; i < 205; i += 1) {
+      fireEvent.change(input(), { target: { value: `NOT_A_COMMAND_${i}` } });
+      fireEvent.keyDown(input(), { key: 'Enter' });
+    }
+    await waitFor(() => expect((input() as HTMLInputElement).value).toBe(''));
+    fireEvent.change(input(), { target: { value: '' } });
+
+    // ↑ lands on the newest line.
+    fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    expect((input() as HTMLInputElement).value).toBe('NOT_A_COMMAND_204');
+
+    // Walk to the oldest retained line: entries 5..204 (200 of them). The
+    // five oldest (0..4) must have been dropped, not merely unreachable by
+    // a short walk — walking the full 200 proves the cap, and one more ↑ at
+    // the oldest retained entry clamps there instead of reaching entry 4.
+    for (let i = 0; i < 199; i += 1) {
+      fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    }
+    expect((input() as HTMLInputElement).value).toBe('NOT_A_COMMAND_5');
+    fireEvent.keyDown(input(), { key: 'ArrowUp' });
+    expect((input() as HTMLInputElement).value).toBe('NOT_A_COMMAND_5');
   });
 });
 

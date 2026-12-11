@@ -14,8 +14,9 @@
  *  2. The fallback renders an alert with the route/subsystem name and the error
  *     message — an unnamed "Anomaly Contained" card tells an operator nothing about
  *     what broke.
- *  3. RouteErrorBoundary "Retry" re-renders the children IN PLACE (state-preserving
- *     recovery) and re-catches if the child still throws.
+ *  3. RouteErrorBoundary "Retry this section" re-renders the children IN PLACE
+ *     (state-preserving recovery) and re-catches if the child still throws.
+ *     Once the retry cap is spent the primary becomes "Reload console".
  *  4. RouteErrorBoundary "Dismiss" clears the error AND fires onDismiss — this is
  *     what ModalChrome relies on to close one dialog without touching the console.
  *  5. onRetry/onDismiss are OPTIONAL: with no callbacks the buttons still clear the
@@ -153,10 +154,15 @@ describe('RouteErrorBoundary — per-route containment', () => {
       );
     });
     const alert = screen.getByRole('alert');
-    expect(alert.getAttribute('data-route-error')).toBe('/ai');
+    expect(alert).toBeTruthy();
     // The route name is carried by data-route-error (the stable machine
-    // contract), not printed in the button copy any more.
-    expect(alert.textContent).toContain('copilot failure');
+    // contract), ON the alert surface itself — the panel's surfaceProps
+    // forwarding restored the pre-migration placement.
+    expect(alert.getAttribute('data-route-error')).toBe('/ai');
+    // The error message renders in the technical-details disclosure INSIDE
+    // the panel body (the panel's children slot), not beside it.
+    expect(screen.getByText('copilot failure')).toBeTruthy();
+    expect(alert.contains(screen.getByText('Technical details'))).toBe(true);
   });
 
   it('announces via role="alert" only — no assertive aria-live spam', () => {
@@ -171,15 +177,33 @@ describe('RouteErrorBoundary — per-route containment', () => {
     expect(alert.getAttribute('aria-live')).toBeNull();
   });
 
-  it('"Retry" re-renders the children in place, preserving the live twin', () => {
+  it('"Retry this section" re-renders the children in place, preserving the live twin', () => {
     renderFailing((p) => (
       <RouteErrorBoundary routeName="/console">
         <Flaky ok={p.ok} err={p.err} />
       </RouteErrorBoundary>
     ));
     failing = false;
-    fireEvent.click(screen.getByText('Retry this section'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this section' }));
     expect(screen.getByText('recovered content')).toBeTruthy();
+  });
+
+  it('the primary becomes "Reload console" once the retry cap is spent', () => {
+    // MAX_RETRIES=3: after three in-place retries the boundary still throws
+    // on the cap, and the primary label must say the next press reloads —
+    // an operator must not be told "Retry" for a press that navigates away.
+    withoutConsoleError(() => {
+      render(
+        <RouteErrorBoundary routeName="/console">
+          <Boom msg="persistent failure" />
+        </RouteErrorBoundary>,
+      );
+    });
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry this section' }));
+    }
+    expect(screen.getByRole('button', { name: 'Reload console' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry this section' })).toBeNull();
   });
 
   it('"Dismiss" clears the error AND calls onDismiss — the ModalChrome close path', () => {
@@ -207,7 +231,7 @@ describe('RouteErrorBoundary — per-route containment', () => {
         </RouteErrorBoundary>,
       );
     });
-    fireEvent.click(screen.getByText('Retry this section'));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this section' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -239,8 +263,48 @@ describe('RouteErrorBoundary — per-route containment', () => {
         </div>,
       );
     });
+    // data-route-error sits ON the alert surface (surfaceProps forwarding).
     expect(screen.getByRole('alert').getAttribute('data-route-error')).toBe('/3d');
     expect(screen.getByText('telemetry alive')).toBeTruthy();
+  });
+
+  it('brief boundaries get the light-paper treatment (/landing, /adopt)', () => {
+    // Gap 4: the shared panel's brief variant restores the pre-migration
+    // paper. The alert surface must be brief-sheet/line/ink, NOT the console
+    // dialog surface, and the primary must take the brief-family accent
+    // (od-public-primary = brief-mark fill — the family rule in index.css).
+    withoutConsoleError(() => {
+      render(
+        <RouteErrorBoundary routeName="/landing" brief>
+          <Boom msg="brief failure" />
+        </RouteErrorBoundary>,
+      );
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert.classList.contains('bg-brief-sheet')).toBe(true);
+    expect(alert.classList.contains('border-brief-line')).toBe(true);
+    expect(alert.classList.contains('text-brief-ink')).toBe(true);
+    expect(alert.classList.contains('od-dialog-surface')).toBe(false);
+    const primary = screen.getByRole('button', { name: 'Retry this section' });
+    expect(primary.classList.contains('od-public-primary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Dismiss' }).classList.contains('od-public-button')).toBe(true);
+  });
+
+  it('dialog-mode boundaries render at the xl width on the alert surface', () => {
+    // Gap 5 (width half): dialogTitle case restores max-w-xl ON the shared
+    // panel's surface (the old wrapper div carried it); the route-section
+    // default stays max-w-md.
+    withoutConsoleError(() => {
+      render(
+        <RouteErrorBoundary routeName="/modal:cert" dialogTitle="Qualification Certificate">
+          <Boom />
+        </RouteErrorBoundary>,
+      );
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert.classList.contains('max-w-xl')).toBe(true);
+    expect(alert.classList.contains('max-w-md')).toBe(false);
+    expect(alert.textContent).toContain('Could not open: Qualification Certificate');
   });
 
   it('honours a custom fallback prop', () => {

@@ -224,10 +224,13 @@ describe('SEC-02/SEC-03 authorization', () => {
       const journalLenBefore = before.journal.events.length;
 
       // intruder has an instructor JWT (passes the role gate) but is seated
-      // nowhere — this is the membership gate under test, not role.
+      // nowhere — this is the membership gate under test, not role. The fault
+      // token is a KNOWN canonical one: unknown tokens are refused earlier by
+      // schema validation (see socketHandlers canonicalization suite), which
+      // would mask the NOT_IN_ROOM gate this test exists to pin.
       const noBroadcast = expectNoEvent(member, 'anomaly_triggered', 400);
       const errP = nextEvent<{ code?: string }>(intruder, 'error', 2000);
-      intruder.emit('inject_anomaly', { roomId, faultType: 'EPS_BUS_UNDERVOLT' });
+      intruder.emit('inject_anomaly', { roomId, faultType: 'RW2_BEARING_DEGRADATION' });
       const err = await errP;
       expect(err.code).toBe('NOT_IN_ROOM');
       expect(await noBroadcast).toBe(false);

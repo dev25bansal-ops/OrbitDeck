@@ -1,5 +1,5 @@
 import './evidence-report.css';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Award, Download, X, Printer, ShieldCheck
 } from 'lucide-react';
@@ -8,6 +8,8 @@ import { AARRecord } from '../../types/satellite';
 import { showToast } from '../../utils/toast';
 import { twinStore } from '../../state/twinStore';
 import { exportSignedAar } from '../../services/aarPersist';
+import { buildTelemetryCsv } from '../../services/telemetryExport';
+import { assembleEvidenceBundle, downloadEvidenceBundle } from '../../services/evidenceBundle';
 
 interface QualificationCertificateModalProps {
   record: AARRecord;
@@ -43,6 +45,18 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
   // null (rendered "unavailable") until the async digest resolves — never a fabricated value.
   const [verificationHash, setVerificationHash] = useState<string | null>(null);
   const [signing, setSigning] = useState(false);
+  // Separate busy state: the evidence bundle re-requests the signed bundle and
+  // then assembles/downloads, so it must not light up (or be disabled by) the
+  // signed-export control's `signing` flag.
+  const [bundling, setBundling] = useState(false);
+  // LOW (re-review): the busy guards above read React STATE, which only updates
+  // on re-render — `exportEvidenceBundle` runs a synchronous CSV build before
+  // `setBundling(true)`, so a second click landing in that window (queued
+  // click, held-Enter auto-repeat, programmatic dispatch) re-enters and issues
+  // a second `exportSignedAar`. This ref is the synchronous latch both export
+  // handlers set at entry and clear in `finally` (the `busyStepsRef` idiom,
+  // FDIRChecklistPanel); the state above stays the RENDERED busy surface.
+  const exportBusyRef = useRef(false);
   const issueDate = React.useMemo(() => new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: 'long',
@@ -297,6 +311,13 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
    * record, and a record that was never persisted has nothing to sign.
    */
   const exportSignedCertificate = async () => {
+    // Finding 4 (concurrent downloads): the two export handlers share ONE busy
+    // surface. `disabled` on the buttons hides most double-clicks, but a click
+    // already queued before the re-render (or a programmatic dispatch) can
+    // still enter — refuse synchronously before any gate or request. The ref
+    // latch is load-bearing here: React state lags a synchronous re-entry by
+    // one render, the ref does not.
+    if (exportBusyRef.current || signing || bundling) return;
     if (record.isSynthetic) {
       showToast('Cannot sign: this is a synthetic demo run, not a qualification record.', 'error');
       return;
@@ -311,6 +332,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
       );
       return;
     }
+    exportBusyRef.current = true;
     setSigning(true);
     try {
       // The cert number goes to the server so the SIGNED hash covers the same
@@ -339,8 +361,171 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
         URL.revokeObjectURL(url);
       }
       showToast(`Signed bundle downloaded. A reviewer verifies it at GET ${result.bundle.verifyPath}`, 'success');
+    } catch (err) {
+      // Finding 4 (re-review): this handler used to be try/finally with NO
+      // catch (its sibling `exportEvidenceBundle` already had one). A throw
+      // from `exportSignedAar` itself, or from the blob/anchor download below
+      // (URL.createObjectURL, link.click()), escaped as an unhandled
+      // rejection — no artifact, no message, the operator none the wiser.
+      // Mirror the sibling: fail VISIBLY with an error toast. The refusal
+      // toasts above (`!result.ok`) are untouched; this covers only throws.
+      showToast(
+        `Signed bundle ${certNumber} could not be written: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
+      exportBusyRef.current = false;
       setSigning(false);
+    }
+  };
+
+  /**
+   * Evidence bundle (step 6 v1) — the signed bundle plus the telemetry CSV in
+   * one JSON envelope (`${certNumber}.evidence.json`).
+   *
+   * The refusal gates are deliberately IDENTICAL to `exportSignedCertificate`
+   * above — same synthetic refusal, same unpersisted-record refusal, same
+   * no-keys message — because the bundle's only signed content IS that signed
+   * bundle: a bundle assembled around an unsigned or absent signature would
+   * look like proof it is not. The telemetry CSV rides along unsigned, and
+   * the envelope's manifest says so (`signatureScope: 'signedAarOnly'`); the
+   * footer note names the same scope.
+   */
+  const exportEvidenceBundle = async () => {
+    // Finding 4: same shared busy surface as the signed export (see above) —
+    // and the same synchronous ref latch, set the moment the gates pass and
+    // BEFORE the synchronous CSV build below, so a re-entrant click in the
+    // pre-render window cannot issue a second signed-export request.
+    if (exportBusyRef.current || signing || bundling) return;
+    if (record.isSynthetic) {
+      showToast('Cannot sign: this is a synthetic demo run, not a qualification record.', 'error');
+      return;
+    }
+    const persist = twinStore.getLastAarPersist();
+    if (!persist || !persist.ok) {
+      showToast(
+        persist && persist.reason === 'no-token'
+          ? 'Cannot sign: this deployment has no gateway session, so the record was never stored — the hash on this certificate is computed locally only.'
+          : 'Cannot sign: the after-action record was not stored on the server, so there is nothing to sign.',
+        'warning',
+      );
+      return;
+    }
+    // LOW (re-review): the busy latch must cover the synchronous CSV build
+    // below WITHOUT outliving a throw from it. Previously the latch was set
+    // BEFORE that build but outside any try, so a throwing `buildTelemetryCsv`
+    // left `exportBusyRef` true forever — both export buttons then refused
+    // every later click silently (the guard at entry returns with no toast).
+    // The build now sits inside the try whose finally clears the latch, and
+    // the catch toasts the failure, so a throw costs one visible error, not
+    // the whole surface. The synchronous snapshot-at-click semantics are
+    // unchanged: the build still runs before the first await, in the same
+    // synchronous turn as the latch set (Finding 1 above).
+    exportBusyRef.current = true;
+    setBundling(true);
+    try {
+      // Finding 1 (HIGH): snapshot the telemetry CSV SYNCHRONOUSLY at click
+      // time, immediately after the refusal gates and BEFORE any await. The
+      // buffers are live: frames keep arriving while `exportSignedAar` is in
+      // flight, the ring evicts the earliest frames once it wraps (~60 s of
+      // dwell), and a modal closed mid-request leaves an orphaned
+      // continuation that would otherwise download a CSV mixed from a later
+      // run. Building after the await embedded post-completion frames as the
+      // signed run's evidence. The context captured here (persist id + AAR
+      // generation) is re-checked after the await below.
+      //
+      // MEDIUM (re-review): the click-time snapshot is still not bounded to
+      // the SIGNED RUN — the operator dwells on this certificate after
+      // completion and the ring keeps ingesting (push is unconditional,
+      // twinStore ingest), so the snapshot carries every post-completion
+      // dwell frame as "the signed run's evidence", rowCount contradicting
+      // the record's telemetryLogCount, and past ~60 s of dwell the head of
+      // the run itself is evicted. Ingest is out of this handler's reach, so
+      // the bound is applied here instead: the assembler truncates rows past
+      // the record's end-of-run MISSION time and stamps the bound in the
+      // manifest (`telemetryCsvBound`) — see evidenceBundle.ts. The bound is
+      // the record's `endMissionTimeSec`, NEVER `durationSeconds`: the CSV
+      // `time` column is keyed by the mission clock (`missionTimeSeconds`),
+      // while `durationSeconds` is a per-scenario WALL-clock elapsed on a
+      // different clock with a different origin (the mission clock is never
+      // reset by scenario selection) — bounding by duration dropped the
+      // signed run's own tail, or the whole run after a prior scenario.
+      const telemetryCsv = buildTelemetryCsv(twinStore.ringBuffer, twinStore.getHistory());
+      const assembledAtISO = new Date().toISOString();
+      const generationAtClick = twinStore.getAarGeneration();
+      const persistIdAtClick = persist.id;
+      const result = await exportSignedAar(persist.id, { certNumber });
+      // A refusal OUTRANKS the context-change abort below: the operator must
+      // always learn WHY nothing was downloaded (no-keys / not-found / http),
+      // never watch a real refusal swallowed by a stale-run abort. (Was:
+      // abort checked first, silent — a no-keys deployment during a context
+      // change produced no toast at all.)
+      if (!result.ok) {
+        showToast(
+          result.reason === 'no-keys'
+            ? 'Cannot sign: this deployment has no RSA key pair, so it cannot issue a publicly verifiable signature.'
+            : result.reason === 'not-found'
+              ? 'Cannot sign: the stored record could not be found for this seat.'
+              : 'The signed bundle could not be issued. Nothing was downloaded.',
+          'error',
+        );
+        return;
+      }
+      // Finding 1, second half: if the run context changed while the request
+      // was in flight (modal closed and a new run completed — the AAR
+      // generation bumped and/or a new persist replaced this one), the signed
+      // bundle and the click-time CSV no longer describe the same run. Abort
+      // rather than download a mixed envelope — but VISIBLY (MEDIUM re-review:
+      // this abort used to return silently while every sibling path toasted,
+      // leaving the operator to conclude the button was broken). (Where the
+      // store exposes no generation getter, `undefined === undefined` and this
+      // check is inert — the click-time snapshot above is the load-bearing fix.)
+      const persistNow = twinStore.getLastAarPersist();
+      if (
+        twinStore.getAarGeneration() !== generationAtClick ||
+        !persistNow?.ok ||
+        persistNow.id !== persistIdAtClick
+      ) {
+        showToast(
+          'Evidence bundle not downloaded: the run changed while signing — click again.',
+          'warning',
+        );
+        return;
+      }
+      const bundle = assembleEvidenceBundle({
+        signedAar: result.bundle,
+        telemetryCsv,
+        assembledAtISO,
+        // Bound to the signed run on the MISSION clock (see the MEDIUM note
+        // above): rows past the end-of-run mission time are dwell frames,
+        // not evidence. `record.endMissionTimeSec` is absent for campaign
+        // records (the orchestrator never reads twin state, so it cannot
+        // stamp a mission reading) and non-finite stamps are treated the
+        // same: NO bound is applied and the manifest says so
+        // (`maxTimeSec: null`) rather than substituting the wall-clock
+        // `durationSeconds`, which is on the wrong clock and would amputate
+        // the very run being bundled. Note the bound is upper-only: rows a
+        // previous run left in the ring (scenario selection never clears
+        // it) still pass — see evidenceBundle.ts.
+        maxTelemetryTimeSec:
+          record.endMissionTimeSec !== undefined && Number.isFinite(record.endMissionTimeSec)
+            ? record.endMissionTimeSec
+            : undefined,
+      });
+      downloadEvidenceBundle(bundle, certNumber);
+      showToast(`Evidence bundle downloaded. A reviewer verifies it at GET ${result.bundle.verifyPath}`, 'success');
+    } catch (err) {
+      // Finding 3: mirror `exportCertificate` — a throw here (e.g. the download
+      // trigger) must fail VISIBLY, not escape as an unhandled rejection with
+      // the operator none the wiser. The refusal/success toasts above are
+      // untouched; this only covers the path that previously had no handler.
+      showToast(
+        `Evidence bundle ${certNumber} could not be written: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    } finally {
+      exportBusyRef.current = false;
+      setBundling(false);
     }
   };
 
@@ -496,7 +681,7 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
           </div>
         </div>
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-mcc-line px-4 py-3 sm:px-7 print:hidden">
-          <p className="max-w-[38ch] text-[13px] text-mcc-dim">Signed export requires a stored run and gateway signing keys. The record hash is a separate browser check.</p>
+          <p className="max-w-[38ch] text-[13px] text-mcc-dim">Signed export and evidence bundle require a stored run and gateway signing keys. The bundle adds the telemetry CSV alongside the signed record; the signature covers the signed record only. The record hash is a separate browser check.</p>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -519,12 +704,22 @@ export const QualificationCertificateModal: React.FC<QualificationCertificateMod
             <button
               type="button"
               onClick={exportSignedCertificate}
-              disabled={signing}
+              disabled={signing || bundling}
               aria-label="Download RS256-signed verification bundle"
               className="print-hidden od-control"
             >
               <ShieldCheck className="size-4" aria-hidden="true" />
               <span>{signing ? 'Signing…' : 'Signed export'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={exportEvidenceBundle}
+              disabled={signing || bundling}
+              aria-label="Download evidence bundle"
+              className="print-hidden od-control"
+            >
+              <Download className="size-4" aria-hidden="true" />
+              <span>{bundling ? 'Assembling…' : 'Download evidence bundle'}</span>
             </button>
           </div>
         </footer>

@@ -50,7 +50,7 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
 - Contracts/invariants:
   - Triggers: push/PR path-gated to `unity-srd-viewer/**`, `tools/srd-protocol-check/**`, `tools/srd-mock-host/**`, `src/server/**`, `src/web/src/types/satellite.ts`; `workflow_dispatch`.
   - Job env (synthetic, non-secret CI credentials): `NODE_ENV=development`, `LOG_LEVEL=info`, `JWT_SECRET`, `TOKEN_REGISTRATION_SECRET`, `ALLOW_GUEST=false`, `TRUST_PROXY_HOPS=1`, `TWIN_RUNTIME=js-fallback` (names only; values are throwaway CI strings in workflow).
-  - FRESH-CLONE-1 key guard: `src/server/keys/jwt_private.pem` is gitignored while `jwt_public.pem` is tracked; a fresh checkout is a HALF pair and `server.ts` exits 1 at import. The workflow deletes the orphan `jwt_public.pem` (balanced-absent → HS256 dev default), and restores it in an `if: always()` step.
+  - FRESH-CLONE-1 key guard: NEITHER half is committed — `jwt_public.pem` is gitignored exactly like `jwt_private.pem` (root `.gitignore` `*.pem` + `keys/`; `src/server/keys/` tracks only .gitignore/README.md/rotate-keys.sh), so a fresh checkout is BALANCED-ABSENT and the half-pair guard (auth.ts) cannot fire. Defensively the workflow deletes any orphan `jwt_public.pem` if somehow present (balanced-absent → HS256 dev default; the harness forces NODE_ENV=development so isTest=false and the guard would fire), and its `if: always()` restore `git checkout` is a tolerated no-op — nothing tracked to restore.
   - The synthetic `.env` is generated from the SAME job-level env values so file and process.env agree byte-for-byte (dotenv does not override existing env vars; a mismatch would 403 the mint).
   - Safety: refuses to overwrite an existing `src/server/.env` (would mean a leaked real secret); `set -euo pipefail`.
   - Unity compile + EditMode tests are explicitly NOT in CI — requires a self-hosted `unity-srd` Windows runner (documented gap, srd-protocol.yml:26-41).
@@ -68,9 +68,9 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
   - `/metrics` allowlist: 127.0.0.1, 10/8, 172.16/12, 192.168/16 — public clients get 403.
   - `/models/` is NOT immutable (URLs stable across retrains; `sync_onnx_to_public.py` overwrites in place) — max-age 86400 instead (nginx.conf:130-140).
   - `client_max_body_size 128k` sits above the API's 96 kb scoped / 16 kb global JSON limits so express still produces typed 413s.
-- Cross-refs: `Dockerfile` web target copies this to `/etc/nginx/conf.d/default.conf`; `docker-compose.yml` maps 8080:80 and 8443:443; `src/web/tests/unit/nginxCspParity.test.ts`.
+- Cross-refs: `Dockerfile` web target copies this to `/etc/nginx/conf.d/default.conf`; `docker-compose.yml` maps 8443:443 by default and 8080:80 only on the profile-gated `web-demo` service; `src/web/tests/unit/nginxCspParity.test.ts`.
 - Observations:
-  - The :80 demo block duplicates the entire location tree; a fix applied only to :443 silently leaves :80 stale (nginx.conf:245-351). Compose publishes :80 by default (8080) — the "DEMO-ONLY, do not publish this port" warning depends on the operator reading it (nginx.conf:245-248, docker-compose.yml:113).
+  - The :80 demo block duplicates the entire location tree; a fix applied only to :443 silently leaves :80 stale (nginx.conf:245-351). Compose publishes :80 only under `--profile demo` (8080, profile-gated `web-demo`) — the "DEMO-ONLY, do not publish this port" warning depends on the operator reading it (nginx.conf:245-248, docker-compose.yml:141-146).
   - Header comment references `server.ts:280/281` and `:2143`, `:4389` line numbers — drift-prone citations.
 
 ### Dockerfile (123 lines) [modified]
@@ -93,7 +93,7 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
 - Contracts/invariants:
   - `TOKEN_REGISTRATION_SECRET: ${TOKEN_REGISTRATION_SECRET:?...}` — compose refuses to start without it (fail fast vs silently disabling privileged issuance).
   - `ORBITDECK_DATA_DIR: /repo/data` must equal the named-volume mount path or persistence silently lands in an unwritable `/data` under the unprivileged `node` user (S1-1 comment, compose:83-91).
-  - Server is NOT host-published (A14/M1); only nginx :8080/:8443 are.
+  - Server is NOT host-published (A14/M1); only nginx :8443 is by default (:8080 only under `--profile demo`).
   - `web` waits on `server: service_healthy` (A14/L10).
   - Working-tree change: adds `args: VITE_PILOT_CONTACT_EMAIL: "${VITE_PILOT_CONTACT_EMAIL:-}"` to the web build (compose:108-110).
 - Cross-refs: Dockerfile targets; deploy/nginx.conf; CI `docker-smoke` uses raw `docker build`, not compose.
@@ -104,7 +104,7 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
 ### .dockerignore (53 lines) [tracked]
 - Purpose: keep build context free of node_modules, dist, datasets (36 GB), vault, secrets, CI/docs scratch.
 - Key exports/symbols: exclusion patterns; includes `**/node_modules`, `**/dist`, `datasets/`, `data/`, `OrbitDeckVault/`, `src/server/keys/`, `.env*`, `.github`, `tools/`, `outputs/`, `research/`, `*.pdf`.
-- Contracts/invariants: the committed dev JWT keypair under `src/server/keys/` must never enter a layer; no build stage reads the vault (copy-vault-docs.mjs removed in e6272187).
+- Contracts/invariants: any locally provisioned JWT key material under `src/server/keys/` (neither half is committed) must never enter a layer; no build stage reads the vault (copy-vault-docs.mjs removed in e6272187).
 - Cross-refs: Dockerfile.
 - Observations: `tools/` is excluded — so a Dockerfile stage that later needs a tools/ script would break; currently none does.
 
@@ -123,7 +123,7 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
 
 ### .gitignore (118 lines) [tracked]
 - Purpose: repo-wide ignore rules with heavy commentary explaining each anchored pattern.
-- Key exports/symbols: excludes `.env`, `src/server/.env`, `datasets/`, `/data/` (root-anchored), `/outputs/`, `*.pem`, `keys/` (safe only because only `src/server/keys` exists; `.gitignore` inside re-includes jwks.json/jwt_public.pem/rotate-keys.sh), CMake twin build dirs, Unity scratch dirs (`tmp-unity/` etc.), agent scratch (`.mimosa/`, `.research/`, `.audit-120/`, `.push-sweep/`, `.zcode`).
+- Key exports/symbols: excludes `.env`, `src/server/.env`, `datasets/`, `/data/` (root-anchored), `/outputs/`, `*.pem`, `keys/` (safe only because only `src/server/keys` exists; `.gitignore` inside ignores jwt_private.pem/jwt_public.pem/jwks.json and re-includes only README.md/rotate-keys.sh), CMake twin build dirs, Unity scratch dirs (`tmp-unity/` etc.), agent scratch (`.mimosa/`, `.research/`, `.audit-120/`, `.push-sweep/`, `.zcode`).
 - Contracts/invariants: patterns are deliberately anchored — an unanchored `data/` previously swallowed `src/web/src/data` and broke fresh checkouts (W61/W47 note, .gitignore:26-30).
 - Cross-refs: CI (missing files on clean checkout cause red-by-absence); `hf_push_public.sh`.
 
@@ -231,13 +231,13 @@ Working-tree state: `.gitattributes`, `Dockerfile`, `docker-compose.yml` are mod
 - Contracts/invariants: directory is gitignored; CI server job calls it before `vitest`.
 - Cross-refs: ci.yml:65.
 
-### tools/vacuityProbe.mjs (68 lines) [tracked]
-- Purpose: ad-hoc audit script — for a hard-coded list of 30 web unit-test files, flags `vi.spyOn` mocks never asserted to have been called, and `it/test` blocks with no `expect()`.
-- Key exports/symbols: `FILES` (30 names under `src/web/tests/unit`); two scans; prints `NO-ASSERT` / `CHECK` / vacuous blocks.
-- Contracts/invariants: read-only; no exit-code gating (always exits 0).
-- Cross-refs: none in CI.
+### tools/vacuityProbe.mjs (283 lines) [tracked]
+- Purpose: canonical vacuity probe — for every test file in BOTH suite trees (`src/web/tests/unit` AND the `src/`-colocated suites, widened 2026-12-10 after classification), flags `vi.spyOn` mocks never asserted to have been called, and `it/test` blocks with no `expect()` (directly or via a local expect()-calling helper). Read-only scan; wired as an enforced gate 2026-12-10 (was unenforced: printed findings, always exited 0, referenced by no script, test or CI step).
+- Key exports/symbols: `TREES` (tools/vacuityProbe.mjs:102-105) — `tests/unit` + `src/` colocated, each collected dynamically (`collectTestFiles`, :88-100), replacing the original frozen 30-file list; two scans; prints `NO-ASSERT` / `CHECK` / vacuous blocks and a `vacuityProbe: PASS` verdict on a clean tree.
+- Contracts/invariants: read-only; exits 1 when either the unasserted-named-spy count or the vacuous-body count is non-zero, and 2 when an audited directory is missing — a green exit is the gate, not the printed text (vacuityProbe.mjs:13-14). A named spy counts as call-asserted when its calls are asserted via `expect(<name>).toHaveBeenCalled*`, when its recorded calls/results are read (`.mock.calls` / `.mock.results`, class A direct-mock), when it is passed to a helper that reads a parameter's `.mock.calls` (class B helper-parameter), or via class B′ counter/capture assertion (`counterAsserted`, :144-166); a named spy on an environment target (console.* / Math.random / Date.now / Date.prototype.get*) is class C — reported `[env-stub]` and counted, never a problem (`isEnvironmentTarget`, :108-115); inline (unassigned) spies stay CHECK-only. `it.each`/`test.each` bodies are scanned too (:66-67).
+- Cross-refs: `npm run test:vacuity` (`src/web/package.json:15`) runs this file directly; `src/web/tests/unit/vacuityProbe.test.ts` shells it under the standard suite, so CI's whole-suite `test:json`/`test:coverage` runs fail on findings (no ci.yml edit needed).
 - Observations:
-  - Not a gate: it prints counts and never sets an exit code, so nothing fails on vacuous tests. Also the `FILES` list is a fixed snapshot — new test files are uninspected (vacuityProbe.mjs:11-24).
+  - Scope widened 2026-12-10 to BOTH trees (`tests/unit` + `src/`-colocated, `TREES` at tools/vacuityProbe.mjs:102-105; verdict line `:269-270`): the naive `expect(spy).toHaveBeenCalled*`-only criterion produced 39 candidate flags across the 247 colocated files (104 named spies); every one was read in context and classified (classes A/B/B′/C in the probe header, :23-59) with ZERO genuine findings — no unasserted spy-as-subject, no vacuous body (4,127 matched it/test parts plus all 22 colocated `it.each` bodies carry an expect). Environment stubs (console/Math.random/Date clock pins) are recognised under class C rather than flagged. Residual limit unchanged: file-level regex scan — it does not prove an asserted spy was asserted in the same test that created it.
 
 ### tools/hf_push_public.sh (116 lines) [tracked]
 - Purpose: safe Hugging Face publish — uploads only a deliberately-public subset; refuses when a known-secret path is git-tracked or ESA-ADB bytes are tracked.
@@ -1053,7 +1053,7 @@ Unity editor version: `ProjectSettings/ProjectVersion.txt` → `6000.6.5f1 (3ff5
 
 13. **check_vault_links.py is not wired into any gate.** Its docstring calls it "usable as a CI gate", but no workflow invokes it; broken vault links ship green. (tools/check_vault_links.py:14-16; ci.yml has no reference)
 
-14. **tools/vacuityProbe.mjs cannot fail.** It prints NO-ASSERT counts and vacuous blocks but always exits 0 and audits a frozen list of 30 test files; new test files are uninspected. (tools/vacuityProbe.mjs:11-24,53,68)
+14. **tools/vacuityProbe.mjs cannot fail.** *(Resolved 2026-12-10: the probe is now repo-relative and dynamic — it scans every `*.test.ts(x)` in BOTH trees (`src/web/tests/unit` and the `src/`-colocated suites, `TREES`/`collectTestFiles` in tools/vacuityProbe.mjs:88-105) instead of the frozen 30-file list, exits 1 on an unasserted named spy or vacuous body (2 if an audited directory is missing), and is enforced by `npm run test:vacuity` plus `src/web/tests/unit/vacuityProbe.test.ts` under the standard suite/CI. Class B′ counter/capture assertions, the environment-stub rule (console/Math.random/Date clock pins counted as `[env-stub]`), and `it.each` body scanning were added at widening; the former hardcoded `src/web/tests/unit/__vacuityProbe.mjs` copy has been deleted.)* Original finding: it printed NO-ASSERT counts and vacuous blocks but always exited 0 and audited a frozen list of 30 test files; new test files were uninspected. (tools/vacuityProbe.mjs:11-24,53,68)
 
 15. **hf_push_public.sh dry-run preview uses a different exclusion engine than the upload.** The preview greps tracked files with its own regexes while the real upload passes the `EXCLUDES` array; the two lists can drift and the preview would misreport what ships. (tools/hf_push_public.sh:98-103 vs 43-61)
 
@@ -1077,7 +1077,7 @@ Every gate implied by `.github/workflows/**`, `deploy/**`, `Dockerfile`, `docker
 6. `npx tsc --noEmit -p tsconfig.tests.json` test-code typecheck (D-12).
 7. `npm run lint` (oxlint) — warnings advisory, errors fail.
 8. `npm run test:json` — vitest suite + JSON reporter.
-9. `npm run test:coverage` — coverage thresholds (lines 70 / branches 60 per comments; actual config cited as vite.config.ts:118 lines 68 / branches 58 in generate_health.cjs) — non-zero on breach.
+9. `npm run test:coverage` — coverage thresholds in vite.config.ts:256-262 (global lines 68 / branches 58; per-directory sim/ 80/68, state/ 84/73, services/ 80/65) — non-zero on breach. (The stale generate_health.cjs comment citing lines 70/60 at vite.config.ts:118 is superseded.)
 10. `cp -f coverage/coverage-summary.json ../../outputs/health/web-coverage-summary.json` — fails if the summary was not written.
 11. Campaign parity — `cmp -s ../campaigns/pslv-c59.json src/data/pslv-c59.json` → `::error::` + exit 1 on mismatch (backup gate; authoritative compare is campaignYamlParity.test.ts in the vitest step).
 12. `npm run build` (tsc -b + vite).
@@ -1128,10 +1128,10 @@ Every gate implied by `.github/workflows/**`, `deploy/**`, `Dockerfile`, `docker
 ### srd-protocol.yml — job `protocol` (ubuntu, Node 20, timeout 15 min)
 39. Syntax check — `node --check` each `tools/srd-protocol-check/*.mjs` and `tools/srd-mock-host/*.mjs`; zero files found → `::error::` + exit 1. Runs BEFORE npm ci for a fast failure.
 40. `npm ci` in src/server (ws, tsx, socket.io) and src/web (socket.io-client) — install failure fails.
-41. Prepare synthetic `.env` + balance JWT keypair — `set -euo pipefail`; refuses to overwrite an existing `src/server/.env` (exit 1); removes orphan `jwt_public.pem`; writes a `.env` from the job env.
+41. Prepare synthetic `.env` + balance JWT keypair — `set -euo pipefail`; refuses to overwrite an existing `src/server/.env` (exit 1); defensively removes any orphan `jwt_public.pem` if somehow present (a fresh checkout is already balanced-absent — neither half is committed); writes a `.env` from the job env.
 42. `node tools/srd-protocol-check/harness.mjs` (10-min step timeout) — full real-server run: exit 0 iff GREEN (fixed client connected, parsed ≥10 mirrors, open at T), B1 (legacy closed by T), B2 (legacy raw frames > 0, parsed == 0).
 43. `node tools/srd-mock-host/self-test.mjs` (10-min step timeout) — exit 0 on PASS (≥90 mirror events @ 8.5–11.5 Hz, alarm active→cleared, field checklist, monotonic mission time), 1 on FAIL; server child killed on every path.
-44. Restore — `if: always()`: remove synthetic `.env`, `git checkout -- src/server/keys/jwt_public.pem`; best effort, never masks the tool verdict (no `set -e`).
+44. Restore — `if: always()`: remove synthetic `.env`, `git checkout -- src/server/keys/jwt_public.pem` (tolerated no-op — the key is gitignored and absent from HEAD, so there is nothing tracked to restore); best effort, never masks the tool verdict (no `set -e`).
 
 ### deploy / Dockerfile / compose implied gates
 45. nginx config validity — implied by `docker build --target web` (nginx -t is not run explicitly; a broken conf.d file fails only at container start). `docker-smoke` does not start the web container.
@@ -1142,7 +1142,7 @@ Every gate implied by `.github/workflows/**`, `deploy/**`, `Dockerfile`, `docker
 
 ### tools-only gates not wired into CI (manual)
 50. `python tools/check_vault_links.py` — exit 1 on broken vault links; not invoked by any workflow.
-51. `node tools/vacuityProbe.mjs` — informational only; always exit 0.
+51. `node tools/vacuityProbe.mjs` — **enforced gate** (wired 2026-12-10): exit 1 on unasserted named spies/vacuous bodies, 2 if an audited directory is missing; run directly via `npm run test:vacuity` and shelled by `src/web/tests/unit/vacuityProbe.test.ts` under the standard suite/CI. Scope is BOTH trees (`tests/unit` + `src/`-colocated, `TREES`/`collectTestFiles`, tools/vacuityProbe.mjs:88-105), widened 2026-12-10 with the B′/env-stub/`it.each` precision rules; the wrapper pins the scope string so a silent narrowing back to tests/unit fails.
 52. `bash tools/hf_push_public.sh` — exit 2 bad args, 3 tracked secret/unlicensed path, 4 not authenticated, 5 not confirmed; requires `--yes-confirmed`.
 53. `python tools/fetch_datasets.py --check` — exit 1 on any missing/mismatched canonical dataset; no workflow invokes it.
 54. `python tools/generate_health.cjs --write` — only run outside CI; die() = exit 1 on missing artifacts.
@@ -1158,6 +1158,6 @@ Every gate implied by `.github/workflows/**`, `deploy/**`, `Dockerfile`, `docker
 62. `run-srd-display.ps1` — not a gate (launcher); probes `$Server/health` (not `/api/health`).
 
 ### Atlas coverage check
-- Enumerated: **157** non-meta files (`git ls-files` over the scope paths; `git ls-files -o --exclude-standard` is empty in scope; 3 files differ from HEAD in the working tree and are the same 3 entries marked [modified]). Meta files (`*.meta`) were reviewed structurally only (GUID → asset resolutions for Main.unity and the prefab are recorded above) and are not individually listed.
+- Enumerated: **157** non-meta files (`git ls-files` over the scope paths; `git ls-files -o --exclude-standard` is empty in scope; 3 files differ from HEAD in the working tree and are the same 3 entries marked [modified]). Recount 2026-12-10 reproduces 157 exactly (2 workflows + 1 deploy + 23 tools + 124 unity-srd-viewer non-meta + 7 root configs); the `###` heading count (170) is higher because it includes gate-inventory subheads, not because files were added. Meta files (`*.meta`) were reviewed structurally only (GUID → asset resolutions for Main.unity and the prefab are recorded above) and are not individually listed.
 - Atlas entries written: all 157 appear exactly once above, grouped by directory. Large YAML assets (`Main.unity` ~3.5k lines, `Satellite.prefab` 39,591 lines) and binary `satellite.glb` are covered by structured summaries as instructed.
 - Count check: 157 enumerated == 157 atlas entries (individual or documented structural summary).

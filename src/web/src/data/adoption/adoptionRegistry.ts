@@ -336,7 +336,7 @@ export const ADOPTION_SECTIONS: readonly AdoptionSection[] = [
     audience: "teams",
     group: "teams",
     summary: "The extern C API and its build, plus the honest JS-to-C++ parity status before you depend on numerical agreement.",
-    evidence: ["src/models/twin", "docs/twin-srd-audit-2026-10-17.md", "COLLABORATION.md"],
+    evidence: ["src/models/twin", "docs/twin-srd-audit-2026-10-17.md"],
     order: 52,
   },
   {
@@ -354,7 +354,7 @@ export const ADOPTION_SECTIONS: readonly AdoptionSection[] = [
     audience: "both",
     group: "limits",
     summary: "Add a scenario or a channel without breaking a gate, and where to file an issue.",
-    evidence: ["LICENSE", "COLLABORATION.md", "docs/open-source-licenses.md"],
+    evidence: ["LICENSE", "CONTRIBUTING.md", "docs/open-source-licenses.md"],
     order: 60,
   },
 ];

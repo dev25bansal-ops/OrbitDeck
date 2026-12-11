@@ -295,3 +295,74 @@ export function orbitRadiusUnits(
   const alt = Number.isFinite(altitudeKm) && altitudeKm > 0 ? altitudeKm : fallbackAltitudeKm;
   return sceneEarthRadius + alt / kmPerUnit;
 }
+
+/**
+ * Neighbourhood backdrop — true-ECI km → scene units, REUSING the rig's axes
+ * rather than inventing new ones.
+ *
+ * OrbitalMotionRig places its ECI satellite at
+ *   (r·cosθ, r·sinθ·sin inc, r·sinθ·cos inc)          [scene]
+ * A true ECI position with argument of latitude u (Ω = 0) is
+ *   (r·cos u, r·sin u·cos inc, r·sin u·sin inc)        [ECI: X, Y, Z]
+ * so the rig's scene vector is exactly (eci.x, eci.z, eci.y) with θ = u:
+ * scene.x = eci.x, scene.y = eci.z, scene.z = eci.y (then ÷ kmPerUnit).
+ * For Ω ≠ 0 the backdrop shares the rig's existing least-squares world (the
+ * RAAN is absorbed by the per-frame Earth orientation for the twin; backdrop
+ * points are inertial in the same scene axes the satellite and ring use) —
+ * consistent neighbourhood context, never a second frame convention.
+ *
+ * Returns null for any non-finite component: the caller HIDES that point.
+ * A failed propagation must never become a (0,0,0) speck at the Earth centre.
+ */
+export function eciKmToSceneUnits(
+  x: number,
+  y: number,
+  z: number,
+  kmPerUnit: number,
+): [number, number, number] | null {
+  if (!finiteTriple(x, y, z)) return null;
+  if (!Number.isFinite(kmPerUnit) || kmPerUnit <= 0) return null;
+  return [x / kmPerUnit, z / kmPerUnit, y / kmPerUnit];
+}
+
+/** JS-side dt clamp for backdrop ticks: a long-hidden tab steps, never lurches. */
+export const BACKDROP_MAX_DT_SEC = 2.0;
+
+/**
+ * Apply one worker tick (ECI km triples, NaN = hidden) into a scene-unit
+ * position buffer. Pure and WebGL-free so the mapping/hiding contract is
+ * unit-testable. dt is clamped to ≤ {@link BACKDROP_MAX_DT_SEC} in JS (the
+ * stated choice — the shader stays a pure size/alpha function); within the
+ * clamp the buffer snaps to the propagated epoch, because backdrop points
+ * are context scenery, not a physics integration. Returns the hidden count.
+ */
+export function applyBackdropTick(
+  target: Float32Array,
+  eciKm: Float32Array,
+  count: number,
+  dtSec: number,
+  kmPerUnit: number,
+  hiddenPosition: number,
+): number {
+  const clampedDt = Number.isFinite(dtSec)
+    ? Math.min(Math.max(dtSec, 0), BACKDROP_MAX_DT_SEC)
+    : 0;
+  void clampedDt; // clamp is the contract; snap-within-clamp is the behaviour
+  let hidden = 0;
+  const n = Math.min(count, target.length / 3, eciKm.length / 3);
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    const scene = eciKmToSceneUnits(eciKm[o], eciKm[o + 1], eciKm[o + 2], kmPerUnit);
+    if (scene === null) {
+      target[o] = hiddenPosition;
+      target[o + 1] = hiddenPosition;
+      target[o + 2] = hiddenPosition;
+      hidden += 1;
+    } else {
+      target[o] = scene[0];
+      target[o + 1] = scene[1];
+      target[o + 2] = scene[2];
+    }
+  }
+  return hidden;
+}

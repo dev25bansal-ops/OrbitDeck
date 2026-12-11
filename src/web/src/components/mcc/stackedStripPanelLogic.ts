@@ -7,6 +7,7 @@
  * `voiceLoopLogic.ts`, `StripChart.tsx` ↔ `stripMath.ts`.
  */
 import type { StripLimits, StripRange, StripSample } from './StripChart';
+import type { ChannelProvenance } from '../../types/channels';
 
 export interface StripChannel {
   /** Stable React key + empty-state id (e.g. "eps-bus-v"). */
@@ -17,6 +18,12 @@ export interface StripChannel {
   range: StripRange;
   limits?: StripLimits;
   nominalValue?: number;
+  /**
+   * Dead duplicate copy of StackedStripPanel's StripChannel (see header):
+   * keep the shape in sync anyway so channelStatusSummary/lapCaption accept
+   * the same objects. Absent (every shipped def) = no badge downstream.
+   */
+  provenance?: ChannelProvenance;
   /** Per-channel override of the panel sweep window (seconds). */
   windowS?: number;
 }

@@ -19,6 +19,9 @@
  * checkpoint written, restore invoked, room present in `activeSessions`.
  */
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 let restoreSessionCheckpoint: () => Promise<void>;
 let activeSessions: {
@@ -28,6 +31,11 @@ let activeSessions: {
   set(id: string, s: unknown): void;
 };
 let persistence: typeof import('../src/persistence.js');
+// Isolated data dir, set BEFORE the persistence module is first imported
+// (getDataDir() reads ORBITDECK_DATA_DIR at call time). Without this the
+// suite writes its checkpoint into the repo's real data/ directory.
+const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbitdeck-w59-ckpt-'));
+process.env.ORBITDECK_DATA_DIR = tempDataDir;
 
 /** A structurally complete RoomSession, matching the W56 WAL fixture shape. */
 function makeSession(roomId: string) {
@@ -123,5 +131,97 @@ describe('W59/ISS-04 — the checkpoint is restored at boot', () => {
 
     expect(activeSessions.get(good)).toBeDefined();
     expect(activeSessions.get('w59-checkpoint-corrupt')).toBeUndefined();
+  });
+
+  it('DEFECT-1 pin: a session that fails to hydrate is RE-SAVED for the next boot, not silently destroyed', async () => {
+    // Boot consumes the checkpoint BEFORE hydrate deserializes anything, so a
+    // kill/power-loss mid-restore — or a per-session deserialize failure —
+    // loses every unrestored/dropped session FOREVER. The restore must
+    // re-save what it could not restore (the dropped entry, verbatim) so the
+    // next boot retries it instead of the room vanishing.
+    //
+    // RED pre-fix: consume renames the checkpoint to .consumed before the
+    // loop, the corrupt entry is counted `skipped` and destroyed on disk.
+    const good = 'w59-checkpoint-good2';
+    const corrupt = 'w59-checkpoint-retry-me';
+    const goodPayload = JSON.stringify(makeSession(good));
+    // Clean-path precondition for the first assertions below: no
+    // pre-existing `.consumed` (an earlier test in this file parks one on
+    // disk, and afterEach clears only the live checkpoint). With a stale
+    // `.consumed` present the first consume must retire under the distinct
+    // name instead of replacing it — that survival is asserted at the end
+    // of this test; here we pin the plain path.
+    fs.rmSync(path.join(tempDataDir, 'session-checkpoint.json.consumed'), { force: true });
+    await persistence.saveSessionCheckpoint('test', {
+      [good]: goodPayload,
+      [corrupt]: '{ this is not valid session JSON',
+    });
+
+    await restoreSessionCheckpoint();
+
+    // The good room restored normally…
+    expect(activeSessions.get(good)).toBeDefined();
+    expect(activeSessions.get(corrupt)).toBeUndefined();
+    // …and the dropped room is still ON DISK (checkpoint file present,
+    // carrying the corrupt entry verbatim) for the next boot to retry.
+    // The restored good room must NOT be re-saved — it is live now.
+    const dataDir = tempDataDir;
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dataDir, 'session-checkpoint.json'), 'utf8')) as {
+      sessions?: Record<string, string>;
+    };
+    expect(onDisk.sessions?.[corrupt]).toBe('{ this is not valid session JSON');
+    expect(onDisk.sessions?.[good]).toBeUndefined();
+    // W4 byte-preservation (independent review, LOW): the remainder re-save
+    // must not DESTROY the peeked original {good, corrupt} on disk. Before it
+    // is overwritten by the remainder-only save, the original is retired via
+    // consumeSessionCheckpoint(), so .consumed holds the FULL original
+    // verbatim — a SIGKILL before the next graceful checkpoint can then still
+    // recover `good` manually instead of losing it permanently despite the
+    // successful restore. Red pre-fix: the remainder path never consumed
+    // (the conditional existed to avoid renaming the remainder file itself),
+    // so .consumed was absent/stale — never the full original.
+    const consumed = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'session-checkpoint.json.consumed'), 'utf8'),
+    ) as { sessions?: Record<string, string> };
+    expect(consumed.sessions?.[good]).toBe(goodPayload);
+    expect(consumed.sessions?.[corrupt]).toBe('{ this is not valid session JSON');
+
+    // Second-boot erosion pin (independent review, LOW): boot 1 parks the
+    // full original in .consumed and saves the corrupt-only remainder live.
+    // A SIGKILL before any graceful checkpoint means boot 2 peeks that
+    // remainder, fails the corrupt entry again, and consumes AGAIN below.
+    // That second consume must NOT replace boot 1's .consumed — it retires
+    // the remainder-only file under the distinct `.consumed-<savedAt>` name
+    // instead, so the first preservation (good's last byte copy) survives.
+    // Simulate boot 2 by restoring again (the live remainder is the peek),
+    // then assert both preservations byte-for-byte.
+    // RED pre-fix: the second consume renames live → .consumed, REPLACING
+    // the full original with the remainder-only bytes.
+    // Snapshot first: earlier tests in this file already left
+    // distinct-named retirements in the shared temp data dir, so the claim
+    // is "exactly one NEW distinct retirement", not "exactly one total".
+    const retiredBefore = new Set(
+      fs.readdirSync(dataDir).filter((name) => name.startsWith('session-checkpoint.json.consumed-')),
+    );
+    await restoreSessionCheckpoint();
+
+    const firstConsumed = JSON.parse(
+      fs.readFileSync(path.join(dataDir, 'session-checkpoint.json.consumed'), 'utf8'),
+    ) as { sessions?: Record<string, string> };
+    expect(firstConsumed.sessions?.[good]).toBe(goodPayload);
+    expect(firstConsumed.sessions?.[corrupt]).toBe('{ this is not valid session JSON');
+
+    const secondRetired = fs
+      .readdirSync(dataDir)
+      .filter(
+        (name) =>
+          /^session-checkpoint\.json\.consumed-\d+(-\d+)?$/.test(name) && !retiredBefore.has(name),
+      );
+    expect(secondRetired).toHaveLength(1);
+    const retired = JSON.parse(
+      fs.readFileSync(path.join(dataDir, secondRetired[0]), 'utf8'),
+    ) as { sessions?: Record<string, string> };
+    expect(retired.sessions?.[corrupt]).toBe('{ this is not valid session JSON');
+    expect(retired.sessions?.[good]).toBeUndefined();
   });
 });

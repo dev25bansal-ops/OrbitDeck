@@ -172,6 +172,24 @@ describe('F2 — a COLD twin frame (no spacecraftModel yet) must not crash the s
 });
 
 describe('mount/cleanup contract (no leaked observers, timers or flash chips)', () => {
+  it('gap #1: the sr-only seek announcer is persistent from first paint and empty before any seek', async () => {
+    const { MissionTimeline } = await import('./MissionTimeline');
+    slices.state = {
+      timestamp: 1_700_000_600_000,
+      missionTimeSeconds: 600,
+      altitudeKm: 550,
+      spacecraftModel: { id: 'pslv-c59' },
+    };
+    render(<MissionTimeline />);
+    // Persistent (never conditionally mounted) so AT registers the region
+    // before the first seek mutates it — the gap #6 lesson applied to #1's
+    // house pattern.
+    const announcer = screen.getByTestId('timeline-seek-announcer');
+    expect(announcer.getAttribute('role')).toBe('status');
+    expect(announcer.textContent).toBe('');
+    expect(screen.queryByTestId('timeline-seek-flash')).toBeNull();
+  });
+
   it('registers and disconnects a ResizeObserver when one exists, and survives without one', async () => {
     const { MissionTimeline } = await import('./MissionTimeline');
     const observe = vi.fn();
@@ -232,6 +250,17 @@ describe('mount/cleanup contract (no leaked observers, timers or flash chips)', 
         screen.queryByTestId('timeline-seek-flash'),
         'the click never raised a flash chip, so the timer path was not exercised',
       ).not.toBeNull();
+      // WCAG gap #1: the same discrete seek must mirror into the persistent
+      // sr-only announcer, and the visual chip must be aria-hidden so AT
+      // hears it exactly once (through the announcer, not the chip).
+      const announcer = screen.getByTestId('timeline-seek-announcer');
+      expect(announcer.getAttribute('role')).toBe('status');
+      expect(announcer.getAttribute('aria-live')).toBe('polite');
+      expect(announcer.className).toContain('sr-only');
+      expect(announcer.textContent).toContain(
+        (screen.getByTestId('timeline-seek-flash').textContent ?? '').trim(),
+      );
+      expect(screen.getByTestId('timeline-seek-flash').getAttribute('aria-hidden')).toBe('true');
       // Unmount mid-flash, then let the timer fire. A leaked timeout would
       // call setState on an unmounted tree.
       unmount();

@@ -11,8 +11,16 @@ import { showToast } from './toast';
 const ROOT_ID = 'orbitdeck-toast-root';
 
 const root = (): HTMLElement | null => document.getElementById(ROOT_ID);
+/** Visible toasts only — the persistent sr-only announcer (gap #6) is a child
+ *  of the root but is not a visible toast and must never count as one. */
 const toasts = (): HTMLElement[] =>
-  root() ? Array.from(root()!.children) as HTMLElement[] : [];
+  root()
+    ? (Array.from(root()!.children) as HTMLElement[]).filter(
+        (el) => el.id !== 'orbitdeck-toast-announcer',
+      )
+    : [];
+const announcer = (): HTMLElement | null =>
+  document.getElementById('orbitdeck-toast-announcer');
 
 describe('showToast — DOM behaviour', () => {
   beforeEach(() => {
@@ -43,11 +51,24 @@ describe('showToast — DOM behaviour', () => {
     expect(el.querySelector('img')).toBeNull();
   });
 
-  it('sets an accessible role and a polite live region', () => {
+  it('announces through a persistent live region mounted BEFORE the text lands (gap #6)', () => {
     showToast('accessible');
+    // The VISIBLE toast is presentational now — it must not carry live
+    // semantics of its own (a region created + populated before insertion
+    // is unreliably announced).
     const el = toasts()[0]!;
-    expect(el.getAttribute('role')).toBe('status');
-    expect(el.getAttribute('aria-live')).toBe('polite');
+    expect(el.getAttribute('role')).toBeNull();
+    expect(el.getAttribute('aria-live')).toBeNull();
+    // The persistent root announcer exists and carries the message AFTER
+    // the toast was mounted.
+    const live = announcer();
+    expect(live).not.toBeNull();
+    expect(live!.getAttribute('role')).toBe('status');
+    expect(live!.getAttribute('aria-live')).toBe('polite');
+    expect(live!.textContent).toContain('accessible');
+    // The announcer is visually hidden, never a visible toast.
+    expect(live!.style.position).toBe('absolute');
+    expect(root()!.contains(live)).toBe(true);
   });
 
   it('is stacked vertically, centred, and non-blocking at the root', () => {
@@ -93,6 +114,48 @@ describe('showToast — DOM behaviour', () => {
     expect(toasts()[0]!.textContent).toBe('two');
     vi.advanceTimersByTime(2500);
     expect(toasts()).toHaveLength(0);
+  });
+
+  it('pauses the 3 s dismissal while hovered/focused and resumes on leave (gap #6)', () => {
+    showToast('hold me');
+    const el = toasts()[0]!;
+    // Hover at 2.9 s — just before the deadline: dismissal must pause.
+    vi.advanceTimersByTime(2900);
+    el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    vi.advanceTimersByTime(10_000);
+    expect(toasts(), 'a hovered toast must not auto-dismiss under the reader').toHaveLength(1);
+    expect(el.style.opacity).toBe('1');
+    // Leaving re-arms a fresh 3 s window.
+    el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+    vi.advanceTimersByTime(2999);
+    expect(toasts()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(el.style.opacity).toBe('0');
+    vi.advanceTimersByTime(220);
+    expect(toasts()).toHaveLength(0);
+    // The announcement is cleared on dismissal so the region returns to empty.
+    expect(announcer()!.textContent).toBe('');
+
+    // Same contract through focus (keyboard readers tab onto the toast).
+    showToast('focus me');
+    const el2 = toasts()[0]!;
+    el2.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    vi.advanceTimersByTime(10_000);
+    expect(toasts()).toHaveLength(1);
+    el2.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    vi.advanceTimersByTime(3220);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('the announcer is a SINGLE persistent region across toasts (gap #6)', () => {
+    showToast('first message');
+    const live1 = announcer();
+    showToast('second message');
+    const live2 = announcer();
+    expect(document.querySelectorAll('#orbitdeck-toast-announcer')).toHaveLength(1);
+    expect(live2).toBe(live1);
+    expect(live2!.textContent).toContain('second message');
+    expect(live2!.textContent).not.toContain('first message');
   });
 });
 

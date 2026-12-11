@@ -17,7 +17,7 @@ TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
   docker compose up --build
 ```
 
-That is the shipped path (`docs/installation.md`:121-127); the app comes up at `http://localhost:8080`. Only nginx is published to the host, on 8080 and 8443 (`docker-compose.yml`:48-54); the gateway on port 4000 is reachable only through the proxy. Then fly the ten bundled packs in `src/web/src/scenarios/library/`, compiled by an eager glob at import (`src/web/src/scenarios/scenarioLibrary.ts`:10-21) and registered in `LIBRARY_SCENARIO_FAULTS` (`src/shared/faultNames.ts`:50-61).
+That is the shipped path (`docs/installation.md`); the app comes up at `https://localhost:8443` (self-signed dev certificate — the browser will warn; plaintext `http://localhost:8080` exists only under `docker compose --profile demo`). Only nginx is published to the host, on 8443 by default (`docker-compose.yml`:110-146); the gateway on port 4000 is reachable only through the proxy. Then fly the ten bundled packs in `src/web/src/scenarios/library/`, compiled by an eager glob at import (`src/web/src/scenarios/scenarioLibrary.ts`:10-21) and registered in `LIBRARY_SCENARIO_FAULTS` (`src/shared/faultNames.ts`:50-61).
 
 **Deliverable:** a running stack, one instructor and one trainee seat, and a note on which pack your team found hardest.
 

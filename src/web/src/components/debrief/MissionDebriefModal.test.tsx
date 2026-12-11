@@ -61,9 +61,16 @@ vi.mock('../../sim/branchSimulator', () => ({
 }));
 
 /** Real utils/toast (no mock): any dispatched toast is DOM-visible, so the
- *  assertions land on the user-observable artifact, not on a spy. */
-const toastNodes = (): Element[] =>
-  Array.from(document.querySelectorAll('#orbitdeck-toast-root [role="status"]'));
+ *  assertions land on the user-observable artifact, not on a spy. Returns the
+ *  VISIBLE toast nodes — the root's children excluding the persistent
+ *  announcer live region (#orbitdeck-toast-announcer), which is the only
+ *  [role="status"] node post gap#6 and carries a `${message} (${seq})` suffix
+ *  (utils/toast.ts), so reading it would break the exact-text assertion. */
+const toastNodes = (): Element[] => {
+  const root = document.getElementById('orbitdeck-toast-root');
+  if (!root) return [];
+  return Array.from(root.children).filter((el) => el.id !== 'orbitdeck-toast-announcer');
+};
 
 const forkSlider = (container: HTMLElement): HTMLInputElement => {
   const el = container.querySelector('input[type="range"]');

@@ -172,7 +172,7 @@ describe('MissionHeader — registry nav buttons', () => {
     const { container } = renderHeader();
     // Redesign: tools live behind one menu, so open it before reading the rows.
     // The accessible names are the contract (unchanged); only the container is.
-    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     const named = Array.from(container.querySelectorAll('[aria-label]')).map((b) =>
       b.getAttribute('aria-label'),
     );
@@ -184,7 +184,7 @@ describe('MissionHeader — registry nav buttons', () => {
       'Open alarm history review',
       'Open space weather monitor',
       'Open flight operations rulebook',
-      'Open CCSDS telemetry packet inspector',
+      'Open CCSDS packet visualiser',
       'Open Simulink aerospace architecture viewer',
       'Open multiplayer training room',
       'Open mission theater session replay',
@@ -196,14 +196,14 @@ describe('MissionHeader — registry nav buttons', () => {
 
   it('a nav button opens its modal through the store', () => {
     renderHeader();
-    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open flight operations rulebook' }));
     expect(useModalStore.getState().open.rulebook).toBe(true);
   });
 
   it('the instructor toggle reports aria-pressed and flips the store flag', () => {
     const { container } = renderHeader();
-    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     const toggle = container.querySelector('[aria-label="Open instructor injection panel"]')!;
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(toggle);
@@ -223,7 +223,7 @@ describe('MissionHeader — registry nav buttons', () => {
    */
   it('offers the pilot report from the tools menu (I4: not banner-dependent)', () => {
     renderHeader();
-    fireEvent.click(screen.getByRole('button', { name: 'Open tools menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open pilot report' }));
     expect(useModalStore.getState().open.pilot).toBe(true);
   });
@@ -418,7 +418,7 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
     // Non-vacuity: the header itself rendered and the front-door nav is still there.
     expect(screen.getByRole('button', { name: 'OrbitDeck home' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Switch to MCC console workspace/i })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open tools menu' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tools' })).toBeNull();
   });
 
   it('keeps the public Ground Track route and restores focus into the operational bar', () => {
@@ -445,7 +445,7 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
     // CLOSED menu (the rows render only after the trigger is pressed), which is how a
     // "no flight items" assertion could stay green on the very defect it targets.
     // At the pre-fix HEAD the trigger exists, opens, and every row below renders.
-    const trigger = screen.queryByRole('button', { name: 'Open tools menu' });
+    const trigger = screen.queryByRole('button', { name: 'Tools' });
     if (trigger) fireEvent.click(trigger);
 
     for (const name of [
@@ -453,7 +453,7 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
       'Open PSLV-C59 campaign orchestrator',
       'Open instructor injection panel',
       'Open flight operations rulebook',
-      'Open CCSDS telemetry packet inspector',
+      'Open CCSDS packet visualiser',
     ]) {
       expect(screen.queryByRole('menuitem', { name }), `flight tool "${name}" reachable on landing`).toBeNull();
       expect(container.querySelector(`[aria-label="${name}"]`)).toBeNull();
@@ -462,8 +462,10 @@ describe('MissionHeader — the landing front door carries no flight-only tools 
 
   it('links the operational Tools trigger to the labelled menu it opens', () => {
     renderHeader({ viewMode: 'mcc' });
-    const trigger = screen.getByRole('button', { name: 'Open tools menu' });
+    const trigger = screen.getByRole('button', { name: 'Tools' });
     expect(trigger.classList.contains('od-control')).toBe(true);
+    // Label-in-name: the accessible name is the visible "Tools" text (no override).
+    expect(trigger.textContent).toContain('Tools');
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(trigger);

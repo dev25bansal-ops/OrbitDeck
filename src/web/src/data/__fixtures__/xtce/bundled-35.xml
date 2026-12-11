@@ -1,0 +1,612 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Telemetry dictionary based on XTCE 1.2 (ParameterTypeSet/ParameterSet subset; no containers, encodings, or calibrators). Not represented: containers (ContainerSet) and packet layout, DataEncoding (size/byte-order/signedness), calibrators, DefaultValue from nominalValue. ValidRange is the channel plot domain, not a warranted physical range. Extractor and provenance are sidecar-only and are not in this XML. -->
+<SpaceSystem name="OrbitDeckBundled">
+  <TelemetryMetaData>
+    <ParameterTypeSet>
+      <FloatType name="gnc-rollType">
+        <UnitType>deg</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-30" maxInclusive="30"/>
+        </ValidRange>
+        <HighAlarm name="gnc-roll-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>15</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-roll-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-15</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="gnc-roll-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>25</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-roll-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-25</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="gnc-pitchType">
+        <UnitType>deg</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-30" maxInclusive="30"/>
+        </ValidRange>
+        <HighAlarm name="gnc-pitch-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>15</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-pitch-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-15</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="gnc-pitch-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>25</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-pitch-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-25</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="gnc-yawType">
+        <UnitType>deg</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-180" maxInclusive="180"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="gnc-rate-xType">
+        <UnitType>deg/s</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-2" maxInclusive="2"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rate-x-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>1</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-rate-x-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-1</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="gnc-rate-x-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>1.6</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="gnc-rate-x-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-1.6</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="gnc-rw1-speedType">
+        <UnitType>rpm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="6000"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rw1-speed-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>4500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="gnc-rw1-speed-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>5500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="gnc-rw2-speedType">
+        <UnitType>rpm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="6000"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rw2-speed-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>4500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="gnc-rw2-speed-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>5500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="gnc-rw3-speedType">
+        <UnitType>rpm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="6000"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rw3-speed-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>4500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="gnc-rw3-speed-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>5500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="gnc-rw4-speedType">
+        <UnitType>rpm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="6000"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rw4-speed-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>4500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="gnc-rw4-speed-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>5500</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="gnc-rw2-currentType">
+        <UnitType>A</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="5"/>
+        </ValidRange>
+        <HighAlarm name="gnc-rw2-current-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>3.5</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="gnc-rw2-current-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>4.5</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="gnc-st1-lockType">
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="1"/>
+        </ValidRange>
+        <LowAlarm name="gnc-st1-lock-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>0.5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="eps-bus-vType">
+        <UnitType>V</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="20" maxInclusive="34"/>
+        </ValidRange>
+        <HighAlarm name="eps-bus-v-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>30</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-bus-v-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>26</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="eps-bus-v-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>32</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-bus-v-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>24</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="eps-socType">
+        <UnitType>Percent</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="100"/>
+        </ValidRange>
+        <LowAlarm name="eps-soc-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>25</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <LowAlarm name="eps-soc-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>12</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="eps-load-iType">
+        <UnitType>A</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="20"/>
+        </ValidRange>
+        <HighAlarm name="eps-load-i-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>14</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="eps-load-i-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>18</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="eps-net-pType">
+        <UnitType>W</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-150" maxInclusive="400"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="eps-sa-cur-pType">
+        <UnitType>A</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="12"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="eps-sa-cur-sType">
+        <UnitType>A</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="12"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="eps-batt-tType">
+        <UnitType>Cel</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-10" maxInclusive="45"/>
+        </ValidRange>
+        <HighAlarm name="eps-batt-t-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>35</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="eps-batt-t-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>40</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="eps-batt-t2Type">
+        <UnitType>Cel</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-10" maxInclusive="45"/>
+        </ValidRange>
+        <HighAlarm name="eps-batt-t2-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>35</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t2-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="eps-batt-t2-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>40</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="eps-batt-t2-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="ttc-rxType">
+        <UnitType>dBm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-120" maxInclusive="-60"/>
+        </ValidRange>
+        <LowAlarm name="ttc-rx-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-108</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <LowAlarm name="ttc-rx-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-112</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="ttc-snrType">
+        <UnitType>dB</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="30"/>
+        </ValidRange>
+        <LowAlarm name="ttc-snr-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>6</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <LowAlarm name="ttc-snr-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>3</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="ttc-dl-rateType">
+        <UnitType>kbps</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="512"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="ttc-lockType">
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="1"/>
+        </ValidRange>
+        <LowAlarm name="ttc-lock-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>0.5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="ttc-dopplerType">
+        <UnitType>Hz</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-12000" maxInclusive="12000"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="comms-txType">
+        <UnitType>dBm</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="20" maxInclusive="44"/>
+        </ValidRange>
+        <HighAlarm name="comms-tx-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>40</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="comms-tx-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>43</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="comms-ul-rateType">
+        <UnitType>kbps</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="64"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="comms-berType">
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="0.001"/>
+        </ValidRange>
+        <HighAlarm name="comms-ber-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>0.0001</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="comms-ber-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>0.0005</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="comms-freqType">
+        <UnitType>MHz</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="2200" maxInclusive="2300"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="flt-altType">
+        <UnitType>km</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="400" maxInclusive="700"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="flt-velType">
+        <UnitType>km/s</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="7" maxInclusive="8.5"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="flt-healthType">
+        <UnitType>Percent</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="100"/>
+        </ValidRange>
+        <LowAlarm name="flt-health-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>70</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <LowAlarm name="flt-health-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>40</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="flt-kpType">
+        <UnitType>Kp</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="9"/>
+        </ValidRange>
+        <HighAlarm name="flt-kp-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>5</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="flt-kp-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>7</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+      <FloatType name="sci-bay-tempType">
+        <UnitType>Cel</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="-20" maxInclusive="50"/>
+        </ValidRange>
+        <HighAlarm name="sci-bay-temp-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>35</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="sci-bay-temp-warning-low" level="warning">
+          <StaticAlarmCondition type="Low">
+            <Value>-5</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+        <HighAlarm name="sci-bay-temp-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>45</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <LowAlarm name="sci-bay-temp-critical-low" level="critical">
+          <StaticAlarmCondition type="Low">
+            <Value>-15</Value>
+          </StaticAlarmCondition>
+        </LowAlarm>
+      </FloatType>
+      <FloatType name="sci-cam-currentType">
+        <UnitType>A</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="4"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="sci-data-rateType">
+        <UnitType>Mbps</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="150"/>
+        </ValidRange>
+      </FloatType>
+      <FloatType name="sci-nadir-errorType">
+        <UnitType>arcsec</UnitType>
+        <ValidRange>
+          <ValidRangeSet minInclusive="0" maxInclusive="60"/>
+        </ValidRange>
+        <HighAlarm name="sci-nadir-error-warning-high" level="warning">
+          <StaticAlarmCondition type="High">
+            <Value>30</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+        <HighAlarm name="sci-nadir-error-critical-high" level="critical">
+          <StaticAlarmCondition type="High">
+            <Value>45</Value>
+          </StaticAlarmCondition>
+        </HighAlarm>
+      </FloatType>
+    </ParameterTypeSet>
+    <ParameterSet>
+      <Parameter name="gnc-roll" description="ROLL ANGLE">
+        <ParameterTypeRef>gnc-rollType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-pitch" description="PITCH ANGLE">
+        <ParameterTypeRef>gnc-pitchType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-yaw" description="YAW ANGLE">
+        <ParameterTypeRef>gnc-yawType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rate-x" description="BODY RATE X">
+        <ParameterTypeRef>gnc-rate-xType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rw1-speed" description="RW-1 WHEEL SPEED">
+        <ParameterTypeRef>gnc-rw1-speedType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rw2-speed" description="RW-2 WHEEL SPEED">
+        <ParameterTypeRef>gnc-rw2-speedType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rw3-speed" description="RW-3 WHEEL SPEED">
+        <ParameterTypeRef>gnc-rw3-speedType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rw4-speed" description="RW-4 WHEEL SPEED">
+        <ParameterTypeRef>gnc-rw4-speedType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-rw2-current" description="RW-2 MOTOR CURRENT">
+        <ParameterTypeRef>gnc-rw2-currentType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="gnc-st1-lock" description="ST-1 LOCK">
+        <ParameterTypeRef>gnc-st1-lockType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-bus-v" description="BUS VOLTAGE">
+        <ParameterTypeRef>eps-bus-vType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-soc" description="BATTERY SoC">
+        <ParameterTypeRef>eps-socType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-load-i" description="TOTAL LOAD CURRENT">
+        <ParameterTypeRef>eps-load-iType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-net-p" description="NET POWER">
+        <ParameterTypeRef>eps-net-pType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-sa-cur-p" description="SA-PORT CURRENT">
+        <ParameterTypeRef>eps-sa-cur-pType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-sa-cur-s" description="SA-STARBOARD CURRENT">
+        <ParameterTypeRef>eps-sa-cur-sType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-batt-t" description="BATT CELL-1 TEMP">
+        <ParameterTypeRef>eps-batt-tType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="eps-batt-t2" description="BATT CELL-2 TEMP">
+        <ParameterTypeRef>eps-batt-t2Type</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="ttc-rx" description="RX SIGNAL">
+        <ParameterTypeRef>ttc-rxType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="ttc-snr" description="DOWNLINK SNR">
+        <ParameterTypeRef>ttc-snrType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="ttc-dl-rate" description="DOWNLINK RATE">
+        <ParameterTypeRef>ttc-dl-rateType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="ttc-lock" description="CARRIER LOCK">
+        <ParameterTypeRef>ttc-lockType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="ttc-doppler" description="DOPPLER SHIFT">
+        <ParameterTypeRef>ttc-dopplerType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="comms-tx" description="TX POWER">
+        <ParameterTypeRef>comms-txType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="comms-ul-rate" description="UPLINK RATE">
+        <ParameterTypeRef>comms-ul-rateType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="comms-ber" description="BIT ERROR RATE">
+        <ParameterTypeRef>comms-berType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="comms-freq" description="DOWNLINK FREQ">
+        <ParameterTypeRef>comms-freqType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="flt-alt" description="ALTITUDE">
+        <ParameterTypeRef>flt-altType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="flt-vel" description="ORBITAL VELOCITY">
+        <ParameterTypeRef>flt-velType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="flt-health" description="GLOBAL HEALTH">
+        <ParameterTypeRef>flt-healthType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="flt-kp" description="K-INDEX">
+        <ParameterTypeRef>flt-kpType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="sci-bay-temp" description="PAYLOAD BAY TEMP">
+        <ParameterTypeRef>sci-bay-tempType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="sci-cam-current" description="CAMERA HARNESS CURRENT">
+        <ParameterTypeRef>sci-cam-currentType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="sci-data-rate" description="PAYLOAD DATA RATE">
+        <ParameterTypeRef>sci-data-rateType</ParameterTypeRef>
+      </Parameter>
+      <Parameter name="sci-nadir-error" description="POINTING ERROR (NADIR)">
+        <ParameterTypeRef>sci-nadir-errorType</ParameterTypeRef>
+      </Parameter>
+    </ParameterSet>
+  </TelemetryMetaData>
+</SpaceSystem>

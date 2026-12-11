@@ -65,8 +65,11 @@ beforeEach(() => {
   // Both per-case budgets (the D-04 mint limiter AND the legacy express
   // authRateLimit) are file-global while every request here shares the
   // loopback IP — wipe them so each case starts from a clean slate.
+  // SEC audit #2: the per-operatorId failure-backoff map is file-global too;
+  // reset it so backoff delays recorded by one case cannot leak into the next.
   t.tokenMintRateLimiter.clear();
   t.resetAuthRateLimitForTest();
+  t.resetAuthFailureBackoffForTest();
 });
 
 const BOOT = { registrationSecret: 'test-bootstrap-secret' };
@@ -82,9 +85,14 @@ describe('D-03 bootstrap (shared secret, unregistered names)', () => {
   });
 
   it('rejects privileged requests with no secret when nothing is configured — fail closed untouched', async () => {
+    // SEC audit #1: the refusal body is generic — it must not reveal that the
+    // server lacks a registration secret (that detail stays in the server log).
+    // NOTE: this suite runs with TOKEN_REGISTRATION_SECRET set, so this case
+    // actually exercises the invalid-registration-secret branch; the
+    // not-configured branch shares the same generic body by construction.
     const { status, json } = await post('/api/auth/token', { operatorId: 'OP-NOAUTH', role: 'instructor' });
     expect(status).toBe(403);
-    expect(String(json.error)).toMatch(/registrationSecret|not configured/i);
+    expect(json).toEqual({ error: 'Invalid credentials' });
   });
 });
 
@@ -139,24 +147,27 @@ describe('D-03 register → per-identity credential', () => {
     // Control 1 - a wrong credential is refused. This was the ONLY 403 this
     // test used to assert, and it is produced by the CREDENTIAL check, which
     // sits ABOVE the role comparison: it never reached the branch the test is
-    // named for.
+    // named for. SEC audit #1: the body is generic now, so the control asserts
+    // only the refusal shape; the role-branch proof is Control 2 below.
     const wrongCred = await post('/api/auth/token', {
       operatorId: 'OP-CRED-ROLE', role: 'observer', credential: 'irrelevant',
     });
     expect(wrongCred.status).toBe(403);
-    expect(String(wrongCred.json.error)).toMatch(/credential/i);
+    expect(wrongCred.json).toEqual({ error: 'Invalid credentials' });
 
     // Control 2 - the branch this test is NAMED for. Holding the REAL, correct
     // credential for an identity registered as `instructor`, the holder must not
     // be able to re-mint itself into a DIFFERENT privileged role. Only the
     // server's role-mismatch guard (entry.role !== requestedRole) can turn this
     // into a 403; with that guard removed this mint answers 200 with
-    // role: 'observer' and a working token.
+    // role: 'observer' and a working token. (SEC audit #1: the 403 body no
+    // longer names the roles — the status + the passing own-role control below
+    // are what pin this branch now.)
     const mint = await post('/api/auth/token', {
       operatorId: 'OP-CRED-ROLE', role: 'observer', credential,
     });
     expect(mint.status).toBe(403);
-    expect(String(mint.json.error)).toMatch(/registered as instructor, not observer/i);
+    expect(mint.json).toEqual({ error: 'Invalid credentials' });
     expect(mint.json.token).toBeUndefined();
 
     // The refusal is ROLE-specific, not credential-specific: the same holder
@@ -224,7 +235,7 @@ describe('D-03 rotation + revocation', () => {
     expect(revoke.json.operatorIdRevoked).toBe(true);
     const mint = await post('/api/auth/token', { operatorId: 'OP-ROT', role: 'instructor', credential });
     expect(mint.status).toBe(403);
-    expect(String(mint.json.error)).toMatch(/revoked/i);
+    expect(mint.json).toEqual({ error: 'Invalid credentials' });
   });
 
   it('revocation requires an instructor token', async () => {
@@ -264,7 +275,7 @@ describe('D-03 rotation + revocation', () => {
       operatorId: 'OP-UNREVOKE', role: 'instructor', credential: String(rotate.json.credential),
     });
     expect(afterRotate.status).toBe(403);
-    expect(String(afterRotate.json.error)).toMatch(/revoked/i);
+    expect(afterRotate.json).toEqual({ error: 'Invalid credentials' });
   });
 });
 
@@ -307,5 +318,100 @@ describe('D-04 per-IP mint budget', () => {
     __test__.resetAuthRateLimitForTest(); __test__.resetGlobalRateLimitForTest();
     const ok = await post('/api/auth/token', { role: 'trainee', operatorId: 'OP-AFTER-JUNK' });
     expect(ok.status).toBe(200);
+  });
+});
+
+// ─── SEC audit #1+#2: generic 403 + per-operatorId backoff ───────────────────
+//
+// #1: every privileged-mint refusal must be indistinguishable on the wire —
+// same status, byte-identical body — whether the identity is unknown,
+// revoked, minted at the wrong role, or carrying a bad credential/secret.
+// #2: repeated failures against one operatorId must slow down exponentially
+// (100ms × 2^(n-1), capped at 5s), and a successful mint resets that id.
+describe('SEC audit: generic privileged-mint refusal + failure backoff', () => {
+  async function registerInstructor(operatorId: string): Promise<string> {
+    const reg = await post(
+      '/api/auth/register',
+      { operatorId, role: 'instructor' },
+      { 'x-registration-secret': 'test-bootstrap-secret' },
+    );
+    expect(reg.status).toBe(201);
+    return String(reg.json.credential);
+  }
+
+  const GENERIC_403 = { error: 'Invalid credentials' };
+
+  it('answers byte-identical 403s across unknown / revoked / wrong-role / bad-secret / bad-credential', async () => {
+    const cred = await registerInstructor('OP-SEC-GEN');
+    const revokedCred = await registerInstructor('OP-SEC-REVOKED');
+    const admin = await post('/api/auth/token', { operatorId: 'OP-SEC-REVOKED', role: 'instructor', credential: revokedCred });
+    expect(admin.status).toBe(200);
+    const revoke = await post('/api/auth/revoke', { operatorId: 'OP-SEC-REVOKED' }, bearer(admin.json.token));
+    expect(revoke.status).toBe(200);
+
+    const attempts: Array<[string, unknown]> = [
+      // bad-credential: known id, wrong credential
+      ['bad-credential', { operatorId: 'OP-SEC-GEN', role: 'instructor', credential: 'cred-' + '0'.repeat(40) }],
+      // role-mismatch: correct credential, different privileged role
+      ['role-mismatch', { operatorId: 'OP-SEC-GEN', role: 'observer', credential: cred }],
+      // revoked: correct credential for a revoked identity
+      ['revoked', { operatorId: 'OP-SEC-REVOKED', role: 'instructor', credential: revokedCred }],
+      // invalid-registration-secret: unregistered id, wrong bootstrap secret
+      ['bad-secret', { operatorId: 'OP-SEC-UNKNOWN', role: 'instructor', registrationSecret: 'wrong-secret' }],
+      // unregistered id, no secret at all
+      ['no-secret', { operatorId: 'OP-SEC-UNKNOWN-2', role: 'observer' }],
+    ];
+
+    const bodies: string[] = [];
+    for (const [label, body] of attempts) {
+      const res = await post('/api/auth/token', body);
+      expect(res.status, label).toBe(403);
+      expect(res.json, label).toEqual(GENERIC_403);
+      expect(res.json.token, label).toBeUndefined();
+      bodies.push(JSON.stringify(res.json));
+    }
+    // Byte-identity across every refusal reason — no enumeration oracle.
+    expect(new Set(bodies).size).toBe(1);
+  });
+
+  it('backs off exponentially per operatorId, and a success clears the id', async () => {
+    const cred = await registerInstructor('OP-SEC-BACKOFF');
+    const bad = { operatorId: 'OP-SEC-BACKOFF', role: 'instructor', credential: 'cred-' + 'f'.repeat(40) };
+
+    // Two failures: 100ms then 200ms delays are applied server-side.
+    const t0 = Date.now();
+    const f1 = await post('/api/auth/token', bad);
+    const t1 = Date.now();
+    expect(f1.status).toBe(403);
+    expect(f1.json).toEqual(GENERIC_403);
+    expect(t1 - t0).toBeGreaterThanOrEqual(90); // first failure: ~100ms backoff
+
+    const t2 = Date.now();
+    const f2 = await post('/api/auth/token', bad);
+    const t3 = Date.now();
+    expect(f2.status).toBe(403);
+    expect(t3 - t2).toBeGreaterThanOrEqual(180); // second failure: ~200ms backoff
+
+    // A different id is unaffected — backoff is per-operatorId, not per-IP: its
+    // first failure pays only the BASE delay (~100ms), not OP-SEC-BACKOFF's
+    // escalated ~200ms+ accumulated delay.
+    const tOther0 = Date.now();
+    const other = await post('/api/auth/token', { operatorId: 'OP-SEC-OTHER', role: 'instructor', registrationSecret: 'wrong' });
+    const tOther1 = Date.now();
+    expect(other.status).toBe(403);
+    expect(tOther1 - tOther0).toBeGreaterThanOrEqual(90);
+    expect(tOther1 - tOther0).toBeLessThan(180); // base delay only — no escalation carried over
+
+    // Success clears the recorded failures for the id.
+    const good = await post('/api/auth/token', { operatorId: 'OP-SEC-BACKOFF', role: 'instructor', credential: cred });
+    expect(good.status).toBe(200);
+
+    // The next failure starts again at the base delay (proves the clear).
+    const t4 = Date.now();
+    const f3 = await post('/api/auth/token', bad);
+    const t5 = Date.now();
+    expect(f3.status).toBe(403);
+    expect(t5 - t4).toBeLessThan(180); // back to ~100ms, not the escalated ~400ms
+    expect(t5 - t4).toBeGreaterThanOrEqual(90);
   });
 });

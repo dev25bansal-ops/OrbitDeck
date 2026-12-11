@@ -6,6 +6,6 @@
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
     "react/set-state-in-effect": "off",
     "react/purity": "off",
-    "react-hooks/exhaustive-deps": "off"
+    "react-hooks/exhaustive-deps": "warn"
   }
 }

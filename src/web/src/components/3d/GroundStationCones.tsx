@@ -14,8 +14,8 @@ import type { ResolvedQuality } from './qualityTiers';
 // Pure maths, zero React; code moved verbatim.
 import {
   DEFAULT_CONE_ALTITUDE_KM,
-  footprintConeRadiusUnits,
   latLonToSceneVec3,
+  minElevationCentralAngleRad,
 } from './groundStationConeGeometry';
 // W59 CORRECTION: the four geometry symbols were also re-exported here so
 // `GroundStationBeams.tsx` and `tests/unit/groundStationCones.test.ts` could
@@ -25,14 +25,27 @@ import {
 /**
  * C05 — Ground-station footprint cones on the 3D globe.
  *
- * Renders one translucent disc ("footprint cone" base — the zero-elevation
- * visibility circle projected onto the globe surface) per station in the
- * static M05a registry (src/web/data/groundStations.ts). Discs are sized by
- * horizon geometry: the Earth central angle of the horizon for a circular
- * orbit at the twin's current altitude,
+ * Renders one translucent spherical-cap patch ("footprint cone" base — the
+ * station's minimum-elevation visibility circle projected onto the globe
+ * surface) per station in the static M05a registry
+ * (src/web/data/groundStations.ts). Each cap is sized from altitude +
+ * min-elevation geometry:
  *
- *     psi = acos(Re / (Re + h))            [radians]
- *     footprint arc on the scene globe    = psi * SCENE_EARTH_RADIUS
+ *     sinEl = (rs·cos(psi) − Re) / rho,
+ *     rho²  = rs² + Re² − 2·rs·Re·cos(psi)     (rs = Re + h)
+ *
+ * solved for the Earth central angle psi at the station's
+ * `minElevationDeg` (see `minElevationCentralAngleRad` in
+ * groundStationConeGeometry.ts; the forward
+ * form of this law is `orbitalGeometry.lookAngles`,
+ * src/utils/orbitalGeometry.ts:70). The cap geometry is a
+ * `SphereGeometry(R·1.002, w, h, 0, 2π, 0, psi)` slice (three.js orders its
+ * parameters azimuth `phi*` then polar `theta*`, so the polar extent lands in
+ * `parameters.thetaLength`) whose +Y pole is
+ * oriented onto the station's radial normal, centred at the globe centre,
+ * so the patch hugs the sphere instead of floating at the limb the way the
+ * previous flat tangent `CircleGeometry` did (its rim sat
+ * ≈ R(1/cos(psi) − 1) ≈ 2.7 units above the surface at 550 km).
  *
  * Honesty note: when the twin state carries no altitude the component falls
  * back to DEFAULT_CONE_ALTITUDE_KM (550 km, a typical LEO) and the sizing is
@@ -43,13 +56,13 @@ import {
  * low (<= 0.25) so the globe texture stays readable underneath.
  *
  * Performance contract:
- *  - All positions/quaternions and the shared disc geometry are built in
+ *  - All positions/quaternions and the shared cap geometry are built in
  *    useMemo; there is NO useFrame here at all — the footprints are static
  *    per (station set, altitude, tier).
  *  - The shared geometry is disposed on unmount / rebuild; per-mesh
  *    materials are JSX-owned and released by R3F automatically.
  *  - Quality tier 0 ("safe") skips the layer entirely; tier 1 ("reduced")
- *    halves the disc segment count.
+ *    halves the cap segment count.
  *  - Zero new npm dependencies.
  */
 
@@ -60,9 +73,9 @@ import {
 /** Precomputed per-station placement data (built once per altitude change). */
 interface ConePlacement {
   station: GroundStation;
-  /** Surface position, lifted slightly off the globe to avoid z-fighting. */
+  /** Cap pole surface point (the station, lifted slightly off the globe); the orientation source for the mesh quaternion. */
   position: [number, number, number];
-  /** Quaternion orienting +Y (CircleGeometry's normal) along the surface normal. */
+  /** Quaternion orienting +Y (the sphere-cap pole axis) along the surface normal. */
   quaternion: [number, number, number, number];
   isDsn: boolean;
 }
@@ -71,7 +84,7 @@ function buildPlacements(radius: number): ConePlacement[] {
   const surfaceR = radius * 1.002; // slight lift above the textured sphere
   return GROUND_STATIONS.map((station) => {
     const pos = latLonToSceneVec3(station.latDeg, station.lonDeg, surfaceR);
-    // Rotate the disc's +Y normal onto the radial surface normal.
+    // Rotate the cap's +Y pole onto the radial surface normal.
     const q = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 1, 0),
       pos.clone().normalize(),
@@ -116,63 +129,91 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
   const tier0 = quality?.tier === 0;
 
   const segments = quality?.tier === 1 ? 24 : 48;
+  // Height segments for the cap's polar sweep: a few rings are enough for a
+  // translucent surface patch (the cap follows the sphere exactly at the rim;
+  // interior rings only soften shading, and the material is basic/unlit).
+  const polarSegments = Math.max(2, Math.round(segments / 8));
   // Honesty: no altitude in the twin state -> documented static default.
   const altKm =
     typeof altitudeKm === 'number' && Number.isFinite(altitudeKm) && altitudeKm > 0
       ? altitudeKm
       : DEFAULT_CONE_ALTITUDE_KM;
 
-  const coneRadius = useMemo(
-    () => footprintConeRadiusUnits(altKm),
-    [altKm],
-  );
+  // Real visibility footprint per station: the central angle at which a
+  // satellite at `altKm` sits at that station's `minElevationDeg`. Every
+  // station in the current registry uses 5°, but the per-station value is
+  // honoured so a future station with a different mask draws its own cap;
+  // stations sharing (altKm, minElevationDeg) share one geometry (see below).
+  const stationHalfAngles = useMemo(() => {
+    const byMinElevation = new Map<number, number>();
+    for (const station of GROUND_STATIONS) {
+      if (!byMinElevation.has(station.minElevationDeg)) {
+        byMinElevation.set(
+          station.minElevationDeg,
+          minElevationCentralAngleRad(altKm, station.minElevationDeg),
+        );
+      }
+    }
+    return byMinElevation;
+  }, [altKm]);
 
   const placements = useMemo(() => buildPlacements(SCENE_EARTH_RADIUS), []);
 
-  // TODO(spherical-cap footprints): the discs are FLAT CircleGeometry tangent
-  // at each station (positions lifted to 1.002R, normals radial). At the
-  // 550 km default the footprint arc is psi*R ≈ 0.40*36 ≈ 14.5 scene units on
-  // a 36-unit globe, so the flat disc's rim floats ≈ R(1/cos(psi) − 1) ≈ 2.7
-  // units above the surface — visibly hovering at the limb. The correct
-  // geometry is a spherical cap: a SphereGeometry(R*1.002, w, h, 0, 2π, 0, psi)
-  // slice whose +Y pole is oriented onto the station's radial normal (the
-  // quaternion `buildPlacements` already computes), centred at the globe
-  // centre rather than at the surface point. Deferred deliberately (audit
-  // item 9): it changes the shared-geometry contract this file's tests pin
-  // (CircleGeometry radius/segments/vertex layout) AND the placement frame
-  // (mesh position moves from the surface point to the globe centre), so it
-  // needs its own geometry-builder change in groundStationConeGeometry.ts +
-  // GroundStationCones.test.tsx updates in one pass — not a drive-by.
-  // One shared disc geometry for every station; disposed on unmount/rebuild.
-  // null at tier 0 — the layer is skipped, but the hook still runs (order).
-  const discGeometry = useMemo(
-    () => (tier0 ? null : new THREE.CircleGeometry(coneRadius, segments)),
-    [coneRadius, segments, tier0],
+  // Spherical-cap footprints: one shared SphereGeometry slice per distinct
+  // (min-elevation) value, centred at the globe centre with its +Y pole
+  // rotated onto each station's radial normal by `buildPlacements`'s
+  // quaternion. The mesh sits AT the globe centre (position [0,0,0]): the
+  // slice is drawn on a sphere of the lifted radius around the origin, so
+  // the quaternion alone places the pole over the station — placing the mesh
+  // at the surface point as well would double-offset the cap and halve the
+  // rim's central angle (the pole offset is NOT orthogonal to the slice
+  // radius except at theta=0).
+  const capGeometries = useMemo(() => {
+    if (tier0) return null;
+    const map = new Map<number, THREE.SphereGeometry>();
+    for (const [minElevationDeg, halfAngle] of stationHalfAngles) {
+      map.set(
+        minElevationDeg,
+        new THREE.SphereGeometry(
+          SCENE_EARTH_RADIUS * 1.002,
+          segments,
+          polarSegments,
+          0,
+          Math.PI * 2,
+          0,
+          Math.max(0, halfAngle),
+        ),
+      );
+    }
+    return map;
+  }, [stationHalfAngles, segments, polarSegments, tier0]);
+  useEffect(
+    () => () => capGeometries?.forEach((g) => g.dispose()),
+    [capGeometries],
   );
-  useEffect(() => () => discGeometry?.dispose(), [discGeometry]);
 
-  // Guard AFTER the hooks (see CRASH FIX note above); the `!discGeometry`
-  // half keeps TS narrowing `geometry={discGeometry}` non-null below.
-  if (tier0 || !discGeometry) return null;
+  // Guard AFTER the hooks (see CRASH FIX note above); the `!capGeometries`
+  // half keeps TS narrowing `geometry={...}` non-null below.
+  if (tier0 || !capGeometries) return null;
 
   // LOCAL frame: the caller wraps this component in a group placed at
   // EARTH_GROUP_POSITION and synced to the Earth's live orientation, so
-  // the footprint discs ride the rotating globe (they are geographic
+  // the footprint caps ride the rotating globe (they are geographic
   // features — they must spin with the geography, not sit inertially
   // fixed while the Earth turns under them). GroundStationBeams shares
   // this exact wrapper (audit 4.2).
   //
   // Audit 2.1(f) — z-fight tuning during tier transitions:
-  //  * renderOrder = DISC_RENDER_ORDER (1) lifts the discs above every
+  //  * renderOrder = DISC_RENDER_ORDER (1) lifts the caps above every
   //    transparent surface with the default order 0 — during a tier switch
-  //    the 24-segment discs and the cloud-sphere remnant (scale 1.008,
+  //    the 24-segment caps and the cloud-sphere remnant (scale 1.008,
   //    depthWrite off) sit close enough in depth that three's distance-sorted
   //    transparent pass flips between them frame to frame. An explicit order
   //    makes the composite deterministic (CommandEchoLayer's rings use 10).
   //  * depthTest stays TRUE (stated explicitly here so it is a reviewed
-  //    decision, not an accident): the discs must still be occluded by the
+  //    decision, not an accident): the caps must still be occluded by the
   //    opaque globe — depthTest=false would paint far-side cones straight
-  //    through the planet. depthWrite stays false (nothing the disc draws
+  //    through the planet. depthWrite stays false (nothing the cap draws
   //    should hide later transparent layers).
   // The existing disposal effect and the frame-free contract are untouched.
   return (
@@ -180,9 +221,9 @@ export const GroundStationCones: React.FC<GroundStationConesProps> = ({
       {placements.map((p) => (
         <mesh
           key={p.station.id}
-          position={p.position}
+          position={[0, 0, 0]}
           quaternion={p.quaternion}
-          geometry={discGeometry}
+          geometry={capGeometries.get(p.station.minElevationDeg)!}
           renderOrder={DISC_RENDER_ORDER}
         >
           <meshBasicMaterial

@@ -25,6 +25,7 @@ import { parse } from 'yaml';
 import {
   getActiveFaultSelection,
   getActiveProfile,
+  getActiveSpacecraftModel,
   getChannel,
   setActiveProfile,
 } from '../../src/data/channelResolver';
@@ -35,6 +36,8 @@ import {
   type LoadProfileOptions,
 } from '../../src/data/profileLoader';
 import { compileSpacecraftProfile } from '../../src/data/spacecraftProfile';
+import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
+import { twinStore } from '../../src/state/twinStore';
 
 /** A unique channel id that exists ONLY in this fixture, never in the catalog. */
 const CUSTOM_CHANNEL_ID = 'g1-wiring-test-channel';
@@ -347,5 +350,98 @@ describe('G1 wiring (d) — a successful default fetch activates it', () => {
       expect(result.problems, JSON.stringify(result.problems)).toEqual([]);
       expect(result.profile).not.toBeNull();
     }
+  });
+});
+
+// ── spacecraft block: boot-settle into the twin (G1 vertical slice) ───────────
+
+const FLEET0 = SPACECRAFT_MODELS[0]!;
+const FLEET1 = SPACECRAFT_MODELS[1]!;
+
+/** A profile carrying a `spacecraft:` block whose vehicle differs from the
+ *  bundled default, so a boot-settle swap is observable. */
+const SPACECRAFT_PROFILE_YAML = `
+schemaVersion: 1
+id: g1-wiring-spacecraft
+name: G1 Wiring Spacecraft Test
+channels:
+  - id: g1-wiring-sc-channel
+    title: SPACECRAFT TEST
+    unit: ""
+    range: { min: 0, max: 10 }
+spacecraft:
+  id: g1-wiring-vehicle
+  name: G1 Wiring Vehicle
+  category: 16U CubeSat
+  busType: Pixxel Firefly Class
+  massKg: 12
+  orbitAltitudeKm: 510
+  inclinationDeg: 97.4
+  primaryMission: Wiring test
+  payloadType: Test payload
+  tleLine1: "${FLEET1.tleLine1}"
+  tleLine2: "${FLEET1.tleLine2}"
+`;
+
+function compileSpacecraftProfileFixture() {
+  const result = compileSpacecraftProfile(parse(SPACECRAFT_PROFILE_YAML));
+  expect(result.problems, JSON.stringify(result.problems)).toEqual([]);
+  expect(result.profile).not.toBeNull();
+  return result.profile!;
+}
+
+describe('G1 wiring — the spacecraft block (boot-settle, not a live override)', () => {
+  it('after activation, getActiveSpacecraftModel() returns the profile model', () => {
+    setActiveProfile(compileSpacecraftProfileFixture());
+    const model = getActiveSpacecraftModel();
+    expect(model?.id).toBe('g1-wiring-vehicle');
+    expect(model?.orbitAltitudeKm).toBe(510);
+    expect(model?.tleLine1).toBe(FLEET1.tleLine1);
+  });
+
+  it('with no profile (or a profile without the block) it returns null', () => {
+    expect(getActiveSpacecraftModel()).toBeNull();
+    const noBlock = compileSpacecraftProfile(parse(DEFAULT_PROFILE_YAML));
+    expect(noBlock.profile).not.toBeNull();
+    setActiveProfile(noBlock.profile);
+    expect(getActiveSpacecraftModel()).toBeNull();
+  });
+
+  it('a failed load leaves no model — the resolver reads null', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { impl } = mockFetch({});
+    const result = await loadSpacecraftProfile({ ...BASE, fetchImpl: impl, search: '' });
+    expect(result.profile).toBeNull();
+    expect(getActiveProfile()).toBeNull();
+    expect(getActiveSpacecraftModel()).toBeNull();
+  });
+
+  it('setActiveProfile with a model switches the store snapshot vehicle', () => {
+    // The store is a singleton whose manual-pick flag is sticky across this
+    // file, so this test must run BEFORE any manual pick below — and the
+    // settle is synchronous on the main-thread transport (jsdom), so no
+    // ticker/timer is needed to observe it. The "before" vehicle is whatever
+    // fleet craft the earlier test in this block already settled onto (the
+    // accessor test above activates the same fixture); what matters is that
+    // activation drives the snapshot onto the profile model.
+    const before = twinStore.getSnapshot().state.spacecraftModel.id;
+    expect([FLEET0.id, FLEET1.id, 'g1-wiring-vehicle']).toContain(before);
+    setActiveProfile(compileSpacecraftProfileFixture());
+    expect(twinStore.getSnapshot().state.spacecraftModel.id).toBe('g1-wiring-vehicle');
+  });
+
+  it('a manual pick afterwards is NOT overridden by a later profile change (boot-only pin)', () => {
+    const profile = compileSpacecraftProfileFixture();
+    // The operator picks a vehicle themselves (the header path).
+    twinStore.handleSelectSpacecraft(FLEET1);
+    expect(twinStore.getSnapshot().state.spacecraftModel.id).toBe(FLEET1.id);
+    // A later profile activation — even one carrying a different model —
+    // must not swap the vehicle under them.
+    setActiveProfile(profile);
+    expect(getActiveSpacecraftModel()?.id).toBe('g1-wiring-vehicle');
+    expect(
+      twinStore.getSnapshot().state.spacecraftModel.id,
+      'boot-settle must never override a manual pick',
+    ).toBe(FLEET1.id);
   });
 });

@@ -297,7 +297,21 @@ export class MLAnomalyDetectorService {
     // evaluators are treated as live models so tests exercise the ONNX decision path.
     for (const sub of subsystems) {
       const cfg = this.metadata[sub] || {};
-      const modelUrl = `/models/onnx/${fileFor[sub]}`;
+      // Subpath-portable (vite `base: './'`): build the URL against the
+      // DOCUMENT base and hand the worker the root-absolute pathname.
+      // `${BASE_URL}models/onnx/...` ('./models/onnx/...' in production)
+      // would resolve against the WORKER SCRIPT's URL
+      // (dist/assets/mlInference.worker-*.js — Vite emits worker chunks
+      // under assets/), fetching /assets/models/onnx/... → 404 → silent
+      // z-score fallback in every production deployment. Resolving here,
+      // against document.baseURI, yields '/models/onnx/...' at the root
+      // and '/demo/models/onnx/...' (or deeper) under a subpath mount —
+      // all accepted by the worker trust gate
+      // (mlWorkerProtocol.MODEL_URL_PATTERN).
+      const modelUrl = new URL(
+        `${import.meta.env.BASE_URL}models/onnx/${fileFor[sub]}`,
+        document.baseURI,
+      ).pathname;
       this.modelUrls.set(sub, modelUrl);
       const hasTestEvaluator = this.testEvaluators.has(sub);
       const loaded = hasTestEvaluator;

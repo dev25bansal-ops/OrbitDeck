@@ -11,7 +11,10 @@
  *     section declared in the manifest but never compiled renders an empty pane
  *     — that is the silent-drift defect this pins.
  *  2. Every section carries at least one evidence path, and that path is
- *     repo-relative (a claim with no citation is the other silent defect).
+ *     repo-relative (a claim with no citation is the other silent defect) AND
+ *     exists in the checkout (the shape regex alone passed a COLLABORATION.md
+ *     citation for a file that does not exist — the existence pin below closes
+ *     that shape-only gap).
  *  3. The workspace renders the active section's title and body, and switching
  *     sections swaps the body.
  *  4. The audience switch restricts the rail to that audience's path.
@@ -19,13 +22,16 @@
  *     tables and links — and never injects raw HTML.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { ADOPTION_GROUPS, ADOPTION_SECTIONS, adoptionPathFor } from '../../data/adoption/adoptionRegistry';
 import { getAdoptionMarkdown, compiledSlugs, missingBodies } from './adoptionContent';
 import { Markdown } from './markdown';
 import { parseMarkdown } from './markdownParse';
-import { AdoptionWorkspace } from './AdoptionWorkspace';
+import { AdoptionWorkspace, sectionNavLabel } from './AdoptionWorkspace';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isModalOpen, closeModalId } from '../../state/modalStore';
 
 /** jsdom gives every test the same URL; reset it so a case that navigates
@@ -95,6 +101,34 @@ describe('adoption registry <-> compiled content parity', () => {
         );
       }
     }
+  });
+
+  it('every cited evidence path exists in the repo (falsifiable existence pin)', () => {
+    // THE DEFECT this pins: the shape check above only proves an evidence entry
+    // LOOKS repo-relative. COLLABORATION.md satisfied that regex while no such
+    // file exists anywhere in the checkout — two sections cited it as grounding
+    // evidence (digital-twin-library, contribute-and-support) and nothing went
+    // red. Evidence paths are repo-root-relative by contract (the registry
+    // header: "Repo-relative files this section's claims are grounded in"), so
+    // resolve each against the repo root — five levels up from this file
+    // (adoption → components → src → web → src → repo root) — and require the
+    // file or directory to be there. Directory citations ("src/models/twin",
+    // "tools", trailing-slash library dirs) are covered by the same existsSync.
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..');
+    // Sanity anchor: if the relative climb ever lands somewhere that is not the
+    // repo root, every path below fails together — name that as a harness
+    // error, not as 50 phantom citations.
+    expect(
+      existsSync(resolve(repoRoot, 'src/web/src/data/adoption/content/manifest.json')),
+      'test harness resolved the wrong repo root',
+    ).toBe(true);
+    const missing: string[] = [];
+    for (const s of ADOPTION_SECTIONS) {
+      for (const e of s.evidence) {
+        if (!existsSync(resolve(repoRoot, e))) missing.push(`${s.slug} -> ${e}`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   it('only uses declared group ids', () => {
@@ -285,24 +319,33 @@ describe('AdoptionWorkspace', () => {
     render(<AdoptionWorkspace />);
     const path = adoptionPathFor('universities');
     const target = path[path.length - 1];
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(target.title.slice(0, 18), 'i') }));
+    // The rail groups are collapsible: the last section's group starts closed,
+    // so open it before its button exists in the DOM.
+    const groupTitle = ADOPTION_GROUPS.find((g) => g.id === target.group)?.title;
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(groupTitle ?? '', 'i') }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(sectionNavLabel(target).slice(0, 18), 'i') }));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(target.title);
     expect(document.activeElement).toBe(screen.getByRole('article', { name: 'Guide section' }));
-    expect(screen.getByRole('button', { name: new RegExp(target.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: new RegExp(sectionNavLabel(target).slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
   });
 
   it('restricts the rail to the selected audience', () => {
     render(<AdoptionWorkspace />);
     fireEvent.click(screen.getByRole('button', { name: /mission team/i }));
+    // The rail groups now collapse: expand every group so the per-audience
+    // membership assertions inspect the whole path, not only the open group.
     const rail = screen.getByRole('navigation', { name: /adoption guide sections/i });
+    for (const toggle of Array.from(rail.querySelectorAll('button[aria-expanded="false"]'))) {
+      fireEvent.click(toggle);
+    }
     const buttons = Array.from(rail.querySelectorAll('button')).map((b) => b.textContent ?? '');
     const teamOnly = ADOPTION_SECTIONS.filter((s) => s.audience === 'teams');
     for (const s of teamOnly) {
-      expect(buttons.some((t) => t.includes(s.title))).toBe(true);
+      expect(buttons.some((t) => t.includes(sectionNavLabel(s)))).toBe(true);
     }
     const uniOnly = ADOPTION_SECTIONS.filter((s) => s.audience === 'universities');
     for (const s of uniOnly) {
-      expect(buttons.some((t) => t.includes(s.title))).toBe(false);
+      expect(buttons.some((t) => t.includes(sectionNavLabel(s)))).toBe(false);
     }
   });
 
@@ -368,7 +411,7 @@ describe('AdoptionWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /mission team/i }));
     const firstTeamPath = adoptionPathFor('teams')[0];
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(firstTeamPath.title);
-    expect(screen.getByRole('button', { name: new RegExp(firstTeamPath.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: new RegExp(sectionNavLabel(firstTeamPath).slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
   });
 
   it('shows a limits header with a way back that keeps the previous section highlighted', async () => {
@@ -377,9 +420,148 @@ describe('AdoptionWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /limits register/i }));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Limits register');
     expect(screen.getByRole('button', { name: /back to guide/i }).getAttribute('aria-current')).toBeNull();
-    expect(screen.getByRole('button', { name: new RegExp(first.title.slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: new RegExp(sectionNavLabel(first).slice(0, 18), 'i') }).getAttribute('aria-current')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: /back to guide/i }));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(first.title);
   });
 
+});
+
+describe('AdoptionWorkspace — prev/next wayfinding and collapsible rail', () => {
+  /** Footer buttons share their names with the rail buttons; scope to the wayfinding nav. */
+  const footerButton = (pattern: RegExp) =>
+    within(screen.getByRole('navigation', { name: /section wayfinding/i })).getByRole('button', { name: pattern });
+
+  it('shows Previous/Next footer links to the path neighbours and navigates through them', () => {
+    window.history.replaceState(null, '', '/?view=adopt&section=licensing-costs');
+    render(<AdoptionWorkspace />);
+    const path = adoptionPathFor('universities');
+    const idx = path.findIndex((s) => s.slug === 'licensing-costs');
+    expect(idx).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(path[idx].title);
+
+    const prevBtn = footerButton(new RegExp(sectionNavLabel(path[idx - 1]), 'i'));
+    expect(prevBtn.textContent).toContain('Previous');
+    const nextBtn = footerButton(new RegExp(sectionNavLabel(path[idx + 1]), 'i'));
+    expect(nextBtn.textContent).toContain('Next');
+
+    // Next steps onto the following section by the same selectSlug the rail uses.
+    fireEvent.click(nextBtn);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(path[idx + 1].title);
+    expect(new URLSearchParams(window.location.search).get('section')).toBe(path[idx + 1].slug);
+
+    // …and Previous walks back.
+    fireEvent.click(footerButton(new RegExp(sectionNavLabel(path[idx]), 'i')));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(path[idx].title);
+  });
+
+  it('omits Previous on the first section and Next on the last section of the path', () => {
+    render(<AdoptionWorkspace />);
+    const path = adoptionPathFor('universities');
+    // First section: no way back, Next leads to the second.
+    const nav = screen.getByRole('navigation', { name: /section wayfinding/i });
+    expect(within(nav).queryByRole('button', { name: /previous/i })).toBeNull();
+    fireEvent.click(footerButton(new RegExp(sectionNavLabel(path[1]), 'i')));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(path[1].title);
+
+    // Last section (per-path): Next disappears, Previous remains.
+    const last = path[path.length - 1];
+    const groupTitle = ADOPTION_GROUPS.find((g) => g.id === last.group)?.title;
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(groupTitle ?? '', 'i') }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(sectionNavLabel(last), 'i') }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(last.title);
+    const lastNav = screen.getByRole('navigation', { name: /section wayfinding/i });
+    expect(within(lastNav).queryByRole('button', { name: /next/i })).toBeNull();
+    expect(footerButton(new RegExp(sectionNavLabel(path[path.length - 2]), 'i')).textContent).toContain('Previous');
+  });
+
+  it('derives prev/next from the audience path, not the raw registry order', () => {
+    // A teams-only section never appears on the universities path, so it must
+    // never be offered as a Next/Previous target there.
+    window.history.replaceState(null, '', '/?view=adopt&section=licensing-costs');
+    render(<AdoptionWorkspace />);
+    const uniPath = adoptionPathFor('universities');
+    const idx = uniPath.findIndex((s) => s.slug === 'licensing-costs');
+    const nextBtn = footerButton(new RegExp(sectionNavLabel(uniPath[idx + 1]), 'i'));
+    expect(nextBtn.textContent).toContain(sectionNavLabel(uniPath[idx + 1]));
+    const teamsOnly = ADOPTION_SECTIONS.filter((s) => s.audience === 'teams');
+    for (const s of teamsOnly) {
+      expect(nextBtn.textContent).not.toContain(sectionNavLabel(s));
+    }
+  });
+
+  it('defaults only the active section’s rail group open, with aria-expanded on every group toggle', () => {
+    render(<AdoptionWorkspace />);
+    // Default mount = first universities-path section (builder-one-pager, group "start").
+    const rail = screen.getByRole('navigation', { name: /adoption guide sections/i });
+    const toggles = Array.from(rail.querySelectorAll('button[aria-expanded]'));
+    expect(toggles.length).toBeGreaterThan(0);
+    const openLabels = toggles.filter((b) => b.getAttribute('aria-expanded') === 'true').map((b) => b.textContent ?? '');
+    expect(openLabels).toEqual([expect.stringContaining('Start here')]);
+    // WCAG 2.5.8 (Target Size Minimum, AA): every group toggle clears the 24px
+    // floor. jsdom applies no stylesheet (tests/setup.ts imports no CSS and
+    // has no layout), so the class pin is the in-suite evidence; Tailwind v4
+    // resolves min-h-8 to min-height:2rem = 32px in the built CSS.
+    for (const toggle of toggles) {
+      expect(toggle.className).toContain('min-h-8');
+    }
+    // The active section's button is rendered (its group is open) and current.
+    const firstBtn = screen.getByRole('button', { name: new RegExp(sectionNavLabel(adoptionPathFor('universities')[0]), 'i') });
+    expect(firstBtn.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('collapses and reopens a rail group through its toggle, hiding its section buttons', () => {
+    render(<AdoptionWorkspace />);
+    const first = adoptionPathFor('universities')[0];
+    const startHere = screen.getByRole('button', { name: /start here/i });
+    expect(startHere.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(startHere); // collapse the active group itself
+    expect(startHere.getAttribute('aria-expanded')).toBe('false');
+    // Its section buttons leave the DOM, so nothing in the rail is current…
+    expect(screen.queryByRole('button', { name: new RegExp(sectionNavLabel(first), 'i') })).toBeNull();
+
+    fireEvent.click(startHere); // reopen
+    expect(startHere.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: new RegExp(sectionNavLabel(first), 'i') }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('opens the target group when navigating via the footer into another group', () => {
+    // Deep-link to the last universities section of one group such that Next
+    // crosses into the next group, then follow Next and assert that group's
+    // toggle expanded and its button is current.
+    const path = adoptionPathFor('universities');
+    const crossIdx = path.findIndex((s, i) => i + 1 < path.length && path[i + 1].group !== s.group);
+    expect(crossIdx).toBeGreaterThanOrEqual(0);
+    window.history.replaceState(null, '', `/?view=adopt&section=${path[crossIdx].slug}`);
+    render(<AdoptionWorkspace />);
+    const crossTarget = path[crossIdx + 1];
+    fireEvent.click(footerButton(new RegExp(sectionNavLabel(crossTarget), 'i')));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(crossTarget.title);
+    const targetGroupTitle = ADOPTION_GROUPS.find((g) => g.id === crossTarget.group)?.title ?? '';
+    expect(screen.getByRole('button', { name: new RegExp(targetGroupTitle, 'i') }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: new RegExp(sectionNavLabel(crossTarget), 'i') }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('shows short nav labels in the rail while the article heading keeps the full title', () => {
+    window.history.replaceState(null, '', '/?view=adopt&section=curriculum-integration');
+    render(<AdoptionWorkspace />);
+    const section = ADOPTION_SECTIONS.find((s) => s.slug === 'curriculum-integration');
+    expect(section).toBeDefined();
+    // Heading: the full registry title, untouched.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(section?.title);
+    // Rail button: the short label, and it carries the full title as tooltip.
+    const railBtn = screen.getByRole('button', { name: new RegExp(sectionNavLabel(section!), 'i') });
+    expect(railBtn.textContent).toContain(sectionNavLabel(section!));
+    expect(railBtn.textContent).not.toContain(section!.title);
+    expect(railBtn.getAttribute('title')).toBe(section!.title);
+  });
+
+  it('falls back to the full title for sections with no short nav label', () => {
+    render(<AdoptionWorkspace />);
+    const first = adoptionPathFor('universities')[0]; // builder-one-pager — no short label
+    expect(sectionNavLabel(first)).toBe(first.title);
+    expect(screen.getByRole('button', { name: new RegExp(first.title, 'i') })).toBeDefined();
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(first.title);
+  });
 });

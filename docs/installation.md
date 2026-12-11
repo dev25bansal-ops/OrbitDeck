@@ -138,12 +138,15 @@ JWT_SECRET=$(openssl rand -hex 32) \
 TOKEN_REGISTRATION_SECRET=$(openssl rand -hex 32) \
   docker compose up --build
 
-# App:    http://localhost:8080
-# Health: http://localhost:8080/api/health
+# App:    https://localhost:8443   (self-signed dev cert — the browser will warn)
+# Health: https://localhost:8443/api/health
+# Demo only (plaintext — never on a public network):
+#   docker compose --profile demo up   →   http://localhost:8080
 ```
 
-Topology: nginx (port 8080) serves the built SPA and proxies `/api/*` and
-`/socket.io/*` to the Node server. The server is reachable ONLY through that
+Topology: nginx (port 8443, HTTPS) serves the built SPA and proxies `/api/*` and
+`/socket.io/*` to the Node server; plaintext on 8080 exists only under
+`docker compose --profile demo` (the profile-gated `web-demo` service). The server is reachable ONLY through that
 proxy — its `ports:` mapping is commented out in `docker-compose.yml`, so port
 4000 is deliberately NOT published on the host. (An earlier revision of this
 document claimed otherwise; `README.md` and the compose file's own comment were

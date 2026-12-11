@@ -10,8 +10,7 @@
  *     surface or a hand-rolled `od-dialog-backdrop fixed inset-0` root —
  *     EXCEPT the recorded allowlist below (components that own their
  *     dialog semantics themselves: AlarmHistoryModal's self-trapped
- *     standalone dialog, ModalChrome's own shell/error panel, and
- *     RouteErrorBoundary's centred panel).
+ *     standalone dialog and ModalChrome's own shell/error panel).
  *  2. Every migrated body actually renders through <DialogShell> at its
  *     recorded size, and carries no raw dialog chrome of its own.
  *  3. The size tokens map to the exact Tailwind widths the migration
@@ -58,10 +57,6 @@ const ALLOWLIST: ReadonlyArray<{ keySuffix: string; why: string }> = [
     // Same-dir glob key is './ModalChrome.tsx' (no folder prefix).
     keySuffix: 'ModalChrome.tsx',
     why: 'hosts DialogShell itself, ModalErrorPanel, and ToolLoading',
-  },
-  {
-    keySuffix: 'ErrorBoundary/RouteErrorBoundary.tsx',
-    why: 'centres its panel with grid place-items-center (a route-section boundary, not a modal body); its copy/shape are pinned by errorBoundary.test.tsx',
   },
 ];
 

@@ -61,16 +61,16 @@ OrbitDeck's repository is MIT-licensed (`LICENSE:1-3`), so nothing stops you clo
 
 A lecturer plans a graded FDIR course for 25 students. University is ₹2,00,000 per organisation per year (about $2,410 at the planning rate), with `maxNamedSeats: 25`, `orgAarVisibilityDays: 365`, and `apiAccess` plus `auditExport` on top of the baseline (`src/shared/commercial.ts:385-407`). `docs/pricing.md:157-169` records that every self-serve tier sits below the only published comparable — OpenC3 at $33,000/year per program — measured at the company's own planning rate of 83.
 
-Read the price list from a running stack (nginx publishes 8080 and proxies `/api/` to the gateway, `docker-compose.yml:99-106`):
+Read the price list from a running stack (nginx publishes 8443 and proxies `/api/` to the gateway, `docker-compose.yml:110-146`; plaintext 8080 exists only under `--profile demo` — add `-k` for the self-signed cert):
 
 ```
-curl -s http://localhost:8080/api/commercial/plans | head -c 400
+curl -sk https://localhost:8443/api/commercial/plans | head -c 400
 ```
 
 Then create the organisation:
 
 ```
-curl -s -X POST http://localhost:8080/api/commercial/account \
+curl -sk -X POST https://localhost:8443/api/commercial/account \
   -H 'Content-Type: application/json' \
   -d '{"name":"Dept of Aerospace","email":"lead@example.edu","password":"at-least-12-chars"}'
 ```

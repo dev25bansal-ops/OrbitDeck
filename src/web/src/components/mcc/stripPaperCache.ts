@@ -8,6 +8,22 @@
  */
 
 export interface StripPaperInputs {
+  /**
+   * Owning painter ('StripChart' | 'OverlayStripChart'). The two panels share
+   * this cache, and their papers can coincide on every other input (same size,
+   * same 0..100 range, no limits/nominal) while having been painted by
+   * different code — e.g. with different PAD_L gutters. The owner in the key
+   * makes a cross-panel blit impossible by construction instead of relying on
+   * the two PAD_L constants staying equal. Optional so existing literals
+   * (tests) keep type-checking; both production call sites always set it.
+   */
+  owner?: string;
+  /**
+   * Left gutter (PAD_L) the paper was painted with. The grid/labels are offset
+   * by it, so a paper painted at one gutter must never blit into a canvas
+   * expecting another. Optional for the same reason as `owner`.
+   */
+  padL?: number;
   cssW: number;
   cssH: number;
   rangeMax: number;
@@ -43,6 +59,12 @@ const paperSlots = new Map<string, HTMLCanvasElement>();
 
 export function stripPaperCacheKey(i: StripPaperInputs): string {
   return [
+    // Owner + gutter FIRST: a paper belongs to exactly one painter at exactly
+    // one PAD_L. Everything below is painted pixels; these two decide WHOSE
+    // pixels they are, so a cross-panel collision is impossible by construction
+    // even if every painted input coincides.
+    i.owner ?? '',
+    i.padL ?? '',
     Math.round(i.cssW),
     Math.round(i.cssH),
     i.rangeMax,

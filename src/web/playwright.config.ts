@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 // The unmocked-API guard in tests/e2e/_fixtures.ts is ON by default, so an e2e spec
 // that reaches an API route nothing mocks fails instead of logging a silent ECONNREFUSED.
 // Set E2E_STRICT_UNMOCKED=0 to downgrade it to a warning while authoring a new spec.
-process.env.E2E_STRICT_UNMOCKED ??= '1';
+process.env.E2E_STRICT_UNMOCKED = process.env.CI ? '1' : (process.env.E2E_STRICT_UNMOCKED ?? '1');
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -20,10 +20,21 @@ export default defineConfig({
     baseURL: 'http://localhost:5173',
     trace: 'on-first-retry',
   },
+  // Multi-engine projects (chromium/firefox/webkit). workers:1 above is
+  // unchanged — the app has global audio/socket state, so suites stay serial
+  // per engine; expect ~3x duration at workers:1 vs chromium-only.
   projects: [
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+    },
+    {
+      name: 'webkit',
+      use: { ...devices['Desktop Safari'] },
     },
   ],
   webServer: {

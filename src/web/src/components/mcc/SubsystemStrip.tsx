@@ -31,7 +31,15 @@
  */
 import React, { useMemo, useSyncExternalStore } from 'react';
 import { SUBSYSTEMS, gradeChannel, worstGrade, type Grade } from '../../data/subsystems';
-import { getChannel, getPanelExtractor, isChannelTelemetered } from '../../data/channelResolver';
+import {
+  getActiveProfile,
+  getChannel,
+  getChannelCatalog,
+  getPanelExtractor,
+  getProfileRevision,
+  isChannelTelemetered,
+  subscribeProfileChanged,
+} from '../../data/channelResolver';
 import { useTwinSlice } from '../../state/twinStoreHooks';
 import {
   getRecordingClockRevision,
@@ -42,8 +50,7 @@ import {
 
 import { formatStripValue } from './stripMath';
 
-/** Grade → the token colours the rest of the console uses for the same state. */
-const GRADE_CLASS: Record<Grade, string> = {
+/** Grade → the token colours the rest of the console uses for the same state. */const GRADE_CLASS: Record<Grade, string> = {
   nominal: 'text-mcc-nominal',
   caution: 'text-mcc-caution',
   critical: 'text-mcc-critical',
@@ -61,6 +68,24 @@ const GRADE_TEXT: Record<Grade, string> = {
   partial: 'PARTIAL',
   nodata: 'NO DATA',
 };
+
+/**
+ * Active-profile witness fallback (G1 roster rule): choose the shipped witness
+ * when it is in the active catalog, else the first telemetered channel the
+ * subsystem owns ∩ catalog, else the first owned ∩ catalog channel. Called
+ * only after the non-empty intersection is known, so the last branch always
+ * exists. `isChannelTelemetered` is resolver-aware, so a present-but-untelemetered
+ * declared channel — presence is roster, telemetry is grading — is skipped as a
+ * witness in favour of a live peer in the same subsystem.
+ */
+function pickWitnessChannel(sub: (typeof SUBSYSTEMS)[number], activeChannels: readonly string[]): string {
+  if (activeChannels.includes(sub.witnessChannel) && isChannelTelemetered(sub.witnessChannel)) {
+    return sub.witnessChannel;
+  }
+  return (
+    activeChannels.find((id) => isChannelTelemetered(id)) ?? activeChannels[0] ?? sub.witnessChannel
+  );
+}
 
 export interface SubsystemStripProps {
   className?: string;
@@ -88,9 +113,62 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
   const recRevision = useSyncExternalStore(subscribeRecording, getRecordingRevision);
   const clockRevision = useSyncExternalStore(subscribeRecordingClock, getRecordingClockRevision);
 
+  // Profile revision (G1): boot renders with the bundled catalog and swaps the
+  // active profile in when the fetch settles — without this subscription a
+  // memoized roster survives the swap with the curated list forever. The 1 Hz
+  // tick usually masks that, but a PAUSED wall (or a tick that lands on the same
+  // second bucket) would keep grading subsystems this spacecraft does not have.
+  // Same pattern as ConsoleLayout.tsx:205, and the revision joins the rows memo
+  // deps below for the same seek reason as clockRevision.
+  const profileRevision = useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
+
+  // ROSTER (G1, catalog-enumeration scoping §3-T2). With no profile the roster
+  // is the curated SUBSYSTEMS list, byte-identical to before. With a profile
+  // active the roster is `curated ∩ activeCatalog` per subsystem: a subsystem
+  // whose channel intersection is EMPTY is omitted silently — its absence says
+  // "this spacecraft has no such subsystem", which is NOT a NO DATA claim about
+  // a subsystem that exists but is dark. A subsystem that survives (≥1 declared
+  // channel) grades ONLY its declared channels — so a profile-owned eps-batt-t2
+  // grades against the profile's own limits instead of the bundled eps-bus-v
+  // the spacecraft never declared. Present-but-dark declared channels keep
+  // their nodata grading (subsystems.ts worstGrade PARTIAL); they are row
+  // members, not roster excuses. The WITNESS falls back when the shipped one
+  // is absent from the catalog (or declared dark): first telemetered owned
+  // channel, else first owned — so under the example profile EPS witnesses on
+  // eps-batt-t2 rather than eps-bus-v, and never wears a false PARTIAL off a
+  // channel id the spacecraft does not carry.
+  const roster = useMemo(
+    () => {
+      const hasProfile = getActiveProfile() !== null;
+      if (!hasProfile) {
+        return SUBSYSTEMS.map((sub) => ({
+          id: sub.id,
+          label: sub.label,
+          witnessChannel: sub.witnessChannel,
+          channels: sub.channels,
+        }));
+      }
+      const catalogIds = new Set(getChannelCatalog().map((d) => d.id));
+      return SUBSYSTEMS.flatMap((sub) => {
+        const activeChannels = sub.channels.filter((id) => catalogIds.has(id));
+        if (activeChannels.length === 0) return [];
+        return [{
+          id: sub.id,
+          label: sub.label,
+          witnessChannel: pickWitnessChannel(sub, activeChannels),
+          channels: activeChannels,
+        }];
+      });
+    },
+    // profileRevision is the external-store snapshot input: it must invalidate
+    // even though the callback reads `state` indirectly via the resolver.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [profileRevision],
+  );
+
   const rows = useMemo(
     () =>
-      SUBSYSTEMS.map((sub) => {
+      roster.map((sub) => {
         // The panel seam, not the catalog: with a recording loaded these
         // extract the RECORDED value at the playback clock (or a non-finite
         // `no reading` marker when the recording omits the channel/time).
@@ -98,8 +176,10 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
         const raw: unknown = extractor ? extractor(state as never) : null;
         const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
         const def = getChannel(sub.witnessChannel);
-        // Grade every channel the subsystem owns, so one bad channel shows even
-        // when the witness itself is still inside limits.
+        // Grade every channel the roster grants this subsystem (all owned
+        // channels by default; only the profile-declared subset under a
+        // profile), so one bad channel shows even when the witness itself is
+        // still inside limits.
         const grades = sub.channels.map((id) => {
           const ex = getPanelExtractor(id);
           if (!ex || !isChannelTelemetered(id)) return 'nodata' as Grade;
@@ -117,7 +197,8 @@ export const SubsystemStrip: React.FC<SubsystemStripProps> = ({ className = '' }
           grade: worstGrade(grades),
         };
       }),
-    [state, recRevision, clockRevision],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- recRevision/clockRevision are external-store snapshot inputs: they must invalidate even though the callback reads `state` (seek changes clockRevision while state is identical)
+    [state, recRevision, clockRevision, roster],
   );
 
   const overall = worstGrade(rows.map((r) => r.grade));

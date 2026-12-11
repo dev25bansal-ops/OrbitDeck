@@ -29,7 +29,7 @@ interface AfterActionReviewModalProps {
  * from the sibling directly.
  */
 import { baselineQualifier, buildEvaluatorObservations, BENCHMARK_DISPLAY_SCALE_SECONDS } from './aarEvaluatorObservations';
-import { DialogShell } from '../layout/ModalChrome';
+import { DialogHeader, DialogFooter, DialogShell } from '../layout/ModalChrome';
 
 /**
  * W59 (NAN-2): the sibling `QualificationCertificateModal` fixed this class of defect for
@@ -120,16 +120,21 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
 
   return (
     <DialogShell size="md" className="flex max-h-[92dvh] flex-col overflow-hidden">
-        <header className="od-dialog-header shrink-0 flex items-start justify-between gap-3 px-4 py-4 sm:px-7">
-          <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-            <div className="evidence-kicker flex items-center gap-2"><Award className="size-4 shrink-0" aria-hidden="true" /> Training evidence</div>
-            <h2 className="evidence-heading">After-action review</h2>
-            <p className="text-sm text-mcc-dim">Scenario: {record.scenarioTitle}</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close after-action review" className="od-icon-button shrink-0">
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </header>
+        <DialogHeader
+          paddingX="7"
+          title={(
+            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+              <div className="evidence-kicker flex items-center gap-2"><Award className="size-4 shrink-0" aria-hidden="true" /> Training evidence</div>
+              <h2 className="evidence-heading">After-action review</h2>
+              <p className="text-sm text-mcc-dim">Scenario: {record.scenarioTitle}</p>
+            </div>
+          )}
+          actions={(
+            <button type="button" onClick={onClose} aria-label="Close after-action review" className="od-icon-button shrink-0">
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          )}
+        />
 
         <div className="evidence-body space-y-6">
           <section className="space-y-4" aria-label="Run outcome">
@@ -282,10 +287,17 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-mcc-line px-4 py-3 sm:px-7">
+        <DialogFooter paddingX="7" gap="gap-2">
           <button
             type="button"
-            onClick={() => {
+            onClick={(event) => {
+              // Focus explicitly BEFORE opening: WebKit/Safari does not focus a
+              // button on mouse click (Chromium/Firefox do), and the cert Modal
+              // captures `document.activeElement` at mount — after its lazy chunk
+              // loads — as its return-focus element. Without this, the capture
+              // lands on the AAR dialog container and Escape-close restores
+              // focus there instead of back to this button.
+              event.currentTarget.focus();
               if (onOpenCertificate) {
                 onOpenCertificate();
               } else {
@@ -305,7 +317,7 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
                 // happened, so this is a false-success claim removed, not a failure reworded
                 // into a success.
                 showToast(
-                  'No qualification certificate is available for this session — the certificate viewer could not be opened.',
+                  'No qualification certificate is available for this session — the certificate viewer could not be opened. Return to Console or re-run the scenario.',
                   'warning',
                 );
               }
@@ -323,17 +335,17 @@ export const AfterActionReviewModal: React.FC<AfterActionReviewModalProps> = ({
               className="od-control"
             >
               <RotateCcw className="size-4" aria-hidden="true" />
-              <span>Re-run Scenario</span>
+              <span>Re-run scenario</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="od-control"
             >
-              Return to Console
+              Return to console
             </button>
           </div>
-        </footer>
+        </DialogFooter>
       </DialogShell>
   );
 };

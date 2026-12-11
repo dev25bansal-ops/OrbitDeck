@@ -289,7 +289,7 @@ describe('W67 (CCS-CRC-NEG) the CRC rejection rule fires on a corrupted frame', 
       // rejected, not dropped and not quietly promoted.
       const bodyText = (document.body.textContent ?? '').replace(/\s+/g, ' ');
       expect(bodyText).toContain('0x');
-      expect(bodyText).toMatch(/CRC-16 \(x16\+x12\+x5\+1\):/);
+      expect(bodyText).toMatch(/Illustrative trailer CRC-16 \(x16\+x12\+x5\+1; no FECF in an SPP packet\):/);
       expect(bodyText).toContain('FAILED');
       expect(bodyText).not.toContain('PASSED');
     } finally {
@@ -333,6 +333,10 @@ describe('W67 (CCS-CRC-NEG) the CRC rejection rule fires on a corrupted frame', 
       expect(row?.textContent ?? '').not.toContain('CRC FAIL');
       const bodyText = (document.body.textContent ?? '').replace(/\s+/g, ' ');
       expect(bodyText).toContain('PASSED');
+      // G0: even on the intact control the trailer is labelled illustrative,
+      // never a frame check.
+      expect(bodyText).toContain('Illustrative trailer CRC-16');
+      expect(bodyText).not.toContain('frame CRC');
     } finally {
       randomSpy.mockRestore();
     }

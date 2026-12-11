@@ -50,12 +50,18 @@ import {
 import { useTelemetryStore, selectXray } from '../../state/telemetryStore';
 import { GuidanceVectors } from './GuidanceVectors';
 
-const GLB_URL = '/models/satellite/satellite.glb';
+/**
+ * Subpath-portable asset URLs (vite `base: './'`): prefix with BASE_URL so a
+ * build mounted under `/demo/` fetches `/demo/models/...` while root serving
+ * is byte-identical (`BASE_URL='/'` in dev). BASE_URL always ends with `/`,
+ * so the path here carries no leading slash — the landingMedia idiom.
+ */
+export const GLB_URL = `${import.meta.env.BASE_URL}models/satellite/satellite.glb`;
 /** Audit 3.3 (Wave 52) distant-view LOD, LANE 2: the asset now SHIPS —
  *  3 080 tris vs the hero's 8 266, produced at lower subdivision in Blender.
  *  The HEAD probe below is kept regardless: it is what makes a missing or
  *  corrupt LOD1 fall back to ProceduralLod1Layer instead of a blank canvas. */
-const GLB_LOD1_URL = '/models/satellite/satellite-lod1.glb';
+export const GLB_LOD1_URL = `${import.meta.env.BASE_URL}models/satellite/satellite-lod1.glb`;
 
 /**
  * W59: the GLB node/material PIPELINE (RW/dish node predicates, the D-30
@@ -130,7 +136,17 @@ function applyWingPower(
   applyWingPowerVisual(mats, computeWingPower(watts, inEclipse, xrayBoost));
 }
 
-function checkAssetAvailable(url: string): Promise<boolean> {
+/**
+ * Exported for testability (SatelliteModelGLTF.test.ts): the probe is the only
+ * runtime consumer of GLB_URL/GLB_LOD1_URL besides drei's useGLTF cache, and
+ * the canvas component cannot render under jsdom — without this export the
+ * "probe URLs carry the subpath" pin asserted over whatever an import fetched
+ * (an empty set: vacuous). It stays in this module rather than moving to a
+ * sibling because the probe cache + fetch must share this module's lifetime
+ * with the two effects that call it; moving just the function to silence
+ * `react/only-export-components` would split that state for a lint warning.
+ */
+export function checkAssetAvailable(url: string): Promise<boolean> {
   let probe = assetProbeCache.get(url);
   if (!probe) {
     probe = fetch(url, { method: 'HEAD' })
@@ -273,14 +289,28 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
   // by the material copy() before the next call overwrites it.
   const thermalScratchRef = useRef<THREE.Color>(new THREE.Color());
 
-  // Audit 3.3: probe the LOD1 asset once — the swap machinery stays dormant
-  // (LOD0 always visible) until the file actually exists. The probe only
-  // ever flips false->true (asset appearing), so no flicker from re-probes.
+  // Audit 3.3: probe the LOD1 asset once per session — checkAssetAvailable
+  // caches the probe promise in a module-level Map keyed by URL, so the
+  // result is decided on first mount and NEVER re-probed. A transient HEAD
+  // failure (or a host that refuses HEAD with 405) therefore pins this
+  // session to the procedural proxy even if the GLB would have loaded; there
+  // is deliberately no retry, because the proxy is the always-available
+  // floor. Until the probe resolves the swap machinery stays dormant (LOD0
+  // always visible, procedural proxy as the distant layer).
   const [lod1GlbAvailable, setLod1GlbAvailable] = useState(false);
   useEffect(() => {
     let cancelled = false;
     checkAssetAvailable(GLB_LOD1_URL).then((ok) => {
-      if (!cancelled) setLod1GlbAvailable(ok);
+      if (cancelled) return;
+      // Warm drei's cache as soon as the probe confirms the asset exists, so
+      // the LOD1 layer below usually mounts already-parsed. Gated on the
+      // probe (unlike the hero's parallel preload in
+      // SatelliteModelGltfOrProcedural) so a missing asset never caches a
+      // rejection here; while the parse is still in flight the Suspense
+      // fallback below renders the procedural proxy, never a blank gap.
+      // Guarded like the hero preload: test mocks may lack .preload.
+      if (ok && typeof useGLTF.preload === 'function') useGLTF.preload(GLB_LOD1_URL);
+      setLod1GlbAvailable(ok);
     });
     return () => {
       cancelled = true;
@@ -623,9 +653,13 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
       {lod1GlbAvailable ? (
         <GltfLoadBoundary fallback={<ProceduralLod1Layer />}>
           {/* Inner Suspense: a LOD1 (re)load suspends ONLY this layer — the
-              already-resolved LOD0 above keeps rendering. A corrupt/failed
-              LOD1 falls back to the procedural proxy inside the boundary. */}
-          <Suspense fallback={null}>
+              already-resolved LOD0 above keeps rendering. The proxy is the
+              Suspense FALLBACK (not null) because at distance ≥25 LOD0 is
+              hidden by showLod0At in the frame loop: a null fallback left
+              the satellite INVISIBLE until the LOD1 parse finished on slow
+              networks. A corrupt/failed LOD1 falls back to the same proxy
+              via the boundary. */}
+          <Suspense fallback={<ProceduralLod1Layer />}>
             <GltfLod1Layer />
           </Suspense>
         </GltfLoadBoundary>
@@ -645,7 +679,7 @@ const GltfSatellite: React.FC<SatelliteModelProps> = ({ stateRef: liveStateRef, 
  * viewer-wide ErrorBoundary (killing the whole 3D twin) whenever
  * `checkAssetAvailable`'s HEAD probe lied about — or raced — the actual
  * parse. This narrow boundary sits ABOVE the Suspense so it also catches
- * `useGLTF` promise rejections, logs at info level, and falls back to the
+ * `useGLTF` promise rejections, logs at warn level, and falls back to the
  * procedural model instead of the blank-canvas boundary state.
  */
 class GltfLoadBoundary extends React.Component<
@@ -659,7 +693,7 @@ class GltfLoadBoundary extends React.Component<
   }
 
   componentDidCatch(error: unknown) {
-    console.info('[OrbitDeck] GLB model failed to load — using procedural model:', error);
+    console.warn('[OrbitDeck] GLB model failed to load — using procedural model:', error);
   }
 
   render() {

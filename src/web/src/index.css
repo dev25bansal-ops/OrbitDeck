@@ -28,14 +28,20 @@
   --color-brief-tint: #e9eef5;
   --color-brief-ink: #14243a;
   --color-brief-muted: #4f6176;
-  --color-brief-line: #cbd6e1;
+  /* WCAG 1.4.11 (non-text, 3:1): input/control borders clear 3:1 on paper/sheet/tint.
+     Decorative hairlines reuse this token knowingly inside already-identified cards. */
+  --color-brief-line: #6f879f;
   --color-brief-mark: #234e9a;
 
   --color-mcc-void: #0c1621;
   --color-mcc-panel: #142230;
   --color-mcc-panel2: #1c2c3c;
   --color-mcc-line: #314559;
-  --color-mcc-line-strong: #456079;
+  /* WCAG 1.4.11 (non-text, 3:1): .od-control/.od-dialog-surface borders clear 3:1
+     on panel2/panel/void. --color-mcc-line stays the darker decorative hairline:
+     lightening it to 3:1 on panel2 would breach 4.5:1 for text sitting on
+     bg-mcc-line hover fills (text-mcc-text 4.5 ceiling lum 0.159 < 0.171 needed). */
+  --color-mcc-line-strong: #5e7f9a;
   --color-mcc-text: #eef3f9;
   --color-mcc-dim: #b6c4d2;
   --color-mcc-faint: #9aafc2;
@@ -52,8 +58,10 @@
     @apply bg-mcc-void text-mcc-text antialiased overflow-hidden font-sans;
     color-scheme: dark;
   }
-  /* sr-only tables must honour the 1px clip instead of sizing to their contents. */
-  .sr-only { display: block; }
+  /* sr-only elements must honour the 1px clip instead of sizing to their contents.
+     Scoped :not(table): a <table> needs display:table for cell/header association,
+     so sr-only data tables carry the class on a wrapper div, never on the table. */
+  .sr-only:not(table) { display: block; }
 }
 
 /* The shared instrument primitives. Local layout still owns size and overflow. */
@@ -138,6 +146,34 @@
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   }
   .od-control:hover:not(:disabled) { background: var(--color-mcc-line); }
+  /*
+   * PRIMARY-ACTION RULE (one rule; the class names are scoped by surface
+   * family, not by intent — that scoping IS the rule).
+   *
+   * A primary action takes the INTERACTIVE ACCENT OF ITS SURFACE FAMILY:
+   *   - console family (dark instrument surfaces: .od-control, .od-dialog-*)
+   *       -> --color-mcc-info (the console interaction accent; --color-mcc-accent
+   *          is its alias and must stay equal, see @theme), on .od-control-primary.
+   *   - brief family (paper/public surfaces: .od-public-button, .od-public,
+   *     .od-landing) -> --color-brief-mark, on .od-public-primary.
+   *
+   * Corollaries:
+   *   - The same accent is the family's focus-visible colour (:focus-visible
+   *     below, and the .od-public/.od-landing override). Primary-fill,
+   *     focus ring and accent-* form controls must agree within a family;
+   *     a cross-family accent is a violation, never a variation.
+   *   - severity colours (mcc-nominal/caution/critical/crew) never fill a
+   *     primary action — colour there is reserved for flight state
+   *     (cf. ModalChrome MENU_ROW). A destructive/confirm primary is still
+   *     the family accent; state is carried by copy, not by recolouring.
+   *   - embedded dark panels inside a public page (.od-demo, the imaging
+   *     viewer) are console family for their controls even though the page
+   *     around them is brief family — classify by the surface the button
+   *     SITS ON, not by the page it ships in.
+   *
+   * Pinned by tests/unit/primaryColourSemantics.test.ts — update that test
+   * and this comment together.
+   */
   .od-control-primary {
     border-color: var(--color-mcc-info);
     color: var(--color-mcc-void);
@@ -147,6 +183,7 @@
     border-color: var(--color-mcc-text);
     background: var(--color-mcc-text);
   }
+  /* Brief-family primary: family accent is brief-mark — see the rule above. */
   .od-public-button {
     min-height: 2.75rem;
     padding-inline: 1.1rem;

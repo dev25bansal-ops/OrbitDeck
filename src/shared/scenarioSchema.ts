@@ -155,6 +155,26 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim() !== '';
 }
 
+/**
+ * Diagnostics must never throw on the value they describe. YAML anchors/aliases
+ * can produce circular graphs (JSON.stringify throws) and null-prototype or
+ * hostile-toString objects throw on String() coercion — either crash turned a
+ * 422 validation answer into a 500 (server) or an escaped diagnostics path
+ * (web). So: interpolate a string verbatim, use a typeof tag for everything
+ * else, and JSON-stringify only behind try/catch with a fixed placeholder.
+ */
+function describeUnvalidated(v: unknown): string {
+  return typeof v === 'string' ? v : `[${typeof v}]`;
+}
+
+function safeJsonStringify(v: unknown): string {
+  try {
+    return JSON.stringify(v) ?? '[unserializable]';
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 /** One intensity declaration: must be a finite number inside the schema bound. */
 function intensityErrors(value: unknown, path: string): string[] {
   if (value === undefined) return [];
@@ -162,10 +182,298 @@ function intensityErrors(value: unknown, path: string): string[] {
   if (!Number.isFinite(n) || n < SCHEMA_INTENSITY_MIN || n > SCHEMA_INTENSITY_MAX) {
     return [
       `${path}: must be a number between ${SCHEMA_INTENSITY_MIN} and ${SCHEMA_INTENSITY_MAX}` +
-        ` (got ${JSON.stringify(value)} — out-of-range values are silently clamped at runtime)`,
+        ` (got ${safeJsonStringify(value)} — out-of-range values are silently clamped at runtime)`,
     ];
   }
   return [];
+}
+
+export const EXERCISE_APPROVAL_STATUSES = ['draft', 'approved', 'suspended'] as const;
+
+/**
+ * Optional top-level `exercise:` block (the exercise-control overlay). Checked ONLY
+ * when the key is present — an absent block is today's behaviour byte-for-byte, and
+ * `exercise` is deliberately NOT in SCHEMA_REQUIRED. Field vocabulary:
+ *   exercise_id (must === scenario_id), approved_by, approval_status
+ *   (draft|approved|suspended — ADVISORY metadata only in v1: it is NOT a run
+ *   gate; a draft or suspended exercise still compiles and runs exactly like an
+ *   undeclared one), authority {exercise_director, command_chain[],
+ *   abort_authority, abort_conditions[]}, preconditions[] {id, description},
+ *   objectives[] {id, statement, test_case_refs[] ⊆ step ids}, anomalies[]
+ *   {inject_ref resolving via normalizeFaultType to the single inject.fault_type,
+ *   inject_authority}, success_criteria[] {criterion_ref ∈ the document's
+ *   success_criteria strings, witnessed_proof {steps[] ⊆ step ids (same
+ *   membership rule as test_case_refs — NOT freeform labels), telemetry[{parameter, op,
+ *   value}]}, rerun_rule}, baseline_pin {derived: 'scenarioSourceHash'} (ADVISORY:
+ *   the runtime scenarioSourceHash always wins — the pin never overrides it),
+ *   simulation_limitations[] strings, rubric[] {element, marker_evidence {steps[] ⊆ step ids,
+ *   telemetry[]}, scale === 5, acceptable_min >= unacceptable_below,
+ *   explanation_required, retest_rule}.
+ * Unknown keys inside the block are PERMITTED — the document schema is
+ * additionalProperties:true today and this block follows that permissive stance
+ * rather than introducing strictness the schema lacks.
+ */
+export function exerciseErrors(raw: Record<string, unknown>): string[] {
+  const ex = raw['exercise'];
+  if (ex === undefined) return [];
+  if (!isPlainObject(ex)) return ['/exercise: must be a mapping'];
+
+  const errors: string[] = [];
+
+  const exerciseId = ex['exercise_id'];
+  // Strict on BOTH sides: comparing against String(scenario_id) let an array
+  // scenario_id (e.g. ['SCN-ADCS-99'] from a YAML flow sequence) stringify-equal
+  // a string exercise_id and stamp a coerced id downstream. When scenario_id is
+  // not a string the document-level check reports it; here it simply cannot match.
+  const scenarioId = raw['scenario_id'];
+  if (!isNonEmptyString(exerciseId)) {
+    errors.push('/exercise/exercise_id: must be a non-empty string equal to scenario_id');
+  } else if (typeof scenarioId !== 'string' || exerciseId !== scenarioId) {
+    errors.push(
+      `/exercise/exercise_id: must equal scenario_id "${describeUnvalidated(scenarioId)}" (got "${exerciseId}")`,
+    );
+  }
+  if (!EXERCISE_APPROVAL_STATUSES.includes(ex['approval_status'] as never)) {
+    errors.push(
+      `/exercise/approval_status: "${describeUnvalidated(ex['approval_status'])}" not in ${EXERCISE_APPROVAL_STATUSES.join('|')}`,
+    );
+  }
+  if (ex['approved_by'] !== undefined && !isNonEmptyString(ex['approved_by'])) {
+    errors.push('/exercise/approved_by: must be a non-empty string when present');
+  }
+
+  const authority = ex['authority'];
+  if (authority !== undefined) {
+    if (!isPlainObject(authority)) {
+      errors.push('/exercise/authority: must be a mapping');
+    } else {
+      for (const key of ['exercise_director', 'abort_authority'] as const) {
+        if (authority[key] !== undefined && !isNonEmptyString(authority[key])) {
+          errors.push(`/exercise/authority/${key}: must be a non-empty string`);
+        }
+      }
+      for (const key of ['command_chain', 'abort_conditions'] as const) {
+        const list = authority[key];
+        if (list === undefined) continue;
+        if (!Array.isArray(list)) {
+          errors.push(`/exercise/authority/${key}: must be an array of strings`);
+        } else {
+          list.forEach((entry, i) => {
+            if (!isNonEmptyString(entry)) {
+              errors.push(`/exercise/authority/${key}/${i}: must be a non-empty string`);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  const flightData = isFlightDataTemplate(raw);
+  const stepsKey = flightData ? 'fdir_checklist' : 'steps';
+  const stepIds = new Set<string>();
+  if (Array.isArray(raw[stepsKey])) {
+    for (const step of raw[stepsKey] as unknown[]) {
+      if (isPlainObject(step) && typeof step['id'] === 'string') stepIds.add(step['id']);
+    }
+  }
+  const criteriaKey = flightData ? 'acceptance_criteria' : 'success_criteria';
+  const criterionStrings = new Set<string>();
+  if (Array.isArray(raw[criteriaKey])) {
+    // String-only, mirroring stepIds above: String(c) let a non-string entry
+    // ([123], [null], [['a','b']]) resolve a criterion_ref that stringifies to
+    // it ("123", "null", "a,b") — the web loader then excludes the pack.
+    // Blank strings are excluded too (isNonEmptyString, not typeof): an
+    // ''/'   ' entry must not resolve a criterion_ref — validateScenarioDocument
+    // now reports such entries per-index below, and a ref to one stays unresolved.
+    for (const c of raw[criteriaKey] as unknown[]) {
+      if (isNonEmptyString(c)) criterionStrings.add(c);
+    }
+  }
+
+  const listField = (key: string): unknown[] | null => {
+    const v = ex[key];
+    if (v === undefined) return null;
+    if (!Array.isArray(v)) {
+      errors.push(`/exercise/${key}: must be an array when present`);
+      return null;
+    }
+    return v;
+  };
+
+  listField('preconditions')?.forEach((entry, i) => {
+    const path = `/exercise/preconditions/${i}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    if (!isNonEmptyString(entry['id'])) errors.push(`${path}/id: required non-empty string`);
+    if (entry['description'] !== undefined && !isNonEmptyString(entry['description'])) {
+      errors.push(`${path}/description: must be a non-empty string`);
+    }
+  });
+
+  listField('objectives')?.forEach((entry, i) => {
+    const path = `/exercise/objectives/${i}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    if (!isNonEmptyString(entry['id'])) errors.push(`${path}/id: required non-empty string`);
+    if (!isNonEmptyString(entry['statement'])) {
+      errors.push(`${path}/statement: required non-empty string`);
+    }
+    const refs = entry['test_case_refs'];
+    if (refs === undefined) return;
+    if (!Array.isArray(refs)) {
+      errors.push(`${path}/test_case_refs: must be an array of step ids`);
+      return;
+    }
+    refs.forEach((ref, j) => {
+      if (typeof ref !== 'string' || !stepIds.has(ref)) {
+        errors.push(`${path}/test_case_refs/${j}: "${describeUnvalidated(ref)}" is not a step id in /${stepsKey}`);
+      }
+    });
+  });
+
+  const injectFault = isPlainObject(raw['inject'])
+    ? normalizeFaultType(raw['inject']['fault_type'])
+    : null;
+  listField('anomalies')?.forEach((entry, i) => {
+    const path = `/exercise/anomalies/${i}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    const ref = entry['inject_ref'];
+    if (!isNonEmptyString(ref)) {
+      errors.push(`${path}/inject_ref: required non-empty string`);
+      return;
+    }
+    const resolved = normalizeFaultType(ref);
+    if (resolved === null) {
+      errors.push(`${path}/inject_ref: "${ref}" does not resolve to a supported fault`);
+    } else if (injectFault !== null && resolved !== injectFault) {
+      errors.push(
+        `${path}/inject_ref: "${ref}" resolves to ${resolved}, but the scenario injects ${injectFault} — an exercise anomaly must name the single inject.fault_type`,
+      );
+    }
+    if (entry['inject_authority'] !== undefined && !isNonEmptyString(entry['inject_authority'])) {
+      errors.push(`${path}/inject_authority: must be a non-empty string`);
+    }
+  });
+
+  const witnessedProofErrors = (proof: unknown, path: string): void => {
+    if (proof === undefined) return;
+    if (!isPlainObject(proof)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    const proofSteps = proof['steps'];
+    if (proofSteps !== undefined) {
+      if (!Array.isArray(proofSteps)) {
+        errors.push(`${path}/steps: must be an array when present`);
+      } else {
+        proofSteps.forEach((stepRef, j) => {
+          if (typeof stepRef !== 'string' || !stepIds.has(stepRef)) {
+            errors.push(`${path}/steps/${j}: "${describeUnvalidated(stepRef)}" is not a step id in /${stepsKey}`);
+          }
+        });
+      }
+    }
+    const telemetry = proof['telemetry'];
+    if (telemetry === undefined) return;
+    if (!Array.isArray(telemetry)) {
+      errors.push(`${path}/telemetry: must be an array when present`);
+      return;
+    }
+    telemetry.forEach((t, j) => {
+      if (!isPlainObject(t)) {
+        errors.push(`${path}/telemetry/${j}: must be a mapping`);
+        return;
+      }
+      if (!isNonEmptyString(t['parameter'])) {
+        errors.push(`${path}/telemetry/${j}/parameter: required non-empty string`);
+      }
+      if (t['op'] !== undefined && !isNonEmptyString(t['op'])) {
+        errors.push(`${path}/telemetry/${j}/op: must be a non-empty string when present`);
+      }
+    });
+  };
+
+  listField('success_criteria')?.forEach((entry, i) => {
+    const path = `/exercise/success_criteria/${i}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    const ref = entry['criterion_ref'];
+    if (typeof ref !== 'string' || !criterionStrings.has(ref)) {
+      errors.push(
+        `${path}/criterion_ref: "${describeUnvalidated(ref)}" is not one of the document's /${criteriaKey} strings`,
+      );
+    }
+    witnessedProofErrors(entry['witnessed_proof'], `${path}/witnessed_proof`);
+    if (entry['rerun_rule'] !== undefined && !isNonEmptyString(entry['rerun_rule'])) {
+      errors.push(`${path}/rerun_rule: must be a non-empty string`);
+    }
+  });
+
+  const baselinePin = ex['baseline_pin'];
+  if (baselinePin !== undefined) {
+    if (!isPlainObject(baselinePin)) {
+      errors.push('/exercise/baseline_pin: must be a mapping');
+    } else if (
+      baselinePin['derived'] !== undefined &&
+      baselinePin['derived'] !== 'scenarioSourceHash'
+    ) {
+      errors.push(
+        '/exercise/baseline_pin/derived: must be "scenarioSourceHash" when present (the pin is advisory — the runtime hash always wins)',
+      );
+    }
+  }
+
+  listField('simulation_limitations')?.forEach((entry, i) => {
+    if (!isNonEmptyString(entry)) {
+      errors.push(`/exercise/simulation_limitations/${i}: must be a non-empty string`);
+    }
+  });
+
+  listField('rubric')?.forEach((entry, i) => {
+    const path = `/exercise/rubric/${i}`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${path}: must be a mapping`);
+      return;
+    }
+    if (entry['element'] !== undefined && !isNonEmptyString(entry['element'])) {
+      errors.push(`${path}/element: must be a non-empty string`);
+    }
+    witnessedProofErrors(entry['marker_evidence'], `${path}/marker_evidence`);
+    if (entry['scale'] !== 5) {
+      errors.push(`${path}/scale: must be 5 (got ${safeJsonStringify(entry['scale'])})`);
+    }
+    const acceptable = entry['acceptable_min'];
+    const unacceptable = entry['unacceptable_below'];
+    const acceptableOk = typeof acceptable === 'number' && Number.isFinite(acceptable);
+    const unacceptableOk = typeof unacceptable === 'number' && Number.isFinite(unacceptable);
+    if (!acceptableOk) errors.push(`${path}/acceptable_min: must be a finite number`);
+    if (!unacceptableOk) errors.push(`${path}/unacceptable_below: must be a finite number`);
+    if (acceptableOk && unacceptableOk && (acceptable as number) < (unacceptable as number)) {
+      errors.push(
+        `${path}: acceptable_min (${acceptable}) must be >= unacceptable_below (${unacceptable})`,
+      );
+    }
+    if (
+      entry['explanation_required'] !== undefined &&
+      typeof entry['explanation_required'] !== 'boolean'
+    ) {
+      errors.push(`${path}/explanation_required: must be a boolean`);
+    }
+    if (entry['retest_rule'] !== undefined && !isNonEmptyString(entry['retest_rule'])) {
+      errors.push(`${path}/retest_rule: must be a non-empty string`);
+    }
+  });
+
+  return errors;
 }
 
 /** D-28: a document is a flight-data template only when `fdir_checklist` replaces `steps`. */
@@ -196,24 +504,39 @@ export function validateScenarioDocument(raw: unknown): string[] {
   }
   if (errors.length) return errors;
 
-  const idString = String(raw['scenario_id']);
-  const idOk =
-    SCENARIO_ID_PATTERN.test(idString) ||
-    (flightData && FLIGHT_DATA_TEMPLATE_ID_PATTERN.test(idString));
-  if (!idOk) {
+  // Type-strict before pattern/enum: String() coercion let ['SCN-ADCS-99']
+  // pattern-match the canonical id and ['Elevated']/['adcs'] match the enums,
+  // validating clean while the loader stamps String(scenario_id) downstream.
+  const scenarioId = raw['scenario_id'];
+  if (typeof scenarioId !== 'string') {
+    errors.push('/scenario_id: must be a string');
+  } else if (
+    !SCENARIO_ID_PATTERN.test(scenarioId) &&
+    !(flightData && FLIGHT_DATA_TEMPLATE_ID_PATTERN.test(scenarioId))
+  ) {
     errors.push(flightData ? FLIGHT_DATA_TEMPLATE_ID_HINT : SCENARIO_ID_PATTERN_HINT);
   }
-  if (!SCHEMA_DIFFICULTIES.includes(String(raw['difficulty']) as never)) {
-    errors.push(`/difficulty: "${String(raw['difficulty'])}" not in ${SCHEMA_DIFFICULTIES.join('|')}`);
+  if (
+    typeof raw['difficulty'] !== 'string' ||
+    !SCHEMA_DIFFICULTIES.includes(raw['difficulty'] as never)
+  ) {
+    errors.push(`/difficulty: "${describeUnvalidated(raw['difficulty'])}" not in ${SCHEMA_DIFFICULTIES.join('|')}`);
   }
-  if (!SCHEMA_SUBSYSTEMS.includes(String(raw['subsystem']).toLowerCase() as never)) {
-    errors.push(`/subsystem: "${String(raw['subsystem'])}" not in ${SCHEMA_SUBSYSTEMS.join('|')}`);
+  if (
+    typeof raw['subsystem'] !== 'string' ||
+    !SCHEMA_SUBSYSTEMS.includes(raw['subsystem'].toLowerCase() as never)
+  ) {
+    errors.push(`/subsystem: "${describeUnvalidated(raw['subsystem'])}" not in ${SCHEMA_SUBSYSTEMS.join('|')}`);
   }
   // Flight-data templates carry their timing in inject.onset_time_s and have no
   // trigger_time_s key; the canonical pack contract still requires it.
   if (!flightData) {
-    const trigger = Number(raw['trigger_time_s']);
-    if (!Number.isFinite(trigger) || trigger < 0) {
+    // typeof-guard, NOT Number(): Number() throws on null-prototype/Symbol/
+    // hostile-valueOf inputs and silently coerces "45"/true — both contradict
+    // this validator's never-throw, path-qualified-diagnostics contract.
+    // Mirrors loader.ts isFiniteNumber.
+    const trigger = raw['trigger_time_s'];
+    if (typeof trigger !== 'number' || !Number.isFinite(trigger) || trigger < 0) {
       errors.push('/trigger_time_s: must be a non-negative number');
     }
   }
@@ -231,7 +554,7 @@ export function validateScenarioDocument(raw: unknown): string[] {
       // fault. Mirrors the command-reference check below and the loader's own
       // message so the two cannot disagree.
       errors.push(
-        `/inject/fault_type: "${String(inject['fault_type'])}" is not a supported fault ` +
+        `/inject/fault_type: "${describeUnvalidated(inject['fault_type'])}" is not a supported fault ` +
           `(supported: ${SUPPORTED_FAULT_TYPES.join(', ')} and the alias names in shared/faultNames.ts)`,
       );
     }
@@ -260,17 +583,19 @@ export function validateScenarioDocument(raw: unknown): string[] {
       }
       if (!isNonEmptyString(step['id'])) {
         errors.push(`${path}/id: required non-empty string`);
-      } else if (seen.has(String(step['id']))) {
-        errors.push(`${path}/id: duplicate step id "${String(step['id'])}"`);
+      } else if (seen.has(step['id'])) {
+        errors.push(`${path}/id: duplicate step id "${step['id']}"`);
       } else {
-        seen.add(String(step['id']));
+        seen.add(step['id']);
       }
-      if (step['phase'] !== undefined && !SCHEMA_PHASES.includes(String(step['phase']) as never)) {
-        errors.push(`${path}/phase: "${String(step['phase'])}" not in ${SCHEMA_PHASES.join('|')}`);
+      if (step['phase'] !== undefined && (typeof step['phase'] !== 'string' || !SCHEMA_PHASES.includes(step['phase'] as never))) {
+        errors.push(`${path}/phase: "${describeUnvalidated(step['phase'])}" not in ${SCHEMA_PHASES.join('|')}`);
       }
       errors.push(...commandReferenceErrors(step['command_snippet'], `${path}/command_snippet`));
-      const limit = Number(step['time_limit_s']);
-      if (!Number.isFinite(limit) || limit <= 0) {
+      // typeof-guard, NOT Number(): see trigger_time_s above — Number() throws
+      // on hostile inputs and silently coerces "45"/true.
+      const limit = step['time_limit_s'];
+      if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) {
         errors.push(`${path}/time_limit_s: must be a positive number`);
       }
     });
@@ -278,6 +603,18 @@ export function validateScenarioDocument(raw: unknown): string[] {
   const criteriaKey = flightData ? 'acceptance_criteria' : 'success_criteria';
   if (!Array.isArray(raw[criteriaKey]) || (raw[criteriaKey] as unknown[]).length === 0) {
     errors.push(`/${criteriaKey}: must be a non-empty array`);
+  } else {
+    // Per-entry discipline (mirrors the loader shape gate): a non-empty array of
+    // blanks/non-strings used to validate clean here — `['']`/`['   ']` passed
+    // the array check and compiled to placeholder criteria downstream.
+    (raw[criteriaKey] as unknown[]).forEach((entry, i) => {
+      if (!isNonEmptyString(entry)) {
+        errors.push(`/${criteriaKey}/${i}: must be a non-empty string, got ${describeUnvalidated(entry)}`);
+      }
+    });
   }
+  // Optional exercise-control overlay: exerciseErrors returns [] when the key
+  // is absent, so an undeclared exercise block is byte-identical to before.
+  errors.push(...exerciseErrors(raw));
   return errors;
 }

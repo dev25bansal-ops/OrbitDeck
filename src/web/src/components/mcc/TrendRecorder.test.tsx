@@ -31,6 +31,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parse } from 'yaml';
 import type { StripSample } from './stripMath';
 
 // Identity-stable accessors + a mutable version counter: exactly what the real
@@ -69,6 +72,8 @@ const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('../../utils/toast', () => ({ showToast: toast.showToast }));
 
 import { TrendRecorder } from './TrendRecorder';
+import { compileSpacecraftProfile } from '../../data/spacecraftProfile';
+import { setActiveProfile, isChannelTelemetered } from '../../data/channelResolver';
 
 /** flt-alt = ALTITUDE, unit km, range 400..700 (data/channelCatalog). */
 const ALT = 'flt-alt';
@@ -272,7 +277,34 @@ beforeEach(() => {
   toast.showToast.mockReset();
 });
 
+/**
+ * T1 fixture: the REAL shipped example profile, compiled through the REAL
+ * compiler (the tests/unit/exampleCubesatProfile.test.ts pattern). Its
+ * catalog declares, in order: ttc-snr ✓, eps-batt-t2 ✓, comms-tx ✓ (all
+ * telemetered), then adcs-mag-x / adcs-gyro-bias / sci-det-counts DARK.
+ *
+ * TREND_CHANNEL_IDS ∩ catalog, in TREND order = [eps-batt-t2, ttc-snr];
+ * plus telemetered profile-only comms-tx appended → derived chip set
+ * [eps-batt-t2, ttc-snr, comms-tx]. Computed honestly from the fixture —
+ * comms-tx IS expected (it is telemetered and profile-only).
+ */
+const compileExampleProfile = () => {
+  const raw = readFileSync(resolve(process.cwd(), 'public/profiles/example-cubesat.yaml'), 'utf8');
+  const result = compileSpacecraftProfile(parse(raw));
+  expect(result.problems, `example-cubesat.yaml must compile cleanly: ${JSON.stringify(result.problems)}`).toEqual([]);
+  expect(result.profile).not.toBeNull();
+  return result.profile!;
+};
+
+/** Chip testids currently rendered, in DOM order. */
+const chipIdsRendered = (): string[] =>
+  screen
+    .queryAllByTestId(/^trend-channel-/)
+    .map((el) => el.getAttribute('data-testid')!.replace('trend-channel-', ''));
+
 afterEach(() => {
+  // T1: never leak an active profile into the bundled-catalog suites.
+  setActiveProfile(null);
   cleanup();
   vi.restoreAllMocks();
 });
@@ -1009,5 +1041,122 @@ describe('TrendRecorder — the rAF loop starts, is gated by visibility, and is 
       HTMLCanvasElement.prototype.getContext = origGet;
       globalThis.requestAnimationFrame = orig;
     }
+  });
+});
+
+// ── T1: chips enumerate the ACTIVE catalog (profile swap) ────────────────────
+//
+// The example-cubesat profile REPLACES the bundled catalog. Chips must show
+// only its telemetered channels: the TREND survivors in TREND order
+// (eps-batt-t2, ttc-snr) plus the telemetered profile-only comms-tx — and
+// never the three dark customs (adcs-mag-x, adcs-gyro-bias, sci-det-counts),
+// which record nothing forever. The default primary (eps-bus-v) and an
+// explicit channelId=flt-alt both absent from the profile must fall back to
+// the first survivor instead of stranding the panel on NO HISTORY.
+
+describe('TrendRecorder T1 — profile-active chip enumeration + primary fallback', () => {
+  const T2 = 'eps-batt-t2';
+  const TX = 'comms-tx';
+
+  beforeEach(() => {
+    setActiveProfile(compileExampleProfile());
+  });
+
+  it('fixture sanity: dark customs are untelemetered, the three shipped signals are not', () => {
+    expect(isChannelTelemetered('sci-det-counts')).toBe(false);
+    expect(isChannelTelemetered('adcs-mag-x')).toBe(false);
+    expect(isChannelTelemetered(T2)).toBe(true);
+    expect(isChannelTelemetered(SNR)).toBe(true);
+    expect(isChannelTelemetered(TX)).toBe(true);
+  });
+
+  it('chips show exactly [eps-batt-t2, ttc-snr, comms-tx] — TREND order + appended profile-only', () => {
+    render(<TrendRecorder />);
+    expect(chipIdsRendered()).toEqual([T2, SNR, TX]);
+  });
+
+  it('dark customs never get a chip (they record nothing forever)', () => {
+    render(<TrendRecorder />);
+    for (const dark of ['adcs-mag-x', 'adcs-gyro-bias', 'sci-det-counts']) {
+      expect(screen.queryByTestId(`trend-channel-${dark}`), dark).toBe(null);
+    }
+  });
+
+  it('absent bundled ids get no chip either (eps-bus-v / flt-alt are not on this spacecraft)', () => {
+    render(<TrendRecorder />);
+    expect(screen.queryByTestId('trend-channel-eps-bus-v')).toBe(null);
+    expect(screen.queryByTestId(`trend-channel-${ALT}`)).toBe(null);
+  });
+
+  it('default primary (eps-bus-v, absent) falls back to the first survivor', () => {
+    h.series.set(T2, flat(22, 5));
+    h.stats.set(T2, { min: 22, max: 22, avg: 22, n: 5 });
+    render(<TrendRecorder />);
+    // Primary = eps-batt-t2 (first derived), proven by its live series —
+    // under the pre-T1 code the primary stayed eps-bus-v and this was the
+    // NO HISTORY face despite telemetry existing on a surviving channel.
+    expect(noHistory()).toBe(null);
+    expect(readoutValue()).toBe('22.0');
+    expect(chip(T2).getAttribute('aria-label')).toContain('primary trace');
+    expect(legendRow(T2)).not.toBe(null);
+  });
+
+  it('an explicit channelId absent from the profile falls back the same way', () => {
+    h.series.set(T2, flat(22, 5));
+    h.stats.set(T2, { min: 22, max: 22, avg: 22, n: 5 });
+    render(<TrendRecorder channelId={ALT} />);
+    expect(noHistory()).toBe(null);
+    expect(readoutValue()).toBe('22.0');
+    expect(chip(T2).getAttribute('aria-label')).toContain('primary trace');
+  });
+
+  it('a surviving primary is NOT overridden by the fallback', () => {
+    h.series.set(SNR, ramp(5, 15));
+    h.stats.set(SNR, { min: 5, max: 15, avg: 10, n: 10 });
+    render(<TrendRecorder channelId={SNR} />);
+    expect(readoutValue()).toBe('15.0');
+    expect(chip(SNR).getAttribute('aria-label')).toContain('primary trace');
+  });
+
+  it('profile-only comms-tx is clickable and becomes primary (honest empty until its ring exists)', () => {
+    // Follow-up noted in deriveTrendChannelIds: rings are created only for
+    // TREND_CHANNEL_IDS, so comms-tx has no ring yet — selecting it must
+    // show the honest NO HISTORY face, never a fabricated trace.
+    render(<TrendRecorder channelId={T2} />);
+    fireEvent.click(chip(TX));
+    expect(chip(TX).getAttribute('aria-pressed')).toBe('true');
+    expect(chip(TX).getAttribute('aria-label')).toContain('primary trace');
+    expect(legendRow(TX)).toContain('No data');
+    expect(noHistory()).not.toBe(null);
+  });
+
+  it('clearing the profile (setActiveProfile(null)) restores the bundled chips AND the stored primary', () => {
+    h.series.set(ALT, flat(550.5));
+    render(<TrendRecorder channelId={ALT} />);
+    expect(chipIdsRendered()).toEqual([T2, SNR, TX]);
+    // While the profile is active, flt-alt is absent → fallback primary.
+    expect(chip(T2).getAttribute('aria-label')).toContain('primary trace');
+
+    act(() => setActiveProfile(null));
+    // Bundled catalog again: all 10 trend chips, and the stored selection
+    // (flt-alt primary) is restored verbatim — the fallback was render-only.
+    expect(chipIdsRendered()).toHaveLength(10);
+    expect(chip(ALT).getAttribute('aria-label')).toContain('primary trace');
+    expect(readoutValue()).toBe('550.5');
+  });
+
+  it('activating the profile AFTER mount re-derives chips via the revision subscription', () => {
+    // Boot race: the panel mounts on the bundled catalog, the profile fetch
+    // settles later. This is exactly the ConsoleLayout:205 scenario.
+    setActiveProfile(null);
+    h.series.set(T2, flat(22, 5));
+    h.stats.set(T2, { min: 22, max: 22, avg: 22, n: 5 });
+    render(<TrendRecorder />);
+    expect(chipIdsRendered()).toHaveLength(10);
+
+    act(() => setActiveProfile(compileExampleProfile()));
+    expect(chipIdsRendered()).toEqual([T2, SNR, TX]);
+    expect(noHistory()).toBe(null);
+    expect(readoutValue()).toBe('22.0');
   });
 });

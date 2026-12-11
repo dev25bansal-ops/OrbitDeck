@@ -143,7 +143,7 @@ describe('PilotReportModal — D-43 chrome contract (host owns the dialog role)'
   it('wrapped in the shared <Modal> there is exactly one dialog', async () => {
     stubFetchOk({ aars: [] });
     const { container } = render(
-      <Modal title="Pilot Report — Stored Run Trajectory">
+      <Modal title="Pilot report Stored run trajectory">
         <PilotReportModal onClose={noop} />
       </Modal>,
     );

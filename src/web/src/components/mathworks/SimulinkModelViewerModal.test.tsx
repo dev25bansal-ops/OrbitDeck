@@ -210,7 +210,7 @@ describe('W60 (SIMU-ROADMAP) the codegen tab does not overclaim', () => {
 
 describe('W60 (SIMU-LIFECYCLE) tab roving, close and unmount', () => {
   it('keeps the named dialog boundary with the shared wrapper', () => {
-    const title = 'MATLAB / Simulink Aerospace Blockset & Digital Twin Architecture';
+    const title = 'Simulink & digital twin architecture';
     render(<Modal title={title}><SimulinkModelViewerModal onClose={() => undefined} /></Modal>);
     expect(screen.getAllByRole('dialog')).toEqual([screen.getByRole('dialog', { name: title })]);
   });

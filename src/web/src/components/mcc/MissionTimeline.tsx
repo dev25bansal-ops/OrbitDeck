@@ -319,8 +319,8 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   );
   const memoKey = Math.floor(state.missionTimeSeconds / 10);
   const samples = useMemo(
+    // oxlint-disable react-hooks/exhaustive-deps -- intentional 10s-window memo keyed on memoKey, not per-tick `state` (see comment below)
     () => deriveTrackSamples(state),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     // CORRECTNESS (F2): `state.spacecraftModel.id` sat in the DEPENDENCY ARRAY,
     // so it threw BEFORE deriveTrackSamples could reach its own honest
     // no-track face — a COLD twin (the store commits a frame before the
@@ -328,6 +328,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     // `?.` matches the guard already shipped at MccWorkspace.tsx:119 and
     // panelRegistry.ts:154; this site had simply drifted.
     [memoKey, state.spacecraftModel?.id],
+    // oxlint-enable react-hooks/exhaustive-deps
   );
   const passes = useMemo(
     // CORRECTNESS (F1): `state.altitudeKm || 550` turned a NaN altitude (a
@@ -441,6 +442,16 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
   // Brief flash chip: "SEEK → T+HH:MM:SS" or the honest OUT-OF-BUFFER no-op.
   const [seekFlash, setSeekFlash] = useState<{ text: string; seq: number } | null>(null);
   const seekSeq = useRef(0);
+  // WCAG gap #1: sr-only mirror of the flash text. The visible chip is
+  // pointer-events-none and visually-only (zero aria-live in this file), so a
+  // screen-reader operator who seeks (click or ←/→/Home/End) got no spoken
+  // confirmation. This mirrors ONLY on seek end — seekTo() is the single
+  // discrete seek action (not per-frame) — following the MasterAlarmPanel
+  // sr-only role="status" house pattern. It is rendered UNCONDITIONALLY
+  // (persistent empty live region, never conditionally mounted) so AT picks
+  // up the change; textContent is REPLACED per seek (seq included) so even a
+  // repeat seek to the same target re-announces.
+  const [seekAnnouncement, setSeekAnnouncement] = useState('');
   useEffect(() => {
     if (!seekFlash) return;
     const t = setTimeout(() => setSeekFlash(null), 1800);
@@ -484,6 +495,9 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
     const flashText = seekFlashText(res, live, axisEpochMs, twinStartEpochMs);
     seekSeq.current += 1;
     setSeekFlash({ text: flashText, seq: seekSeq.current });
+    // WCAG gap #1: announce the seek outcome on seek end (this discrete
+    // action only — never per frame / per telemetry tick).
+    setSeekAnnouncement(`${flashText} (${seekSeq.current})`);
   };
 
   /** Axis / empty-plot click: pixel x → signed MET time → seek. */
@@ -544,6 +558,7 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
         <span
           key={seekFlash.seq}
           data-testid="timeline-seek-flash"
+          aria-hidden="true"
           className={`absolute right-3 top-3 z-20 max-w-[calc(100%_-_1.5rem)] break-words px-3 py-2 rounded-md border font-mono text-xs tabular-nums pointer-events-none ${
             seekFlash.text.startsWith('SEEK')
               ? 'border-mcc-info/60 text-mcc-info bg-mcc-panel/90'
@@ -553,6 +568,12 @@ export const MissionTimeline: React.FC<MissionTimelineProps> = ({
           {seekFlash.text}
         </span>
       )}
+      {/* WCAG gap #1: persistent sr-only seek announcer (MasterAlarmPanel
+          house pattern). The visual chip above is aria-hidden so AT hears
+          this exactly once per seek. */}
+      <span data-testid="timeline-seek-announcer" role="status" aria-live="polite" className="sr-only">
+        {seekAnnouncement}
+      </span>
       {!compact && (
         <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-mcc-line pb-3">
           <div className="min-w-0">

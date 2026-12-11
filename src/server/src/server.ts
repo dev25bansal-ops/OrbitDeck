@@ -15,7 +15,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 // defaults to silent under test (no output spam) and info otherwise.
 import pino from 'pino';
 import { fileURLToPath } from 'url';
-import { Server } from 'socket.io';
+import { Server, type Socket } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit, { MemoryStore } from 'express-rate-limit';
@@ -42,7 +42,7 @@ import {
 // local copy; ALLOWED_SCENARIOS a hardcoded list that could drift from the
 // library packs).
 import type { MissionRole, ServerToClientEventMap, ClientToServerEventMap } from '../../shared/roomEvents.js';
-import { LIBRARY_SCENARIO_FAULTS } from '../../shared/faultNames.js';
+import { LIBRARY_SCENARIO_FAULTS, normalizeFaultType } from '../../shared/faultNames.js';
 // B06 (A07 MAJOR-1): the trainee telecommand whitelist is single-sourced
 // from src/shared/commandVocabulary — the SAME list the client seats filter
 // to, so the RBAC gate and the console/quick-button surfaces cannot drift.
@@ -102,10 +102,11 @@ import {
   hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter,
   tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter,
   telemetryRateLimiter, tleRateLimiter, federatedUpdateRateLimiter, TOKEN_MINT_WINDOW_MS,
+  recordAuthFailure, clearAuthFailureBackoff, resetAuthFailureBackoffForTest,
 } from './rateLimiting.js';
 // W47/W54: JSONL-backed AAR store (append/list/get) plus the certificate-hash
 // canonicalization mirrored from the client (see ./persistence.js).
-import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, countScenarioPacksOwnedBy, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, saveSessionCheckpoint, loadSessionCheckpoint, type OperatorCredential } from './persistence.js';
+import { appendAar, listAars, getAar, computeCertificateHash, sanitizePackId, publishScenarioPackAsOwner, listScenarioPacks, countScenarioPacksOwnedBy, deleteScenarioPackAsOwner, getScenarioPackOwnership, loadFederatedStore, saveFederatedStore, loadOperatorCredentials, saveOperatorCredentials, saveSessionCheckpoint, consumeSessionCheckpoint, loadSessionCheckpoint, type OperatorCredential } from './persistence.js';
 
 dotenv.config();
 
@@ -1167,11 +1168,17 @@ const ALLOWED_SCENARIOS = Object.keys(LIBRARY_SCENARIO_FAULTS);
 // change (say, to admit `.` for a room-naming scheme), this changes in one
 // place instead of drifting across six.
 const RoomIdSchema = z.string().min(1).max(64).regex(/^[a-zA-Z0-9-_]+$/);
-// Uppercase snake-case token: fault types and telecommand names. The server
-// is a RELAY for both — instructors may inject faults the twin's physics
-// doesn't model yet (the twin no-ops them), so these validate STRUCTURE, not
-// vocabulary. The twin-facing vocabulary itself single-sources from
-// src/shared/faultNames (ENH-10) where it is semantically consumed.
+// CAPITAL: fault vocabulary is validated at the SERVER boundary (not relay
+// structure): InjectAnomalySchema / HostCommandSchema normalize through
+// normalizeFaultType (src/shared/faultNames) and REJECT unknown tokens with
+// VALIDATION_ERROR before any mutation, broadcast, or journal write. Aliases
+// — including the library YAML physical names — canonicalize to the twin fault
+// name at this boundary, so the session list, both broadcasts, the journal,
+// and the host relay all carry the ONE canonical token. (Pre-canonicalization
+// the relay path journaled/broadcast the raw token while the hosting client
+// substituted its own — the two records of the same injection disagreed.)
+// Telecommand commandName keeps EnumTokenSchema structure-only here; its
+// vocabulary is enforced per role by authorizeCommandAction.
 const EnumTokenSchema = z.string().min(1).max(64).regex(/^[A-Z0-9_]+$/);
 
 const JoinRoomSchema = z.object({
@@ -1181,13 +1188,31 @@ const JoinRoomSchema = z.object({
   // join payload. The mission role is derived exclusively from the verified
   // JWT (see join_room below); zod strips unknown keys, so a payload that
   // still sends `role` is harmless.
-  spacecraftId: z.string().min(1).max(64).optional().refine(v => !v || ALLOWED_SPACECRAFT_IDS.includes(v), { message: `spacecraftId must be one of ${ALLOWED_SPACECRAFT_IDS.join(', ')}` }),
-  scenarioId: z.string().min(1).max(64).optional().refine(v => !v || ALLOWED_SCENARIOS.includes(v), { message: `scenarioId must be one of ${ALLOWED_SCENARIOS.join(', ')}` }),
+  // Join values NEVER mutate the session: the session's spacecraftId /
+  // scenarioId come from room creation (CreateRoomSchema, which keeps the
+  // allowlist), and the join copy is only journaled. So no allowlist refine
+  // here — a join must not be rejected over a discarded value (e.g. a client
+  // whose spacecraft/scenario catalogs have moved past this server's list).
+  // The length bounds stay: this is still an untrusted payload.
+  spacecraftId: z.string().min(1).max(64).optional(),
+  scenarioId: z.string().min(1).max(64).optional(),
 });
 const InjectAnomalySchema = z.object({
   roomId: RoomIdSchema,
-  faultType: EnumTokenSchema,
+  // Canonicalized at parse: known tokens and aliases map through
+  // normalizeFaultType to the twin's canonical fault name; unknown tokens do
+  // not parse (VALIDATION_ERROR — same shape as every other bad payload) and
+  // therefore never reach activeFaults, the broadcasts, or the journal.
+  faultType: EnumTokenSchema.transform((raw) => normalizeFaultType(raw) ?? raw),
   intensity: z.number().min(0).max(2).optional().default(1.0),
+}).superRefine((val, ctx) => {
+  if (normalizeFaultType(val.faultType) === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['faultType'],
+      message: `'${val.faultType}' is not a known fault type — inject one of the canonical twin faults (or a recognized alias)`,
+    });
+  }
 });
 // SRV-M9 fix: cap on distinct concurrently-active faults per room. The list
 // previously grew unbounded and had no clear path; instructors free slots
@@ -1367,7 +1392,11 @@ const HostStateSchema = z
 const HostCommandSchema = z
   .object({
     kind: z.enum(['inject', 'clear', 'command']),
-    faultType: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
+    // Same canonicalization as InjectAnomalySchema: the raw enum charset
+    // stays, but a KNOWN token (canonical or alias) rewrites to the canonical
+    // twin fault name — and the unknown-token rejection below drops unmapped
+    // tokens before this frame can be relayed or journaled.
+    faultType: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional().transform((raw) => (raw === undefined ? undefined : normalizeFaultType(raw) ?? raw)),
     intensity: z.number().min(0).max(2).optional(),
     commandName: z.string().regex(/^[A-Z0-9_]{1,64}$/).optional(),
     // D-20 wire caps: <=64 keys / <=16 KiB whole payload. journalSafeParameters
@@ -1392,6 +1421,19 @@ const HostCommandSchema = z
     }
     if (val.kind === 'inject' && !val.faultType) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['faultType'], message: 'faultType is required for kind=inject' });
+    }
+    // Canonical-fault gate (mirrors InjectAnomalySchema): an inject intent
+    // naming a fault the twin does not model is refused HERE — never relayed
+    // to the host seat, never journaled as injected. The transform above has
+    // already canonicalized known tokens/aliases, so anything unmapped here
+    // is unknown by definition. command/clear kinds do not carry a fault and
+    // are unaffected.
+    if (val.kind === 'inject' && val.faultType && normalizeFaultType(val.faultType) === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['faultType'],
+        message: `'${val.faultType}' is not a known fault type — inject one of the canonical twin faults (or a recognized alias)`,
+      });
     }
     if (val.parameters) {
       let bytes = 0;
@@ -2539,6 +2581,24 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
     return res.status(400).json({ error: 'Invalid body', details: parsed.error.flatten() });
   }
   const { operatorId, role, callsign, registrationSecret, credential } = parsed.data;
+  // SEC audit #1+#2: every privileged-mint refusal answers the SAME generic
+  // 403 body. The old per-branch messages were an enumeration oracle (unknown
+  // vs revoked vs wrong-role vs bad-secret vs bad-credential were
+  // distinguishable at a glance). The precise reason is kept server-side in
+  // the log; the wire only ever sees "Invalid credentials". Each failure also
+  // records a per-operatorId backoff (rateLimiting.ts) so guessing against
+  // one name slows exponentially. failPrivileged never touches the 400/429/
+  // 503 paths — malformed bodies, an exhausted mint budget, and a registry
+  // that failed to load keep their distinct, non-credential answers.
+  const failPrivileged = (reason: string): void => {
+    const delayMs = operatorId ? recordAuthFailure(operatorId) : 0;
+    log.warn({ operatorId: operatorId ?? '(none)', reason, delayMs }, '[auth/token] privileged mint refused');
+    if (delayMs > 0) {
+      setTimeout(() => res.status(403).json({ error: 'Invalid credentials' }), delayMs);
+    } else {
+      res.status(403).json({ error: 'Invalid credentials' });
+    }
+  };
   // S-01 fix: privileged roles (instructor/observer) can inject anomalies and
   // uplink critical commands. Gate issuance behind authentication; fail closed
   // when neither the per-identity registry nor the shared secret can
@@ -2567,13 +2627,13 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
       // accepted for registered names (rotation/revocation must be
       // meaningful).
       if (entry.revokedAt) {
-        return res.status(403).json({ error: 'Identity revoked — ask an instructor to re-register this operator' });
+        return failPrivileged('identity-revoked');
       }
       if (!credential || !safeSecretEqual(hashCredential(credential), entry.credentialHash)) {
-        return res.status(403).json({ error: 'Invalid credential for this operator identity' });
+        return failPrivileged('invalid-credential');
       }
       if (entry.role !== requestedRole) {
-        return res.status(403).json({ error: `Identity ${operatorId} is registered as ${entry.role}, not ${requestedRole}` });
+        return failPrivileged('role-mismatch');
       }
     } else {
       // D-03 bootstrap: an unregistered privileged name falls back to the
@@ -2583,15 +2643,16 @@ app.post('/api/auth/token', authRateLimit, (req, res) => {
       // credential path, at which point the shared secret stops working for
       // it.
       if (!TOKEN_REGISTRATION_SECRET) {
-        return res.status(403).json({ error: 'Privileged role issuance disabled: TOKEN_REGISTRATION_SECRET not configured on server' });
+        return failPrivileged('registration-secret-not-configured');
       }
       if (!safeSecretEqual(registrationSecret, TOKEN_REGISTRATION_SECRET)) {
-        return res.status(403).json({ error: 'Invalid registrationSecret for privileged role' });
+        return failPrivileged('invalid-registration-secret');
       }
     }
     // A valid credential (or bootstrap secret) authenticates the caller, so
     // the named identity it supplies is trusted.
     operatorIdTrusted = true;
+    if (operatorId) clearAuthFailureBackoff(operatorId);
   }
   // SEC-01: mint a unique, unguessable server-side identity (randomUUID —
   // 128-bit, collision-resistant, replacing the predictable Math.random() FC-
@@ -3179,6 +3240,56 @@ const AarRecordSchema = z.looseObject({
     userTimeSeconds: z.number().min(0),
     basis: z.literal('planning_estimate').optional(),
   }).strict().optional(),
+  // Evidence pack step 7: the step-2/3/4 fields are now SIGNED for records
+  // minted with certificateHashV2:true (see aarCanonicalization.ts), so they
+  // stop riding through as unexamined loose extras (the same reason
+  // seniorBaselineComparison is validated above) and get strict sub-schemas
+  // mirroring it. A malformed value in a now-signed field is a schema reject,
+  // not a digest over garbage. Bounds mirror the producers:
+  //   - stepCompletions: twinStore/campaignOrchestrator emit at most one
+  //     entry per checklist step; 512 is a generous ceiling no real run
+  //     reaches (a longer list is a fabricated record, not evidence).
+  //   - journalSnapshot: snapshotMissionJournal caps parameter strings at
+  //     2048 chars / 64 keys and labels at 256 chars, trims to 12,288
+  //     serialized bytes total; injected parameters are bounded scalars.
+  // Legacy records (no marker) are unaffected: every entry stays optional.
+  certificateHashV2: z.boolean().optional(),
+  profileId: z.string().min(1).max(128).optional(),
+  spacecraftModelId: z.string().min(1).max(128).optional(),
+  scenarioPackId: z.string().min(1).max(128).optional(),
+  scenarioSourceHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  profileSchemaVersion: z.number().int().min(0).optional(),
+  stepCompletions: z.array(z.object({
+    id: z.string().min(1).max(128),
+    seconds: z.number().min(0),
+  }).strict()).max(512).optional(),
+  journalSnapshot: z.object({
+    version: z.literal(1),
+    truncated: z.boolean(),
+    omittedCount: z.number().int().min(0),
+    events: z.array(z.object({
+      seq: z.number().int().min(0),
+      kind: z.enum(['inject', 'clear', 'command']),
+      atMissionTimeSeconds: z.number().min(0),
+      wallClockMs: z.number().min(0),
+      label: z.string().max(256).optional(),
+      faultType: z.string().max(128).optional(),
+      intensity: z.number().min(0).optional(),
+      injectParams: z.record(
+        z.string(),
+        z.union([z.number().finite(), z.boolean()]),
+      ).refine((o) => Object.keys(o).length <= 64, { message: 'injectParams exceeds 64 keys' }).optional(),
+      commandName: z.string().max(128).optional(),
+      parameters: z.record(
+        z.string(),
+        z.union([
+          z.number().finite(),
+          z.boolean(),
+          z.string().max(2048),
+        ]),
+      ).refine((o) => Object.keys(o).length <= 64, { message: 'parameters exceeds 64 keys' }).optional(),
+    }).strict()).max(512),
+  }).strict().optional(),
 }).refine(
   (r) => r.durationSeconds !== undefined || r.elapsedSeconds !== undefined,
   { message: 'durationSeconds (or elapsedSeconds) is required' },
@@ -3707,7 +3818,7 @@ io.use((socket, next) => {
   const allowGuest = process.env.ALLOW_GUEST === 'true';
   if (!token) {
     if (allowGuest) {
-      socket.data.user = { operatorId: `GUEST-${socket.id.slice(0, 4).toUpperCase()}`, role: 'trainee' as MissionRole, callsign: 'GUEST' } as JwtPayload;
+      socket.data.user = { operatorId: `GUEST-${socket.id.slice(0, 4).toUpperCase()}`, role: 'trainee' as MissionRole, callsign: 'GUEST', isGuest: true } as JwtPayload;
       return next();
     }
     recordHandshakeFailure('missing_token');
@@ -3718,6 +3829,12 @@ io.use((socket, next) => {
     if (!decoded.operatorId || !decoded.role) throw new Error('Invalid claims');
     // D-03: revoked token ids fail closed on the socket path too.
     if (decoded.jti && revokedTokenIds.has(decoded.jti)) throw new Error('Token revoked');
+    // isGuest is a server-side-only marker (JwtPayload, auth.ts): the sole
+    // lawful source is the synthetic guest minted in the no-token branch above.
+    // A verified token carrying isGuest:true must not smuggle the guest
+    // passthrough in refuseIfSessionTokenStale (which skips exp/revocation on
+    // that flag) — strip it before assignment, so no token claim can ever set it.
+    delete decoded.isGuest;
     socket.data.user = decoded;
     return next();
   } catch (err) {
@@ -3745,11 +3862,39 @@ function roomSessionBroadcast(s: RoomSession): RoomSessionBroadcast {
   return rest;
 }
 
+// ─── Socket session-token revalidation (GAP-4) ───────────────────────────────
+// The handshake middleware (io.use above) verifies the token ONCE, at connect
+// time. A socket that stays connected past its token's exp — or whose jti is
+// revoked mid-session (logout / credential rotation, which lands in
+// revokedTokenIds) — would otherwise keep full command rights until the
+// transport drops. Every state-mutating handler below calls this first: on a
+// stale token it emits UNAUTHORIZED (the stale-session code — the client
+// classifiers in commandConsoleLogic / socketService / MultiplayerRoomModal
+// register it as a refusal), force-disconnects, and returns true so the
+// handler aborts. Guest seats pass through ONLY on the explicit `isGuest`
+// flag set by the ALLOW_GUEST branch above (on the server-constructed object,
+// never on a decoded token — the handshake strips any isGuest claim before
+// assignment above) — never on the absence of jti/exp:
+// the handshake requires only operatorId/role, so a verified token minted
+// without exp/jti (an external signer sharing the HS256 secret, or the dev
+// fallback) would satisfy an absence test and sail through forever. A
+// non-guest token with no numeric exp is therefore stale by definition.
+function refuseIfSessionTokenStale(socket: Socket, user: JwtPayload): boolean {
+  if (user?.isGuest) return false; // guest seat — nothing to revalidate
+  const expired = typeof user?.exp !== 'number' || user.exp * 1000 <= Date.now();
+  const revoked = Boolean(user?.jti && revokedTokenIds.has(user.jti));
+  if (!expired && !revoked) return false;
+  socket.emit('error', { code: 'UNAUTHORIZED', message: 'Session token expired or revoked — reconnect with a fresh mission token' });
+  socket.disconnect(true);
+  return true;
+}
+
 io.on('connection', (socket) => {
   const user: JwtPayload = socket.data.user;
   log.info({ operatorId: user?.operatorId || socket.id, role: user?.role, socketId: socket.id, algo: JWT_ALGO }, `[Socket Connected] Operator: ${user?.operatorId || socket.id} Role: ${user?.role} Algo:${JWT_ALGO}`);
 
   socket.on('join_room', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     // S1-2(b): the join budget must survive reconnects. The per-socket bucket
     // alone is reset on disconnect (SEC-08 contract), so a reconnect loop got
     // a fresh 10-join budget on every socket. The verified operatorId from
@@ -3867,6 +4012,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('inject_anomaly', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     const userRole: MissionRole = user.role;
     if (userRole !== 'instructor') {
       socket.emit('error', { code: 'FORBIDDEN', message: 'Only instructor role may inject anomalies' });
@@ -3920,6 +4066,7 @@ io.on('connection', (socket) => {
   // broadcasts the session state so trainees render the nominal state. RBAC and
   // validation mirror the inject_anomaly handler above.
   socket.on('clear_faults', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     const userRole: MissionRole = user.role;
     if (userRole !== 'instructor') {
       socket.emit('error', { code: 'FORBIDDEN', message: 'Only instructor role may clear faults' });
@@ -3954,6 +4101,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('telecommand_uplink', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     // I7: RBAC + rate limit (any role could previously uplink)
     const userRole: MissionRole = user.role;
     // SRV-L10 fix: parse the payload exactly once — the previous code ran
@@ -4018,6 +4166,7 @@ io.on('connection', (socket) => {
   // telecommand_uplink / clear_faults) still guard the instructor-only
   // surface for an instructor seated at a second console.
   socket.on('host_state', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     if (isHostStateRateLimited(socket.id)) {
       socket.emit('error', { code: 'RATE_LIMITED', message: 'Mirror rate limited: max 130 per 10s' });
       return;
@@ -4098,6 +4247,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('host_command', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     if (isHostCommandRateLimited(socket.id)) {
       socket.emit('error', { code: 'RATE_LIMITED', message: 'Host command rate limited: max 20 per 10s' });
       return;
@@ -4190,6 +4340,7 @@ io.on('connection', (socket) => {
   // blocked every other seat from claiming hosting (HOST_TAKEN forever).
   // zod-validated + membership-checked; journals the release once.
   socket.on('host_release', (raw: unknown) => {
+    if (refuseIfSessionTokenStale(socket, user)) return;
     // A-7 fix (Wave 13 audit): rate-limit the explicit release path. Without a
     // budget a seat could spam host_release to churn the host seat and flood
     // the journal / room rebroadcasts.
@@ -4458,7 +4609,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 // Held in a module-local const (never exported) so the shape is inferred
 // once; the explicit annotation keeps `typeof import('../src/server.js')
 // ['__test__']` fully typed for the suites that use it in type position.
-const testSurface = { app, io, server, activeSessions, joinRateLimiter, operatorJoinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, MAX_JOURNAL_EVENTS, MAX_JOURNAL_TOTAL_BYTES, journalBodyBytes, JOURNAL_PAGE_DEFAULT_LIMIT, JOURNAL_PAGE_MAX_LIMIT, MAX_MIRROR_SAMPLES, packValidators, reservePackPublishQuota, MAX_PACKS_PER_OPERATOR, appendMirrorSampleForTest, JOIN_CHURN_JOURNAL_BUDGET, journalReadersPrunedTotalForTest: () => journalReadersPrunedTotal, pruneJournalReadersForTest: pruneJournalReaders, shouldRollUpMembershipForTest: shouldRollUpMembership, recordChurnRollupForTest: recordChurnRollup, isMembershipChurnEventForTest: isMembershipChurnEvent, CHURN_ROLLUP_ACTOR_FOR_TEST: CHURN_ROLLUP_ACTOR, TelecommandSchemaForTest: TelecommandSchema, reconnectRoomForTest: (roomId: string) => { const existing = activeSessions.get(roomId); if (existing) activeSessions.set(roomId, existing); }, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
+const testSurface = { app, io, server, activeSessions, joinRateLimiter, operatorJoinRateLimiter, injectRateLimiter, clearRateLimiter, telecommandRateLimiter, hostStateRateLimiter, hostCommandRateLimiter, hostReleaseRateLimiter, tokenMintRateLimiter, TOKEN_MINT_MAX, saraswatiRateLimiter, aarPostRateLimiter, aarReadRateLimiter, pruneRateLimiters, rateLimiters: PRUNED_RATE_LIMITERS, resetAuthRateLimitForTest, resetAuthFailureBackoffForTest, resetGlobalRateLimitForTest, journalSafeParameters, countRoomsForOperator, streamCsvFile, safeParseSequence, sweepStaleSessions, getOpssatSlice, getTelemanomSlice, getEsaZipLists, getMlModelsAvailable, socketRoomMap, gcSocketRoomMap, RedisSessionStore, getEsaAdbIndex, readEsaAdbLines, esaAdbIndexCache, esaAdbIndexInFlight, tleCache, tleInFlight, safeSecretEqual, validateScenarioPack, socketHandshakeTotalByReason, roomLifecycleTotal, injectAlarmLatencySamples, esaAdbIndexHitsTotal, revokedTokenIds, hashCredential, canJoinRoomForTest: (socket: Parameters<typeof canJoinRoom>[0], roomId: string) => canJoinRoom(socket, roomId, (id) => activeSessions.get(id)), pendingJournalSealCount, getEsaAdbLabels, esaAdbLabelsCache, esaAdbLabelsInFlight, weightUpdateAcks, getScenarioPackOwnership, restoreSessionCheckpointForTest: restoreSessionCheckpoint, telemetryRateLimiter, authorizeCommandActionForTest: authorizeCommandAction, deleteSessionForTest: deleteSession, journalRoomEventForTest: journalRoomEvent, resolveRepoRoot, MAX_JOURNAL_EVENTS, MAX_JOURNAL_TOTAL_BYTES, journalBodyBytes, JOURNAL_PAGE_DEFAULT_LIMIT, JOURNAL_PAGE_MAX_LIMIT, MAX_MIRROR_SAMPLES, packValidators, reservePackPublishQuota, MAX_PACKS_PER_OPERATOR, appendMirrorSampleForTest, JOIN_CHURN_JOURNAL_BUDGET, journalReadersPrunedTotalForTest: () => journalReadersPrunedTotal, pruneJournalReadersForTest: pruneJournalReaders, shouldRollUpMembershipForTest: shouldRollUpMembership, recordChurnRollupForTest: recordChurnRollup, isMembershipChurnEventForTest: isMembershipChurnEvent, CHURN_ROLLUP_ACTOR_FOR_TEST: CHURN_ROLLUP_ACTOR, TelecommandSchemaForTest: TelecommandSchema, reconnectRoomForTest: (roomId: string) => { const existing = activeSessions.get(roomId); if (existing) activeSessions.set(roomId, existing); }, shutdownForTest: shutdown, journalArchive, archivedJournalReaders, journalArchivedAt, roundReceiptArchive, roundReceiptArchivedAt, JOURNAL_ARCHIVE_CAP, JOURNAL_ARCHIVE_RETENTION_MS, JOURNAL_ARCHIVE_HARD_CAP, evictJournalArchive, evictRoundReceiptArchive, openRounds };
 export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof testSurface);
 /**
  * W59/ISS-04: restore sessions from the last-good checkpoint at boot.
@@ -4488,19 +4639,64 @@ export const __test__: typeof testSurface = isTest ? testSurface : ({} as typeof
  */
 async function restoreSessionCheckpoint(): Promise<void> {
 try {
+  // DEFECT-1 ordering fix: PEEK first, hydrate, consume ONLY after a
+  // successful hydrate. Consuming before deserialize (the old order) renamed
+  // the checkpoint to .consumed before anything was restored, so a kill /
+  // power-loss (or an unflushed Redis snapshot) mid-loop lost every
+  // unrestored session forever. With peek-first, a mid-hydrate death leaves
+  // the checkpoint on disk and the next boot retries it.
   const checkpoint = await loadSessionCheckpoint();
   if (!checkpoint) return; // fresh install, or nothing durable to restore
 
   let restored = 0;
   let skipped = 0;
+  // Sessions that fail to deserialize are NOT silently destroyed: they are
+  // re-saved as the remainder checkpoint below so the next boot retries them.
+  const remainder: Record<string, string> = {};
   for (const [roomId, raw] of Object.entries(checkpoint.sessions)) {
     const session = deserializeSession(raw);
     if (!session) {
       skipped += 1;
+      remainder[roomId] = raw;
       continue;
     }
     activeSessions.set(roomId, session);
     restored += 1;
+  }
+
+  if (Object.keys(remainder).length > 0) {
+    // W4 byte-preservation (remainder path): retire the PEEKED original via
+    // consume FIRST (rename live → .consumed, queued ahead of the save —
+    // sequential awaits on the ONE store queue, persistence.ts
+    // enqueueStoreTask), preserving the FULL {good, corrupt} bytes in
+    // .consumed for manual recovery, and ONLY THEN save the remainder-only
+    // file as the new live checkpoint (tmp + rename). Consuming AFTER the
+    // re-save would rename the remainder file itself aside and destroy the
+    // very sessions this boot failed to restore — the conditional below
+    // exists for that. Best-effort like the rest of restore: a failed
+    // remainder re-save is logged, never fatal (this boot's sessions are in
+    // memory; the next boot retries nothing — see the kill-window table in
+    // the W4 fix report).
+    try {
+      await consumeSessionCheckpoint(); // ignore return: already peeked+hydrated
+      await saveSessionCheckpoint('restore-remainder', remainder);
+    } catch (err) {
+      log.error({ err, skipped }, '[Boot] could not re-save unrestored checkpoint remainder');
+    }
+  }
+
+  // Hydrate succeeded — consume the checkpoint this boot actually read, but
+  // ONLY on the clean path (nothing skipped), where the file still holds
+  // exactly what was peeked and restored. On the remainder path the consume
+  // already ran ABOVE, BEFORE the remainder re-save: consumeSessionCheckpoint
+  // is atomic inside the store queue (read + parse + rename in ONE queued
+  // closure) and retires whatever file is current at its turn, so running it
+  // again now would rename the freshly saved remainder live file aside and
+  // destroy the very sessions this boot failed to restore. Running it FIRST
+  // (remainder path) instead parks the peeked original in .consumed
+  // (W4 byte-preservation) and leaves the remainder as the final live file.
+  if (Object.keys(remainder).length === 0) {
+    await consumeSessionCheckpoint();
   }
 
   if (restored === 0 && skipped === 0) {
@@ -4514,6 +4710,9 @@ try {
 } catch (err) {
   // Never fatal. A gateway that refuses to boot because a checkpoint file is
   // unreadable would turn a degraded-but-running service into a full outage.
+  // DEFECT-1: any failure above leaves the peeked checkpoint on disk (consume
+  // has not run yet, or the remainder was re-saved), so the next boot retries
+  // the unrestored sessions instead of losing them forever.
   log.error({ err }, '[Boot] checkpoint restore failed; starting with an empty store');
 }
 }

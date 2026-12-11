@@ -108,7 +108,7 @@ test('RW-2 bearing → recover via spare (ADCS-RW-001); instructor inject → al
   // ── G2 input-to-render measurement: instructor inject click → alarm element ──
   // Accessible name is "Open instructor injection panel" (aria-label) — regex name
   // matching in getByRole is case-SENSITIVE, hence the /i flag.
-  await page.getByRole('button', { name: 'Open tools menu' }).click();
+  await page.getByRole('button', { name: 'Tools' }).click();
   await page.getByRole('menuitem', { name: 'Open instructor injection panel' }).click();
   const injectButton = page.getByRole('button', { name: /ADCS: ST-1 Lock Loss/ });
   await expect(injectButton).toBeVisible();
@@ -139,8 +139,8 @@ test('CCSDS inspector opens and shows CRC-verified packets', async ({ page }) =>
   // Canvas-free (ENH-02 robustness, see the recovery walk above).
   await page.goto('/?view=groundtrack');
   // Open the real inspector via the header button (MissionHeader → ModalLayer).
-  await page.getByRole('button', { name: 'Open tools menu' }).click();
-  await page.getByRole('menuitem', { name: 'Open CCSDS telemetry packet inspector' }).click();
+  await page.getByRole('button', { name: 'Tools' }).click();
+  await page.getByRole('menuitem', { name: 'Open CCSDS packet visualiser' }).click();
   await expect(page.getByRole('heading', { name: 'CCSDS Packet Inspector' })).toBeVisible({ timeout: 8000 });
 
   // Packets stream in every 400ms (CCSDSPacketInspectorModal). A row shows "VALID" only

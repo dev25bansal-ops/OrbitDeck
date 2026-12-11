@@ -59,6 +59,7 @@ import { isJoinFailure, JOIN_FAILURE_CODES } from './socketService';
  */
 const ROOM_ADMISSION_CODES = [
   'UNAUTHENTICATED',
+  'UNAUTHORIZED',
   'ROOM_NOT_FOUND',
   'ROOM_HAS_INSTRUCTOR',
   'HANDOVER_NOT_AUTHORIZED',
@@ -84,6 +85,14 @@ describe('isJoinFailure — the codes that DO mean the join failed', () => {
     // trainee trying to take over an instructor-owned room hung until timeout.
     expect(isJoinFailure('HANDOVER_NOT_AUTHORIZED', '')).toBe(true);
     expect(JOIN_FAILURE_CODES.has('HANDOVER_NOT_AUTHORIZED')).toBe(true);
+  });
+
+  it('classifies UNAUTHORIZED as a join failure (GAP-4 stale session token)', () => {
+    // The gateway's per-event revalidation emits UNAUTHORIZED on join_room when
+    // the session token went stale between connect and join; unregistered, the
+    // join hung until timeout instead of settling by the error.
+    expect(isJoinFailure('UNAUTHORIZED', 'Session token expired or revoked — reconnect with a fresh mission token')).toBe(true);
+    expect(JOIN_FAILURE_CODES.has('UNAUTHORIZED')).toBe(true);
   });
 
   it('classifies every entitlement refusal as a join failure', () => {

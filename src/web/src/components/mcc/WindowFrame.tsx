@@ -316,12 +316,14 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({ win, viewport, active 
   // requestAnimationFrame: pending drag updates must still land before pointerup assertions.
   const pendingPointerRef = useRef<React.PointerEvent | null>(null);
   const moveRafRef = useRef<number | null>(null);
+  // oxlint-disable react-hooks/exhaustive-deps -- onPointerMove is recreated every render; listing it would defeat the rAF coalescing (new callback identity each render)
   const flushPendingMove = React.useCallback(() => {
     const e = pendingPointerRef.current;
     pendingPointerRef.current = null;
     moveRafRef.current = null;
     if (e) onPointerMove(e);
-  }, [onPointerMove]);
+  }, []);
+  // oxlint-enable react-hooks/exhaustive-deps
   const onPointerMoveCoalesced = (e: React.PointerEvent): void => {
     if (dragRef.current === null) return;
     pendingPointerRef.current = e;

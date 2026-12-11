@@ -43,6 +43,7 @@ namespace OrbitDeck.SrdViewer
         private float _rw2Friction = 0.011f;
         private float _rw2Temp = 24.5f;
         private float _radiatorTemp = 18.2f;
+        private bool _simYieldWarned = false; // edge-trigger latch: stale-live substitution warning fires once per episode
 
         // Mirrors SrdConnection.LastStateArrivedAtUtc: UTC epoch milliseconds.
         // Kept here (rather than Time.time) so both sides subtract timestamps
@@ -142,10 +143,37 @@ namespace OrbitDeck.SrdViewer
                                                     CurrentUtcMs(), 2000.0);
             if (ShouldYieldToLive(isLiveConnected, autoActivateWhenOffline, forceDemoMode))
             {
+                _simYieldWarned = false; // live resumed: re-arm the stale-episode warning below
                 return;
             }
 
             if (!isSimulationActive) return;
+
+            // Edge-triggered (once per stale episode, not per frame): when
+            // live truth is stale/absent the simulator silently substitutes
+            // synthetic telemetry, so a display PC pointed at a dead endpoint
+            // would show fake data with no log. The `State != Disconnected`
+            // guard keeps the never-attempted boot path (state never left its
+            // initial value, no connection ever tried) silent; once a real
+            // attempt has run, the state is Connecting/Reconnecting/Connected
+            // and the substitution is reported. Intentional forceDemoMode
+            // stays silent. Debug.LogWarning only: this class has no
+            // status/HUD event channel of its own, and SrdConnection.OnStatus
+            // is an event only its declaring type can raise (no public
+            // status-raising method exists there), so there is no existing
+            // surface to also write to.
+            if (!isLiveConnected && !forceDemoMode && connection != null && connection.State != SrdConnState.Disconnected)
+            {
+                if (!_simYieldWarned)
+                {
+                    _simYieldWarned = true;
+                    Debug.LogWarning("[SRD-Sim] Live stream stale/absent — showing simulated telemetry (connection state: " + connection.State + ").");
+                }
+            }
+            else
+            {
+                _simYieldWarned = false;
+            }
 
             // Tick at 10 Hz.
             //

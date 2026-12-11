@@ -55,6 +55,62 @@ export function horizonCentralAngleRad(
 }
 
 /**
+ * Earth central angle (radians) at which a satellite at `altitudeKm` passes at
+ * exactly `minElevationDeg` above the station horizon — the visibility
+ * footprint for that station at that altitude.
+ *
+ * Closed form, from the same spherical geometry `orbitalGeometry.lookAngles`
+ * evaluates forward (src/utils/orbitalGeometry.ts:70):
+ *
+ *     sinEl = (rs·cos(psi) − Re) / rho,   rho² = rs² + Re² − 2·rs·Re·cos(psi)
+ *
+ * Setting sinEl = sin(minEl), isolating (rs·cos(psi) − Re) = sinEl·rho and
+ * squaring gives a quadratic in cos(psi):
+ *
+ *     a·cos²(psi) + b·cos(psi) + c = 0 with
+ *       a = rs²,  b = −2·rs·Re·cos²El,  c = Re²·cos²El − rs²·sin²El
+ *
+ * discriminant Δ = b² − 4ac. Squaring admits a second, spurious root at the
+ * same |sinEl| on the far side of the planet (negative elevation); the
+ * physical footprint is the LARGER root, psi = acos((−b + √Δ) / 2a), which
+ * additionally satisfies the unsquared sign condition rs·cos(psi) − Re ≥ 0.
+ * The root is clamped, and any degenerate input (non-finite altitude or
+ * radius, Δ < 0 — a min elevation the altitude can never reach) yields an
+ * empty (zero-angle) footprint rather than NaN. At minEl = 0 the formula
+ * reduces to the folder's horizon law `acos(Re / rs)`
+ * (`horizonCentralAngleRad` above), which is used directly at elevation 0.
+ */
+export function minElevationCentralAngleRad(
+  altitudeKm: number,
+  minElevationDeg: number,
+  earthRadiusKm: number = EARTH_RADIUS_KM,
+): number {
+  const h = Number.isFinite(altitudeKm) ? Math.max(0, altitudeKm) : 0;
+  const rs = earthRadiusKm + h;
+  if (!Number.isFinite(rs) || rs <= 0 || !Number.isFinite(earthRadiusKm) || earthRadiusKm <= 0) {
+    return 0;
+  }
+  const elDeg = Number.isFinite(minElevationDeg)
+    ? Math.min(90, Math.max(0, minElevationDeg))
+    : 0;
+  if (elDeg <= 0) return horizonCentralAngleRad(h, earthRadiusKm);
+  if (elDeg >= 90) return 0;
+  const el = (elDeg * Math.PI) / 180;
+  const sinEl = Math.sin(el);
+  const cosEl = Math.cos(el);
+  const a = rs * rs;
+  const b = -2 * earthRadiusKm * rs * cosEl * cosEl;
+  const c = earthRadiusKm * earthRadiusKm * cosEl * cosEl - rs * rs * sinEl * sinEl;
+  const disc = b * b - 4 * a * c;
+  if (!Number.isFinite(disc) || disc < 0 || a === 0) return 0;
+  // Larger root: the smaller one satisfies |sinEl| at a negative elevation
+  // (the spurious far-side solution introduced by squaring) — see header doc.
+  const root = (-b + Math.sqrt(disc)) / (2 * a);
+  if (!Number.isFinite(root)) return 0;
+  return Math.acos(Math.max(-1, Math.min(1, root)));
+}
+
+/**
  * Pure: footprint radius in SCENE units for the given altitude. The scene
  * globe has radius SCENE_EARTH_RADIUS (tuning.ts), so an angular footprint of
  * psi radians maps to an arc/chord disc of psi * SCENE_EARTH_RADIUS units.

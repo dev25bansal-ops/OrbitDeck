@@ -41,7 +41,7 @@ import type {
   ThermalNodeId,
 } from '../../types/satellite';
 import { AICoPilotModal } from './AICoPilotModal';
-import { CHANNEL_CATALOG } from '../../data/channelCatalog';
+import { getChannelCatalog } from '../../data/channelResolver';
 
 /**
  * K4-25 — the co-pilot's engine claim. `getApiToken` is mocked at the module boundary so the
@@ -739,7 +739,7 @@ describe('greeting channel count (NEW-AIC-128)', () => {
   it('states the count the catalogue actually holds, not a literal', () => {
     mountCoPilot();
     const body = document.body.textContent ?? '';
-    expect(body).toContain(`catalog lists ${CHANNEL_CATALOG.length} telemetry channels`);
+    expect(body).toContain(`catalog lists ${getChannelCatalog().length} telemetry channels`);
     expect(body).not.toContain('128 telemetry parameters');
     expect(body).not.toContain('monitoring all');
   });

@@ -9,7 +9,7 @@
  * and raw HTML in the source text is escaped and shown verbatim.
  */
 import React, { useState } from 'react';
-import { parseMarkdown, type Block, type ListItem } from './markdownParse';
+import { parseMarkdown, slugifyHeading, type Block, type ListItem } from './markdownParse';
 
 const MAX_SOURCE_LENGTH = 100_000;
 
@@ -127,13 +127,20 @@ function renderBlock(b: Block, k: string, onNavigateSection?: NavigateSection): 
   switch (b.kind) {
     case 'heading': {
       // H1..H4 in the source become h2..h5 — the workspace supplies the h1.
+      // id = the heading's unique anchor slug (assigned by parseMarkdown, the
+      // same value extractToc reports) so #fragment deep links land here;
+      // slugifyHeading is the fallback for hand-built blocks without one.
       const cls =
         b.level === 1
-          ? 'mt-9 mb-3 font-display text-3xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
+          ? 'mt-9 mb-3 scroll-mt-24 font-display text-3xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
           : b.level === 2
-            ? 'mt-9 mb-3 font-display text-2xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
-            : 'mt-6 mb-2 text-lg font-semibold leading-snug text-brief-ink';
-      return React.createElement(`h${Math.min(b.level + 1, 6)}`, { key: k, className: cls }, renderInline(b.text, k, onNavigateSection));
+            ? 'mt-9 mb-3 scroll-mt-24 font-display text-2xl font-semibold leading-tight tracking-tight text-brief-ink first:mt-0'
+            : 'mt-6 mb-2 scroll-mt-24 text-lg font-semibold leading-snug text-brief-ink';
+      return React.createElement(
+        `h${Math.min(b.level + 1, 6)}`,
+        { key: k, id: b.slug ?? slugifyHeading(b.text), className: cls },
+        renderInline(b.text, k, onNavigateSection),
+      );
     }
     case 'paragraph':
       return (

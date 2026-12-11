@@ -4,14 +4,17 @@
  * compileScenario (YAML → FDIRScenario, diagnostics on failure). Pure — no
  * network, no twin.
  */
-import { describe, it, expect } from 'vitest';
-import { stringify } from 'yaml';
+import { describe, it, expect, afterEach } from 'vitest';
+import { stringify, parse } from 'yaml';
 import {
   validateScenarioAgainstSchema,
   compileScenario,
   LOADER_DIAGNOSTICS_CAP,
   loaderDiagnostics,
 } from './loader';
+import { resolveScenarioFault } from './faultRouting';
+import { compileSpacecraftProfile } from '../data/spacecraftProfile';
+import { setActiveProfile } from '../data/channelResolver';
 
 const VALID_DOC = {
   scenario_id: 'SCN-ADCS-99',
@@ -256,8 +259,11 @@ describe('D-47: bounded loader diagnostics ring', () => {
  * W59 (ISS-20): the SHAPE gate.
  *
  * validateScenarioDocument (src/shared/scenarioSchema.ts) owns the SEMANTIC rules and reads
- * with String()/Number() coercion - deliberately, because the four bundled packs and the
- * D-28 flight-data templates were authored against that forgiving reading. What it never
+ * most fields with String()/Number() coercion - deliberately, because the four bundled packs and the
+ * D-28 flight-data templates were authored against that forgiving reading. (Its two timing
+ * fields, trigger_time_s/time_limit_s, are typeof-guarded there since the Number() throw sweep;
+ * a mis-typed value on those is now reported by the shared validator itself and never reaches
+ * this gate.) What it never
  * checked was whether a field has the TYPE scenario.schema.json declares, so every case
  * below validated CLEAN and then compiled into a scenario carrying a coerced value.
  *
@@ -378,6 +384,11 @@ describe('W59: the loader rejects mis-typed fields the shared validator coerces'
   it('reports EVERY mis-typed field, not just the first', () => {
     // A gate that stopped at the first error would force an instructor through one
     // fix-reload-reveal-next round-trip per defect.
+    // NOTE: trigger_time_s is now also reported by the SHARED validator
+    // (typeof-guarded there), and compileScenario short-circuits on schema errors
+    // before the shape gate runs — so a document mixing a shared-validator defect
+    // with shape-gate-only defects reports only the schema errors. The
+    // every-field property is pinned below with shape-gate-only defects.
     const doc = clone();
     doc['title'] = 42;
     doc['summary'] = null;
@@ -387,9 +398,18 @@ describe('W59: the loader rejects mis-typed fields the shared validator coerces'
     const last = loaderDiagnostics[loaderDiagnostics.length - 1];
     expect(last.source).toBe(source);
     const errors = last.errors.join('\n');
-    expect(errors).toContain('/title');
-    expect(errors).toContain('/summary');
     expect(errors).toContain('/trigger_time_s');
+
+    const shapeOnly = clone();
+    shapeOnly['title'] = 42;
+    shapeOnly['summary'] = null;
+    const shapeSource = 'test://w59-shape/multi-shape-only.yaml';
+    expect(compileScenario(stringify(shapeOnly), shapeSource)).toBeNull();
+    const shapeLast = loaderDiagnostics[loaderDiagnostics.length - 1];
+    expect(shapeLast.source).toBe(shapeSource);
+    const shapeErrors = shapeLast.errors.join('\n');
+    expect(shapeErrors).toContain('/title');
+    expect(shapeErrors).toContain('/summary');
   });
 });
 
@@ -867,5 +887,482 @@ describe('A4: loader records an inert-parameter WARNING and still loads the pack
     const source = 'test://a4-inert/no-parameters.yaml';
     expect(compileScenario(stringify(doc), source)).not.toBeNull();
     expect(warningsFor(source)).toEqual([]);
+  });
+});
+
+/**
+ * G2: the loader stamp preserves the authored-vs-defaulted distinction.
+ *
+ * compileScenario used to stamp `intensity: compiledInject.intensity`
+ * UNCONDITIONALLY. compileInjectBlock sanitizes `inject.intensity ??
+ * parameters.intensity` with absent → 1.0 (faultRouting.ts:394), so every
+ * compiled pack carried an explicit intensity and resolveScenarioIntensity's
+ * profile-defaults rung was unreachable for YAML packs — including shipped
+ * packs that omit intensity on purpose (01/02/03/04/08) while 07/09 declare
+ * 1.0 explicitly to PIN nominal. The stamp is now conditional on the pack's
+ * own declaration, on either source path; a declared value still arrives
+ * through the sanitized compiledInject.intensity (the shared validator has
+ * already bounded it to [0.1, 2], scenarioSchema.ts:238-243).
+ */
+describe('G2: compileScenario stamps intensity only when the pack declared one', () => {
+  const docWithInject = (inject: Record<string, unknown>): string => {
+    const doc = structuredClone(VALID_DOC) as Record<string, unknown>;
+    doc['inject'] = inject;
+    return stringify(doc);
+  };
+
+  it('omits the intensity key when the YAML declares none on either path', () => {
+    const s = compileScenario(
+      docWithInject({ fault_type: 'RW2_BEARING_DEGRADATION' }),
+      'test://g2-stamp/omitted.yaml',
+    );
+    expect(s).not.toBeNull();
+    expect(s!.injectParams).not.toHaveProperty('intensity');
+    expect(Object.prototype.hasOwnProperty.call(s!.injectParams, 'intensity')).toBe(false);
+  });
+
+  it('stamps a declared 1.0 — an explicit nominal pin is a declaration, not an absence', () => {
+    const s = compileScenario(
+      docWithInject({ fault_type: 'RW2_BEARING_DEGRADATION', intensity: 1.0 }),
+      'test://g2-stamp/declared-1.0.yaml',
+    );
+    expect(s).not.toBeNull();
+    expect(s!.injectParams).toHaveProperty('intensity', 1.0);
+  });
+
+  it('stamps a declared 0.5 verbatim (schema-bounded, sanitize is identity inside [0.1, 2])', () => {
+    const s = compileScenario(
+      docWithInject({ fault_type: 'RW2_BEARING_DEGRADATION', intensity: 0.5 }),
+      'test://g2-stamp/declared-0.5.yaml',
+    );
+    expect(s).not.toBeNull();
+    expect(s!.injectParams).toHaveProperty('intensity', 0.5);
+  });
+
+  it('stamps parameters.intensity when only the fallback path declares one', () => {
+    // Mirrors compileInjectBlock's `inject.intensity ?? parameters.intensity`
+    // source expression (faultRouting.ts:394) and the shared validator's
+    // second bound (scenarioSchema.ts:241-243): the fallback declaration is
+    // authored intent exactly like the top-level key.
+    const s = compileScenario(
+      docWithInject({
+        fault_type: 'RW2_BEARING_DEGRADATION',
+        parameters: { intensity: 0.5, friction_rate_per_sec: 0.0015 },
+      }),
+      'test://g2-stamp/parameters-only.yaml',
+    );
+    expect(s).not.toBeNull();
+    expect(s!.injectParams).toHaveProperty('intensity', 0.5);
+    expect(s!.injectParams).toHaveProperty('friction_rate_per_sec', 0.0015);
+  });
+
+  it('keeps every OTHER declared parameter when intensity is omitted', () => {
+    // The conditional stamp must not disturb the numericParams pass-through:
+    // a pack that tunes the ramp without naming an intensity still compiles
+    // with its parameters intact and no intensity key.
+    const s = compileScenario(
+      docWithInject({
+        fault_type: 'RW2_BEARING_DEGRADATION',
+        parameters: { friction_rate_per_sec: 0.0015, friction_coeff_initial: 0.011 },
+      }),
+      'test://g2-stamp/params-no-intensity.yaml',
+    );
+    expect(s).not.toBeNull();
+    expect(s!.injectParams).not.toHaveProperty('intensity');
+    expect(s!.injectParams).toHaveProperty('friction_rate_per_sec', 0.0015);
+    expect(s!.injectParams).toHaveProperty('friction_coeff_initial', 0.011);
+  });
+});
+
+/**
+ * G2 integration (the g2FaultGate harness style, kept in this file so the
+ * faults agent's suite stays untouched): a compiled YAML pack + an active
+ * profile declaring faults.defaults → resolveScenarioFault must reach the
+ * profile rung for an omitted-intensity pack, and must NOT for a pack that
+ * declared 1.0. This is the end-to-end behaviour the conditional stamp
+ * exists for — before it, both packs resolved to the stamped 1.0 and the
+ * profile default was dead on arrival for every YAML pack.
+ */
+describe('G2: a compiled pack resolves intensity through the profile default only when it declares none', () => {
+  /** Activate a profile admitting `enabled` with per-fault defaults (g2FaultGate helper shape). */
+  function activateWithDefaults(enabled: readonly string[], defaults: Record<string, number>): void {
+    const defaultsYaml = Object.entries(defaults)
+      .map(([fault, intensity]) => `    ${fault}: ${intensity}`)
+      .join('\n');
+    const yamlText = `
+schemaVersion: 1
+id: g2-loader-stamp-test
+name: G2 Loader Stamp Test Spacecraft
+channels:
+  - id: g2-loader-stamp-channel
+    title: STAMP TEST
+    unit: ""
+    range: { min: 0, max: 1 }
+faults:
+  enabled: [${enabled.join(', ')}]
+  defaults:
+${defaultsYaml}
+`;
+    const result = compileSpacecraftProfile(parse(yamlText));
+    expect(result.problems, JSON.stringify(result.problems)).toEqual([]);
+    expect(result.profile).not.toBeNull();
+    setActiveProfile(result.profile);
+  }
+
+  afterEach(() => {
+    setActiveProfile(null);
+  });
+
+  function compilePack(inject: Record<string, unknown>, source: string) {
+    const doc = structuredClone(VALID_DOC) as Record<string, unknown>;
+    doc['inject'] = inject;
+    const scenario = compileScenario(stringify(doc), source);
+    expect(scenario, `${source} must compile`).not.toBeNull();
+    return scenario!;
+  }
+
+  it('resolves the profile default (1.6) for a pack that omitted intensity', () => {
+    activateWithDefaults(['RW2_BEARING_DEGRADATION'], { RW2_BEARING_DEGRADATION: 1.6 });
+    const scenario = compilePack(
+      { fault_type: 'RW2_BEARING_DEGRADATION' },
+      'test://g2-stamp-integration/omitted.yaml',
+    );
+    const resolution = resolveScenarioFault(scenario);
+    expect(resolution.problem).toBeUndefined();
+    expect(resolution.fault).toBe('RW2_BEARING_DEGRADATION');
+    expect(resolution.intensity).toBe(1.6);
+  });
+
+  it('keeps a declared 1.0 under the same profile — the pack pinned nominal', () => {
+    activateWithDefaults(['RW2_BEARING_DEGRADATION'], { RW2_BEARING_DEGRADATION: 1.6 });
+    const scenario = compilePack(
+      { fault_type: 'RW2_BEARING_DEGRADATION', intensity: 1.0 },
+      'test://g2-stamp-integration/declared-1.0.yaml',
+    );
+    const resolution = resolveScenarioFault(scenario);
+    expect(resolution.problem).toBeUndefined();
+    expect(resolution.intensity).toBe(1.0);
+  });
+
+  it('falls back to the neutral 1.0 with no profile — the bundled default build is unchanged', () => {
+    // No profile active: omitted packs resolve exactly as they did when the
+    // loader stamped 1.0 unconditionally, which is what makes the fix
+    // byte-identical under the shipped default profile (no defaults declared).
+    const scenario = compilePack(
+      { fault_type: 'RW2_BEARING_DEGRADATION' },
+      'test://g2-stamp-integration/no-profile.yaml',
+    );
+    const resolution = resolveScenarioFault(scenario);
+    expect(resolution.problem).toBeUndefined();
+    expect(resolution.intensity).toBe(1.0);
+  });
+});
+/**
+ * Optional `exercise:` block (exercise-control overlay).
+ *
+ * Contract under test:
+ *   - VALID_DOC (no exercise block) compiles with NO `exercise` key at all —
+ *     byte-identical to before the block existed (bundled packs untouched).
+ *   - A valid block compiles and is stamped verbatim on the scenario.
+ *   - Semantic defects reject at the VALIDATOR: exercise_id mismatch, unknown
+ *     objective test_case_ref, unknown criterion_ref, rubric scale !== 5.
+ *   - A structurally malformed block (present, not a mapping) is EXCLUDED by the
+ *     loader via loaderDiagnostics — compileScenario returns null, never throws.
+ *   - approval_status is advisory metadata (not a run gate) and baseline_pin is
+ *     advisory (derives from scenarioSourceHash) — both compile clean.
+ */
+describe('EXERCISE: the optional exercise-control overlay block', () => {
+  const VALID_EXERCISE = {
+    exercise_id: 'SCN-ADCS-99',
+    approved_by: 'Mission Director',
+    approval_status: 'approved',
+    authority: {
+      exercise_director: 'EXDIR-1',
+      command_chain: ['Flight Director', 'FDO'],
+      abort_authority: 'Flight Director',
+      abort_conditions: ['Spacecraft enters safe mode'],
+    },
+    preconditions: [{ id: 'pre-1', description: 'Twin nominal before inject.' }],
+    objectives: [
+      {
+        id: 'obj-1',
+        statement: 'Isolate the faulting wheel within the step budget.',
+        test_case_refs: ['detect-1', 'recover-1'],
+      },
+    ],
+    anomalies: [{ inject_ref: 'RW2_BEARING_DEGRADATION', inject_authority: 'EXDIR-1' }],
+    success_criteria: [
+      {
+        criterion_ref: 'RW2 current returns to nominal',
+        witnessed_proof: {
+          steps: ['detect-1'],
+          telemetry: [{ parameter: 'RW_CURRENT_DRAW', op: 'eq', value: 0.42 }],
+        },
+        rerun_rule: 'Re-run once from a clean baseline on failure.',
+      },
+    ],
+    baseline_pin: { derived: 'scenarioSourceHash' },
+    simulation_limitations: ['Reaction-wheel friction is a first-order model only.'],
+    rubric: [
+      {
+        element: 'Fault isolation',
+        marker_evidence: { steps: ['detect-1'], telemetry: [{ parameter: 'RW_CURRENT_DRAW', op: 'lt', value: 1 }] },
+        scale: 5,
+        acceptable_min: 3,
+        unacceptable_below: 2,
+        explanation_required: true,
+        retest_rule: 'Retest the failing element after remediation.',
+      },
+    ],
+  };
+
+  function docWith(exercise: unknown) {
+    const doc = structuredClone(VALID_DOC) as Record<string, unknown>;
+    doc['exercise'] = structuredClone(exercise);
+    return doc;
+  }
+
+  it('absent block: compiles with NO exercise key (bundled packs byte-identical)', () => {
+    const scenario = compileScenario(stringify(VALID_DOC), 'test://exercise/absent.yaml');
+    expect(scenario, 'a document with no exercise block must compile').not.toBeNull();
+    expect('exercise' in scenario!).toBe(false);
+    expect(scenario!.exercise).toBeUndefined();
+    expect(validateScenarioAgainstSchema(VALID_DOC)).toEqual([]);
+  });
+
+  it('valid block compiles and is stamped verbatim on the scenario', () => {
+    const scenario = compileScenario(
+      stringify(docWith(VALID_EXERCISE)),
+      'test://exercise/valid.yaml',
+    );
+    expect(scenario, 'a valid exercise block must compile').not.toBeNull();
+    expect(scenario!.exercise).toEqual(VALID_EXERCISE);
+    expect(validateScenarioAgainstSchema(docWith(VALID_EXERCISE))).toEqual([]);
+  });
+
+  it('rejects an exercise_id that does not equal scenario_id', () => {
+    const doc = docWith({ ...VALID_EXERCISE, exercise_id: 'SCN-ADCS-01' });
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/exercise_id'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/id-mismatch.yaml')).toBeNull();
+  });
+
+  it('rejects an objective test_case_ref that is not a step id', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.objectives[0].test_case_refs = ['detect-1', 'no-such-step'];
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/objectives/0/test_case_refs/1'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/bad-ref.yaml')).toBeNull();
+  });
+
+  it('rejects a criterion_ref that is not one of the success_criteria strings', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.success_criteria[0].criterion_ref = 'A criterion the pack never stated';
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/success_criteria/0/criterion_ref'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/bad-criterion.yaml')).toBeNull();
+  });
+
+  it('rejects a rubric scale other than 5', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.rubric[0].scale = 10;
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/rubric/0/scale'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/bad-scale.yaml')).toBeNull();
+  });
+
+  it('rejects an anomaly inject_ref that resolves to a DIFFERENT fault than inject.fault_type', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.anomalies[0].inject_ref = 'POWER_RAIL_FAILURE';
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/anomalies/0/inject_ref'),
+    );
+  });
+
+  it('rejects an unknown approval_status but accepts every declared one (advisory, not a run gate)', () => {
+    const bad = docWith({ ...VALID_EXERCISE, approval_status: 'final' });
+    expect(validateScenarioAgainstSchema(bad)).toContainEqual(
+      expect.stringContaining('/exercise/approval_status'),
+    );
+    for (const status of ['draft', 'approved', 'suspended'] as const) {
+      const ok = compileScenario(
+        stringify(docWith({ ...VALID_EXERCISE, approval_status: status })),
+        `test://exercise/status-${status}.yaml`,
+      );
+      expect(ok, `approval_status "${status}" must compile (advisory metadata, not a run gate)`).not.toBeNull();
+      expect(ok!.exercise!.approval_status).toBe(status);
+    }
+  });
+
+  it('malformed block (not a mapping) EXCLUDES the pack via diagnostics — null, never a crash', () => {
+    const doc = docWith('not-a-mapping');
+    const scenario = compileScenario(stringify(doc), 'test://exercise/malformed.yaml');
+    expect(scenario).toBeNull();
+    // Look up by the unique source rather than slicing by index: the diagnostics
+    // ring is capped (drop-oldest), so an index slice can miss the new entry.
+    const diagnostic = loaderDiagnostics.find((d) => d.source === 'test://exercise/malformed.yaml');
+    expect(diagnostic, 'the malformed pack must be recorded in loaderDiagnostics').toBeDefined();
+    expect(diagnostic!.errors.join('\n')).toContain('/exercise');
+  });
+
+  it('a malformed pack does not poison a following valid compile', () => {
+    expect(compileScenario(stringify(docWith('junk')), 'test://exercise/junk.yaml')).toBeNull();
+    const good = compileScenario(stringify(docWith(VALID_EXERCISE)), 'test://exercise/after-junk.yaml');
+    expect(good, 'a valid pack after a malformed one must still compile').not.toBeNull();
+    expect(good!.exercise).toEqual(VALID_EXERCISE);
+  });
+
+  // Review pins (exercise-block review, findings 1–2): every identity/member-
+  // ship comparison in exerciseErrors must be a strict string check — a
+  // String() coercion lets ["SCN-ADCS-99"] pass as the scenario id and stamp
+  // the array onto typed string fields downstream.
+  it('rejects a non-string (array) exercise_id even when it stringifies equal to scenario_id', () => {
+    const doc = docWith({ ...VALID_EXERCISE, exercise_id: ['SCN-ADCS-99'] });
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/exercise_id'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/array-id.yaml')).toBeNull();
+  });
+
+  it('rejects a nested-array objective test_case_ref even when it stringifies to a step id', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.objectives[0].test_case_refs = [['detect-1']] as unknown as string[];
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/objectives/0/test_case_refs/0'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/nested-ref.yaml')).toBeNull();
+  });
+
+  it('rejects a non-string witnessed_proof steps entry', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.success_criteria[0].witnessed_proof.steps = [123] as unknown as string[];
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/success_criteria/0/witnessed_proof/steps/0'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/numeric-step.yaml')).toBeNull();
+  });
+
+  it('rejects a non-string telemetry op in witnessed_proof', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    (bad.success_criteria[0].witnessed_proof.telemetry as unknown) = [
+      { parameter: 'RW_CURRENT_DRAW', op: 42, value: 0.42 },
+    ];
+    const doc = docWith(bad);
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/exercise/success_criteria/0/witnessed_proof/telemetry/0/op'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/numeric-op.yaml')).toBeNull();
+  });
+
+  // Residual pins (exercise-schema review, findings 1–2, 4): the scenario_id
+  // side of the exercise_id equality, the difficulty/subsystem enum checks, and
+  // the criteria source set must be strict string checks — a String() coercion
+  // on either side lets [value] validate clean and stamp a coerced id downstream.
+  it('rejects a non-string (array) scenario_id even when it stringifies to a pattern-valid id', () => {
+    const doc = { ...docWith(VALID_EXERCISE), scenario_id: ['SCN-ADCS-99'] };
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/scenario_id'),
+    );
+    expect(compileScenario(stringify(doc), 'test://exercise/array-scenario-id.yaml')).toBeNull();
+  });
+
+  it('rejects a non-string (array) difficulty even when it stringifies into the enum', () => {
+    const doc = { ...structuredClone(VALID_DOC), difficulty: ['Elevated'] };
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/difficulty'),
+    );
+  });
+
+  it('rejects a non-string (array) subsystem even when it stringifies into the enum', () => {
+    const doc = { ...structuredClone(VALID_DOC), subsystem: ['adcs'] };
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/subsystem'),
+    );
+  });
+
+  it('rejects a criterion_ref that only matches a non-string success_criteria entry via String()', () => {
+    // Source-side coercion: [123] + ref "123", [null] + ref "null", [["a","b"]] + ref "a,b"
+    // all stringify-equal — none may resolve. Legit string criteria still do (valid-block pin).
+    for (const [criteria, ref] of [
+      [[123], '123'],
+      [[null], 'null'],
+      [[['a', 'b']], 'a,b'],
+    ] as const) {
+      const bad = structuredClone(VALID_EXERCISE);
+      bad.success_criteria[0].criterion_ref = ref;
+      const doc = docWith(bad);
+      doc['success_criteria'] = criteria;
+      expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+        expect.stringContaining('/exercise/success_criteria/0/criterion_ref'),
+      );
+      expect(compileScenario(stringify(doc), `test://exercise/coerced-criterion-${ref}.yaml`)).toBeNull();
+    }
+  });
+
+  it('rejects an empty telemetry op but accepts an absent op', () => {
+    for (const op of ['', '   ']) {
+      const bad = structuredClone(VALID_EXERCISE);
+      (bad.success_criteria[0].witnessed_proof.telemetry as unknown) = [
+        { parameter: 'RW_CURRENT_DRAW', op, value: 0.42 },
+      ];
+      expect(validateScenarioAgainstSchema(docWith(bad))).toContainEqual(
+        expect.stringContaining('/exercise/success_criteria/0/witnessed_proof/telemetry/0/op'),
+      );
+    }
+    const noOp = structuredClone(VALID_EXERCISE);
+    (noOp.success_criteria[0].witnessed_proof.telemetry as unknown) = [
+      { parameter: 'RW_CURRENT_DRAW', value: 0.42 },
+    ];
+    expect(validateScenarioAgainstSchema(docWith(noOp))).toEqual([]);
+  });
+
+  it('rejects a witnessed_proof steps entry that is not a step id (steps ⊆ step ids)', () => {
+    const bad = structuredClone(VALID_EXERCISE);
+    bad.success_criteria[0].witnessed_proof.steps = ['a-freeform-label'];
+    expect(validateScenarioAgainstSchema(docWith(bad))).toContainEqual(
+      expect.stringContaining('/exercise/success_criteria/0/witnessed_proof/steps/0'),
+    );
+  });
+
+  it('a valid pack still compiles clean after the strict-typing pins', () => {
+    const scenario = compileScenario(
+      stringify(docWith(VALID_EXERCISE)),
+      'test://exercise/valid-after-pins.yaml',
+    );
+    expect(scenario).not.toBeNull();
+    expect(scenario!.exercise).toEqual(VALID_EXERCISE);
+  });
+});
+
+// ── Throw/money residuals through the web entry ──────────────────────────────
+// validateScenarioAgainstSchema is validateScenarioDocument; the pins here prove
+// the web diagnostics path (compileScenario -> recordDiagnostic) also survives a
+// null-prototype value that used to throw inside the shared validator.
+describe('throw residuals: web diagnostics never throw on hostile values', () => {
+  it('null-prototype difficulty is reported at the validator, never thrown', () => {
+    const doc = structuredClone(VALID_DOC) as Record<string, unknown>;
+    doc['difficulty'] = Object.create(null);
+    let errors: string[] = [];
+    expect(() => { errors = validateScenarioAgainstSchema(doc); }).not.toThrow();
+    expect(errors).toContainEqual(expect.stringContaining('/difficulty'));
+  });
+
+  it('whitespace-only success_criteria entry is rejected by the shared validator', () => {
+    const doc = structuredClone(VALID_DOC) as Record<string, unknown>;
+    doc['success_criteria'] = ['   '];
+    expect(validateScenarioAgainstSchema(doc)).toContainEqual(
+      expect.stringContaining('/success_criteria/0'),
+    );
+    expect(compileScenario(stringify(doc), 'test://throw-residual/blank-criterion.yaml')).toBeNull();
   });
 });

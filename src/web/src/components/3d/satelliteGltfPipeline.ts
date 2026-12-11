@@ -13,8 +13,9 @@
  * It therefore moved into this `.ts` sibling VERBATIM — the D-30 dish contract, the audit
  * 2.1(c) per-mesh material state set, the audit 4.3 eclipse power ramp, the A16-H2 disposal
  * note and the audit 3.3 LOD geometry all travelled unchanged. `tests/unit/gltfPipeline.test.ts`
- * imports these symbols from the component module, which now re-exports them, so that test
- * (and every other importer) keeps its existing path.
+ * imports these symbols from THIS module (`../../src/components/3d/satelliteGltfPipeline`),
+ * and `SatelliteModelGLTF.tsx` deliberately does NOT re-export them — a re-export trips
+ * oxlint's `react(only-export-components)` just as hard as the original declarations did.
  *
  * Behaviour is bit-for-bit identical: the module-level caches and geometry singletons below
  * were module scope in the component file before and are module scope here now, so their
@@ -42,9 +43,10 @@ import {
  *
  *  W59: this constant moved here WITH `lodSwapDecision` so the decision helper can
  *  keep its original default-parameter form verbatim (a module cycle would be the
- *  only reason to split them). `SatelliteModelGLTF.tsx` re-exports it, so the
- *  existing import path — including `tests/unit/gltfPipeline.test.ts`, which pins
- *  the threshold range — is unchanged. */
+ *  only reason to split them). The frame loops read it via `showLod0At`/`showLod1At`
+ *  (default threshold, no allocation) — `lodSwapDecision` itself is kept for its
+ *  tests. `tests/unit/gltfPipeline.test.ts` imports the constant from this module
+ *  and pins the threshold range. */
 export const GLTF_LOD_SWAP_DISTANCE = 25;
 
 export function isRw1Node(name: string): boolean {
@@ -58,6 +60,22 @@ export function isRw3Node(name: string): boolean {
 }
 export function isRw4Node(name: string): boolean {
   return /RW[_\-# ]?4(?!\d)/i.test(name);
+}
+
+/** Exact beacon-node binding (see the `beaconMat` arm in `prepareGltfScene`):
+ * the intended node is the shipped contract node `LED_BEACON` itself
+ * (mesh/Sphere.004, material LED_BEACON_MAT), so binding is whole-name
+ * equality — the same exact-match style as BUS/RADIATOR/RW_1..4 there. A
+ * substring test (`/LED_BEACON/i`) also matches the shipped GLBs' second
+ * beacon node `LED_BEACON_COLLAR` (mesh/Torus.009, material DARK_CARBON),
+ * which follows `LED_BEACON` in scene-root order, so last-match-wins
+ * traversal overwrote `beaconMat` with the collar's private DARK_CARBON
+ * clone and the frame-loop blink flashed the collar while the LED sphere's
+ * material was never written. Case-sensitive to match the exact-name arms;
+ * the census in `tests/unit/gltfPipeline.test.ts` pins this predicate to
+ * exactly one shipped node per GLB. */
+export function isBeaconNode(name: string): boolean {
+  return name === 'LED_BEACON';
 }
 
 /**
@@ -430,7 +448,7 @@ export function prepareGltfScene(sourceScene: THREE.Object3D, normalMapsEnabled 
     else if (/ST_2_LENS/i.test(name) || name === 'ST_2') parts.st2Mat = activeMat;
     else if (/PANEL_PORT_[123]$/i.test(name)) parts.portPanelMats.push(activeMat);
     else if (/PANEL_STARBOARD_[123]$/i.test(name)) parts.starboardPanelMats.push(activeMat);
-    else if (/LED_BEACON/i.test(name)) parts.beaconMat = activeMat;
+    else if (isBeaconNode(name)) parts.beaconMat = activeMat;
 
     mesh.castShadow = false;
   });
@@ -479,8 +497,18 @@ export function disposePreparedMaterials(parts: GltfParts): void {
  *  fragments MeshoptSimplifier provably cannot reduce), so the distance swap
  *  falls back to a procedural proxy built from shared module geometries — ~1%
  *  of the hero's 8 266 tris, one shared material, no per-instance disposal.
- *  This makes the LOD chain real today; when a real LOD1 GLB lands at the call
- *  site's GLB_LOD1_URL the HEAD probe flips back to the GLB-backed layer. */
+ *  A real LOD1 GLB now ships and is the path taken at distance when its asset
+ *  probe succeeds; this proxy remains the always-available fallback layer.
+ *
+ *  LOD selection here is purely by camera distance: the frame loops show LOD1
+ *  at distance >= `GLTF_LOD_SWAP_DISTANCE` (25) via `showLod1At`/`showLod0At`.
+ *  The quality tiers deliberately do not wire into LOD — qualityTiers.ts tiers
+ *  degrade DPR/IBL/normal maps/clouds/night lights/stars, never the satellite model, so even
+ *  tier 0 ("safe") still downloads both GLBs (hero + LOD1) and distance-swaps
+ *  between them. Whether the LOD1 GLB layer mounts at all is decided by the
+ *  call site's one-time HEAD probe in SatelliteModelGLTF.tsx
+ *  (`checkAssetAvailable`), whose result is cached forever in a module-level
+ *  Map — a failed probe pins the session to this proxy with no retry. */
 const LOD1_BUS_GEOM = new THREE.BoxGeometry(0.9, 0.9, 0.7);
 const LOD1_PANEL_GEOM = new THREE.BoxGeometry(0.9, 0.32, 0.02);
 const LOD1_RW_GEOM = new THREE.CylinderGeometry(0.12, 0.12, 0.2, 10);
@@ -513,13 +541,13 @@ export function buildLod1ProxyGroup(): { group: THREE.Group; triCount: number } 
 }
 
 /**
- * Pure swap decision shared by the LOD0/GLB-LOD1/procedural-LOD1 frame
- * loops — pinned by a unit test so the three layers can never disagree.
- *
- * The `{ showLod0, showLod1 }` shape is kept (three call sites destructure it
- * and `tests/unit/gltfPipeline.test.ts` asserts on it with `toEqual`), so the
- * allocation is unchanged — see `showLod1At` for the frame-loop variant the
- * LOD layers use instead of calling this three times per frame.
+ * Pure swap decision: shows LOD0 below the threshold and LOD1 at/above it
+ * (default `GLTF_LOD_SWAP_DISTANCE` = 25). Kept for its tests —
+ * `tests/unit/gltfPipeline.test.ts` asserts on the `{ showLod0, showLod1 }`
+ * shape with `toEqual`, and `satelliteModelFrameContract.test.ts` asserts the
+ * allocation-free halves agree with it. The frame loops do NOT call this:
+ * they use `showLod0At`/`showLod1At` (below), one boolean per layer, so a
+ * 60 Hz frame loop allocates no `{ showLod0, showLod1 }` literal.
  */
 export function lodSwapDecision(
   dist: number,

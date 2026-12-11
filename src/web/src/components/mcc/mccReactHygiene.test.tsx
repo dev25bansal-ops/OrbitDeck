@@ -41,6 +41,25 @@ const rawFiles = import.meta.glob(['./*.ts', './*.tsx'], {
   eager: true,
 }) as Record<string, string>;
 
+/**
+ * F1's widened scan set (see the F1 block below): the same `?raw` mechanism
+ * extended to the sibling console folder, whose ground-track map forwards
+ * `state.altitudeKm` the same way, plus passLut.ts — the file that legitimately
+ * OWNS the `?? DEFAULT_LEO_ALTITUDE_KM` fallback, included so its own code
+ * lines are scanned too (the widened regex must not fire on its `??` form).
+ * Patterns must be string literals for Vite's glob transform. Keys are
+ * relative to this file, so console files arrive as
+ * `../console/<name>.tsx` and passLut as `../../utils/passLut.ts`.
+ */
+const rawAltitudeForwarders = import.meta.glob(
+  ['../console/*.ts', '../console/*.tsx', '../../utils/passLut.ts'],
+  {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  },
+) as Record<string, string>;
+
 /** Read a source file by glob-key suffix, failing loudly if the key vanished. */
 function readRaw(key: string): string {
   const hit = Object.entries(rawFiles).find(([k]) => k.endsWith(key));
@@ -55,6 +74,32 @@ function readRaw(key: string): string {
 /** CRLF-normalise so an anchored `^` cannot miss after a Windows checkout. */
 function readSource(key: string): string {
   return readRaw(key).replace(/\r\n/g, '\n');
+}
+
+/**
+ * CRLF-normalised source for a file by glob key (`../console/...` or
+ * `../../utils/passLut.ts`), failing loudly if the key vanished — the F1-wide
+ * counterpart of `readSource`.
+ */
+function readWideSource(key: string): string {
+  const src = rawAltitudeForwarders[key];
+  if (src === undefined) {
+    throw new Error(
+      `scan broken: no ?raw import matched "${key}". Keys present: ${JSON.stringify(Object.keys(rawAltitudeForwarders).slice(0, 40))}`,
+    );
+  }
+  return src.replace(/\r\n/g, '\n');
+}
+
+/**
+ * `numberedWideCodeLines(key)` — `numberedCodeLines` for a wide-glob key,
+ * with the SAME whole-line-comment filter, numbered in the original file.
+ */
+function numberedWideCodeLines(key: string): Array<{ n: number; text: string }> {
+  return readWideSource(key)
+    .split('\n')
+    .map((text, i) => ({ n: i + 1, text }))
+    .filter(({ text }) => !/^\s*(\/\/|\*|\/\*)/.test(text));
 }
 
 /**
@@ -219,12 +264,35 @@ it('locate() agrees with an independent non-zero count (and refuses to return -1
 
 describe('F1 — `state.altitudeKm || 550` fabricates an altitude', () => {
   const FALLBACK = 'state.altitudeKm || 550';
+  // Spelling-tolerant twin of the exact needle: a sixth site written as
+  // `altitudeKm||550`, `alt || 550` or `altitudeKm || WALL_DEFAULT_ALTITUDE_KM`
+  // reopens this defect exactly as surely as the enumerated string did. No
+  // global flag — `.test()` on each code line stays stateless. The `??` form
+  // is deliberately NOT matched: it substitutes on absence only, which is the
+  // legitimate spelling the fixes introduced.
+  const ALTITUDE_FALLBACK_RE = /\b(?:altitudeKm|altitude|alt)\s*\|\|\s*(?:550|\w*DEFAULT\w*)/;
+
   // COVERAGE GAP FIXED: this scan used to cover ONLY ConsoleLayout. Two more
   // sites carried the same expression — panelSampling.ts:60 and
   // panelRegistry.ts:191 (the floating window wall) and MissionTimeline.tsx:335
   // — and stayed green for exactly that reason. A defect class is only as
   // guarded as the widest set of files that can express it, so every file that
   // hands an altitude to the wall or to computePasses is now in the list.
+  //
+  // WIDENED (guard audit (b)): the hand-enumerated SITES list below is only the
+  // F1-specific regression pin (including the third test's ConsoleLayout-0
+  // case, behaviourally covered by ConsoleLayoutAltitude.test.tsx). The NET
+  // itself no longer depends on the enumeration: the second test scans the
+  // code lines of EVERY non-test file in this folder's ?raw glob
+  // (`rawFiles`), plus the console folder and passLut.ts (`rawAltitudeForwarders`).
+  // That set — 52 production files at widening time — was chosen because it is
+  // exactly the code that can plausibly forward an altitude into
+  // computePasses / GroundTrackWall / the ground-track map: all of mcc (the
+  // wall's owners), console (OrbitGroundTrackMap forwards state.altitudeKm
+  // the same way), and passLut itself (the legitimate `?? DEFAULT_…` owner).
+  // A whole-`src/` glob was rejected deliberately: it would sweep in ~210
+  // production files across 3D, fleet and sim surfaces where F1's `|| 550`
+  // can never be written, for no additional guard value.
   const SITES = [
     'ConsoleLayout.tsx',
     'VideoWall.tsx',
@@ -233,11 +301,34 @@ describe('F1 — `state.altitudeKm || 550` fabricates an altitude', () => {
     'panelSampling.ts',
   ] as const;
 
-  it('SCAN SELF-TEST: the needle is load-bearing (matches a fixture, not production)', () => {
+  /**
+   * Every production file in the widened set, as `{ key, lines }` pairs —
+   * mcc keys from `rawFiles`, wide keys from `rawAltitudeForwarders`, test
+   * files excluded. Throws (never an empty set) when a glob matched nothing,
+   * so a broken glob cannot read as "no violations".
+   */
+  function altitudeScanTargets(): Array<{ key: string; lines: Array<{ n: number; text: string }> }> {
+    const mccKeys = Object.keys(rawFiles).filter(
+      (k) => (k.endsWith('.ts') || k.endsWith('.tsx')) && !k.includes('.test.'),
+    );
+    const wideKeys = Object.keys(rawAltitudeForwarders).filter(
+      (k) => (k.endsWith('.ts') || k.endsWith('.tsx')) && !k.includes('.test.'),
+    );
+    expect(
+      mccKeys.length + wideKeys.length,
+      'scan broken: the F1 widened glob matched no production files',
+    ).toBeGreaterThan(20);
+    return [
+      ...mccKeys.map((key) => ({ key, lines: numberedCodeLines(key) })),
+      ...wideKeys.map((key) => ({ key, lines: numberedWideCodeLines(key) })),
+    ];
+  }
+
+  it('SCAN SELF-TEST: the needles are load-bearing (match fixtures, not production)', () => {
     // The production count is now ZERO because the defect is fixed, so this can
     // no longer prove the scan works by finding a real violation — that is
     // exactly the vacuous-pass trap. It proves the scan by FEEDING it a
-    // controlled fixture: if `locateAll` stops matching this needle, the guard
+    // controlled fixture: if the scan stops matching these needles, the guard
     // goes red as "scan broken" instead of the pinned test silently passing on
     // an empty result set.
     const src = readSource('ConsoleLayout.tsx');
@@ -247,9 +338,60 @@ describe('F1 — `state.altitudeKm || 550` fabricates an altitude', () => {
       'SCAN BROKEN: the fixture no longer contains the needle — update FALLBACK to match the real text.',
     ).toBe(true);
     expect(findAll('ConsoleLayout.tsx', FALLBACK)).toEqual([]);
+
+    // The widened net must also catch the SPELLING VARIANTS the exact needle
+    // cannot: compact spacing, a short local name, and a DEFAULT-named
+    // constant in place of the literal.
+    const synthetic = [
+      'computePasses(samples, GROUND_STATIONS, { altitudeKm: state.altitudeKm || 550 })',
+      '{ altitudeKm: altitudeKm||550 }',
+      'const a = alt || 550;',
+      'const h = altitudeKm || WALL_DEFAULT_ALTITUDE_KM;',
+      '<GroundTrackWall altitudeKm={altitude || DEFAULT_LEO_ALTITUDE_KM} />',
+    ];
+    for (const line of synthetic) {
+      expect(
+        ALTITUDE_FALLBACK_RE.test(line),
+        `SCAN BROKEN: the widened regex no longer matches the synthetic violation ${JSON.stringify(line)} — fix the scan, not the test.`,
+      ).toBe(true);
+    }
+    // …and must NOT fire on the legitimate absence-only forms the fixes
+    // introduced, or on passLut's own `??` / default-parameter spellings:
+    // a guard that cries wolf on the fix teaches readers to ignore it.
+    const legitimate = [
+      '{ altitudeKm: state.altitudeKm ?? DEFAULT_LEO_ALTITUDE_KM }',
+      'altitudeKm: altitudeKm ?? WALL_DEFAULT_ALTITUDE_KM,',
+      'altitudeKm: number = DEFAULT_LEO_ALTITUDE_KM,',
+      'const altitudeKm = options.altitudeKm ?? DEFAULT_LEO_ALTITUDE_KM;',
+      'const altitude = hasAltitude ? altitudeKm : WALL_DEFAULT_ALTITUDE_KM;',
+    ];
+    for (const line of legitimate) {
+      expect(
+        ALTITUDE_FALLBACK_RE.test(line),
+        `SCAN BROKEN: the widened regex now matches the legitimate form ${JSON.stringify(line)} — tighten the scan.`,
+      ).toBe(false);
+    }
+    // The widened glob really loaded the forwarding files it claims to cover.
+    const targets = altitudeScanTargets();
+    for (const required of [
+      './ConsoleLayout.tsx',
+      '../console/OrbitGroundTrackMap.tsx',
+      '../../utils/passLut.ts',
+    ]) {
+      expect(
+        targets.some((t) => t.key === required),
+        `scan broken: "${required}" is not in the F1 widened scan set`,
+      ).toBe(true);
+    }
+    for (const site of SITES) {
+      expect(
+        targets.some((t) => t.key.endsWith(site)),
+        `scan broken: enumerated F1 site "${site}" fell out of the widened scan set`,
+      ).toBe(true);
+    }
   });
 
-  it('no altitude-forwarding site uses the falsy `|| 550` fallback (any file, code lines only)', () => {
+  it('no altitude-forwarding site uses the falsy `|| 550` fallback (glob-wide, code lines only)', () => {
     // The falsy-vs-absent conflation, guarded at EVERY site. `||` substitutes on
     // FALSINESS, so a NaN altitude (a failed integration) and a 0 km altitude
     // (sub-surface / pre-launch) both become a confident "550 KM" — a
@@ -258,41 +400,45 @@ describe('F1 — `state.altitudeKm || 550` fabricates an altitude', () => {
     // only; the alternative is to hand computePasses the raw value and let its
     // own DEFAULT_LEO_ALTITUDE_KM state it once.
     //
-    // `codeLines` strips comment-only lines, so the fix-note that QUOTES the
-    // buggy expression (ConsoleLayout.tsx:341, VideoWall.tsx:59) does not
-    // self-match. That is what makes a text scan legitimate here at all.
+    // `numberedCodeLines` / `numberedWideCodeLines` strip comment-only lines,
+    // so the fix-notes that QUOTE the buggy expression (ConsoleLayout.tsx:341,
+    // VideoWall.tsx:59) do not self-match. That is what makes a text scan
+    // legitimate here at all.
+    //
+    // The net is the widened glob (see SITES above): EVERY production file in
+    // mcc + console + passLut, matched by EITHER the exact needle OR the
+    // spelling-tolerant regex. A new file, or an old file respelled, is
+    // caught without anyone remembering to extend a list.
     const offenders: string[] = [];
-    for (const file of SITES) {
-      for (const line of findAll(file, FALLBACK)) {
-        offenders.push(`${file}:${line}`);
+    for (const { key, lines } of altitudeScanTargets()) {
+      for (const { n, text } of lines) {
+        if (text.includes(FALLBACK) || ALTITUDE_FALLBACK_RE.test(text)) {
+          offenders.push(`${key}:${n}`);
+        }
       }
     }
     expect(
       offenders,
-      `F1: these sites still use \`${FALLBACK}\`. A NaN or 0 km altitude is not an absence — it must reach GroundTrackWall / computePasses unchanged. Fix with \`??\`, or hand the raw value through.`,
+      `F1: these sites still use the falsy \`${FALLBACK}\` fallback (exact needle or spelling variant). A NaN or 0 km altitude is not an absence — it must reach GroundTrackWall / computePasses unchanged. Fix with \`??\`, or hand the raw value through.`,
     ).toEqual([]);
+    // The enumerated sites must still be UNDER the widened net — losing one
+    // here means the glob moved, not that the defect did.
+    const targetKeys = altitudeScanTargets().map((t) => t.key);
+    for (const site of SITES) {
+      expect(
+        targetKeys.some((k) => k.endsWith(site)),
+        `scan broken: enumerated F1 site "${site}" is not in the widened scan set`,
+      ).toBe(true);
+    }
   });
 
-  it('an altitude of 0 is a reading, not an absence (regression guard for the specific case)', () => {
-    // The falsy-but-finite case, stated on its own. 0 IS finite and IS a
-    // possible altitude, and the wall header then prints "ALT 550 KM" and a
-    // footprint radius for 550 km on a frame that said 0.
-    const lines = findAll('ConsoleLayout.tsx', FALLBACK);
-    const guarded = lines.filter((n) => {
-      const line = readSource('ConsoleLayout.tsx').split('\n')[n - 1] ?? '';
-      return /Number\.isFinite/.test(line) || />\s*0/.test(line);
-    });
-    expect(
-      guarded,
-      `F1: ConsoleLayout.tsx still uses \`${FALLBACK}\` on line(s) ${lines.join(', ')} — an altitude of 0 km must reach GroundTrackWall / computePasses unchanged, not be replaced by 550`,
-    ).toHaveLength(0);
-  });
+  // (Removed the altitude-0 sub-it: filtering this file's F1 hits to guarded lines is subsumed by the main F1 it above + ConsoleLayoutAltitude.test.tsx by execution.)
 });
 
 describe('F2 — MissionTimeline: unguarded `.spacecraftModel.id` inside the memo dep array', () => {
   const NEEDLE = 'state.spacecraftModel.id';
 
-it('SCAN SELF-TEST: the needle is load-bearing (it still matches the guarded form)', () => {
+  it('SCAN SELF-TEST: the needle is load-bearing (it still matches the guarded form)', () => {
     // The unguarded read is gone (the fix landed), so "found > 0" can no longer
     // prove the scan works — that is the vacuous-pass trap this file exists to
     // avoid. Prove it against the GUARDED text, which the needle is a substring
@@ -316,19 +462,27 @@ it('SCAN SELF-TEST: the needle is load-bearing (it still matches the guarded for
     // panelRegistry.ts:154 (`const modelId = state.spacecraftModel?.id`); the
     // three sites that had drifted are MissionTimeline.tsx, VideoWall.tsx and
     // ConsoleLayout.tsx.
-    const unguarded = findAll('MissionTimeline.tsx', NEEDLE).filter(
-      (n) => !readSource('MissionTimeline.tsx').split('\n')[n - 1]?.includes('?.id'),
-    );
-    expect(
-      unguarded.map((n) => `MissionTimeline.tsx:${n}`),
-      `F2: guard line(s) ${unguarded.join(', ')} with \`?.id\` (state.spacecraftModel may be undefined on a COLD twin; the read is in the dep array, so it throws before the memo body)`,
-    ).toHaveLength(0);
+    //
+    // RETIRED (replaced by behavioural cold-twin cover): the MissionTimeline
+    // absence scan that used to pin this textually is gone. The mount
+    // `F2 — a COLD twin frame … must not crash the strip` in
+    // MissionTimeline.component.test.tsx:133-156 now pins it by execution
+    // (plus VideoWall.test.tsx:369-402 and ConsoleLayout.test.tsx:1143-1185
+    // for the other two sites) — stronger than a substring absence, and its
+    // honest-face asserts are the behavioural form of the guard. The
+    // `?.id`-present asserts are KEPT below: a mount proves the dep read does
+    // not throw on an undefined model, but only a scan proves the guarded
+    // spelling still belongs to the memo dep array, so those remain sole
+    // cover for that positive pattern (the scan-self-tests above keep the
+    // needle live).
 
-    // Same guard at the other two drifted sites.
+    // Same guard at the other two drifted sites. Their unguarded-absence
+    // asserts are retired on the same terms (VideoWall.test.tsx:369-402
+    // cold mount; ConsoleLayout.test.tsx:1143-1185 cold mount); the
+    // `?.id`-present asserts stay as sole cover for the positive pattern.
     for (const file of ['VideoWall.tsx', 'ConsoleLayout.tsx']) {
       const src = readSource(file);
       expect(src.includes('state.spacecraftModel?.id'), `F2: ${file} lost its \`?.id\` guard`).toBe(true);
-      expect(findAll(file, NEEDLE), `F2: ${file} has an unguarded spacecraftModel read`).toEqual([]);
     }
   });
 });
@@ -365,11 +519,26 @@ it('SCAN SELF-TEST: the index-key needle matches nothing, the identity key is pr
       src.includes("base + '#' + n"),
       'scan broken: panelKey no longer disambiguates a duplicate identity',
     ).toBe(true);
-    // And the map callback must no longer take the index at all.
+    // The render must derive identity keys from the panel list itself, not
+    // from the roster's array position. The list is now built up front
+    // (`panelKey(panels)` → `keyForPanels`, ConsoleLayout.tsx:641-652 at
+    // last read: `pos.panels` plus the synthetic PROFILE CHANNELS tile), and
+    // the map callback takes no index at all. Both halves are pinned on CODE
+    // lines (`findAll`), so a comment quoting the old spelling cannot pass.
+    const derivation = locateAll('ConsoleLayout.tsx', 'const keyForPanels = panelKey(panels);');
+    const mapLines = locateAll('ConsoleLayout.tsx', 'panels.map((panel) => {');
     expect(
-      src.includes('pos.panels.map((panel) => {'),
-      'F3: the panel map still destructures the array index — the key must come from panelKey, not the position',
+      mapLines.some((mapLine) => derivation.some((deriveLine) => deriveLine < mapLine)),
+      'F3: the panel map is not fed by a panelKey(panels) derivation — the key must come from panel identity, not the position',
     ).toBe(true);
+    expect(
+      findAll('ConsoleLayout.tsx', 'const key = `${panel.kind}-${i}`'),
+      "F3: ConsoleLayout.tsx still keys tiles on the array index (`${panel.kind}-${i}`) — a roster insert or reorder then re-keys every later tile to the previous panel's element and local state, so a strip bank can paint one panel's channels under another's title. Use a stable panel identity.",
+    ).toEqual([]);
+    expect(
+      findAll('ConsoleLayout.tsx', 'keyForPanels(panel)'),
+      'F3: the panel key is not derived via panelKey — it must come from panel identity, not the position',
+    ).not.toEqual([]);
   });
 });
 
@@ -463,14 +632,7 @@ describe('F5 — VideoWall: an unused memo keyed on an empty dependency array', 
     ).toEqual([]);
   });
 
-  it('FIXED: the memo is dead code over a module constant', () => {
-    // `GROUND_STATIONS` is a module-level readonly registry; the memo could
-    // never invalidate. That still holds after the wall was re-tiled.
-    expect(
-      readSource('VideoWall.tsx').includes('GROUND_STATIONS.map((s) => s.id)'),
-      'scan broken: could not read VideoWall.tsx',
-    ).toBe(false);
-  });
+  // (Removed: the 'FIXED: memo is dead code' it — its raw includes re-asserted the absence the code-lines scan directly above already pins, and would false-fail on a comment quoting the expression.)
 
   it('UPDATE: the station roster tile is gone — the wall shows subsystem health', () => {
     // The fourth quadrant used to repeat the ground-station roster, which the
@@ -513,15 +675,18 @@ describe('F6 — StackedStripPanel: the header lap figure contradicts the charts
       findAll('StackedStripPanel.tsx', '{channels.length} CH · {windowS}s LAP'),
       'F6: StackedStripPanel header prints the bare `{windowS}s LAP` again while each channel may run `ch.windowS ?? windowS` — the header would state a lap no chart is drawing.',
     ).toEqual([]);
-    // And the caption must consult the channels, with a mixed-bank answer.
+    // And the caption must consult the channels.
     expect(
       logicSrc.includes('channels.map((ch) => ch.windowS ?? windowS)'),
       'F6: lapCaption no longer reads the per-channel windows',
     ).toBe(true);
-    expect(
-      logicSrc.includes("'Mixed sweep durations'"),
-      'F6: a bank with mixed laps has no single true figure — the caption must say so rather than pick one',
-    ).toBe(true);
+    // (Retired literal asserts: the exact 'Mixed sweep durations' wording and
+    // the `${lap} s sweep` figure are pinned behaviourally by the rendered-DOM
+    // asserts in StackedStripPanel.test.tsx — countLine() at :122 '2 channels ·
+    // 60 s sweep', :238 '1 channel · 0 s sweep', :261 '3 channels · Mixed sweep
+    // durations'. Re-asserting the literal strings here duplicated that cover
+    // without adding a wiring guarantee; the wiring asserts around this comment
+    // are single-source and stay.)
     // The component must still call the helper for its header figure.
     expect(
       src.includes('{lapCaption(channels, windowS)}'),
@@ -634,6 +799,31 @@ describe('F8 — the strip-chart readout threshold is one shared constant, not t
 describe('MCC F8 — annunciators do not flash against motion preferences', () => {
   const PULSE = 'animate-pulse';
   const REDUCE = 'motion-reduce:animate-none';
+
+  it('SCAN SELF-TEST: the same-line reduced-motion scan is load-bearing', () => {
+    // Guard-audit sole-cover verdict: for MasterAlarmPanel / GoNoGoPoll /
+    // LaunchSequencer / VoiceLoop / GroundTrackWall this describe is the ONLY
+    // cover — none of their component suites asserts `animate-pulse` absence
+    // in the DOM (only PassLutTable.test.tsx:299 and StripChart.test.tsx:210
+    // do, for their own components), and jsdom cannot evaluate
+    // `prefers-reduced-motion`, so a DOM mount assert could not prove the
+    // opt-out either. The same-line pairing below is therefore the guard.
+    // Because the mcc production tree currently has ZERO pulse lines, the
+    // pairing scan passes on an empty offender list — exactly the
+    // false-green shape this file exists to prevent — so prove the predicate
+    // against fixtures: an unpaired pulse line must be flagged, a paired
+    // line must not.
+    const unpaired = "className=\"animate-pulse\"";
+    const paired = "className=\"animate-pulse motion-reduce:animate-none\"";
+    expect(
+      unpaired.includes(PULSE) && !unpaired.includes(REDUCE),
+      'SCAN BROKEN: the offender predicate no longer flags an unpaired pulse line — fix the scan, not the test.',
+    ).toBe(true);
+    expect(
+      paired.includes(PULSE) && !paired.includes(REDUCE),
+      'SCAN BROKEN: the offender predicate no longer accepts a paired pulse line — fix the scan, not the test.',
+    ).toBe(false);
+  });
 
   it('keeps the redesigned alarm, poll, sequence, voice and map annunciators static', () => {
     for (const file of ['MasterAlarmPanel.tsx', 'GoNoGoPoll.tsx', 'LaunchSequencer.tsx', 'VoiceLoop.tsx', 'GroundTrackWall.tsx']) {

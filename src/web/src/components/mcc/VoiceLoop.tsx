@@ -379,13 +379,16 @@ export const VoiceLoop: React.FC<VoiceLoopProps> = ({ className = '', compact = 
         </h3>
         <span
           data-testid="vo-ptt-phase"
+          role="status"
+          aria-live="polite"
+          aria-label={txActive ? `Transmitting, put to output range ${remainingS} seconds` : 'Monitoring'}
           className={`inline-flex items-center gap-2 px-2 py-1 rounded-md border text-[13px] font-semibold ${
             txActive
               ? 'border-mcc-critical/60 bg-mcc-critical/10 text-mcc-critical'
               : 'border-mcc-line bg-mcc-panel2 text-mcc-dim'
           }`}
         >
-          {txActive ? <span>TX <span className="font-mono tabular-nums">{remainingS}s</span></span> : 'Monitoring'}
+          {txActive ? <span aria-hidden="true">TX <span className="font-mono tabular-nums">{remainingS}s</span></span> : 'Monitoring'}
         </span>
       </header>
 

@@ -34,16 +34,26 @@
  * overflow → toast). Default state is EXACTLY the pre-C10 single-channel
  * behavior (first channel only).
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTrendRecorder } from '../../hooks/useTrendRecorder';
 import {
   TREND_CHANNEL_IDS,
+  deriveTrendChannelIds,
+  effectiveTrendSelection,
   toggleChannel,
   TREND_TRACE_CAP,
   type TrendStats,
 } from '../../state/trendRecorder';
 import { showToast } from '../../utils/toast';
-import { getChannel, type ChannelDef } from './consolePositions';
+import {
+  getChannel,
+  getActiveProfile,
+  getChannelCatalog,
+  getProfileRevision,
+  isChannelTelemetered,
+  subscribeProfileChanged,
+} from '../../data/channelResolver';
+import type { ChannelDef } from '../../types/channels';
 import {
   advanceSweepClock,
   downsampleSamples,
@@ -113,7 +123,7 @@ const chipOff = 'text-mcc-dim';
 const chipSecondary = 'border-mcc-crew text-mcc-crew';
 
 const GAP_PX = 26; // erase gap ahead of the write head (mirrors StripChart)
-const PAD_L = 34; // left gutter for min/max labels
+const PAD_L = 44; // left gutter for min/max labels (matches StripChart; widened from 34 so formatted ticks fit)
 const PAD_B = 4;
 const MAX_DPR = 2;
 
@@ -236,6 +246,8 @@ function OverlayStripChart({
         const cssH0 = canvas.clientHeight;
         if (cssW0 < 8 || cssH0 < 8) return;
         const cacheKey0: StripPaperInputs = {
+          owner: 'OverlayStripChart',
+          padL: PAD_L,
           cssW: cssW0,
           cssH: cssH0,
           rangeMax: def.range.max,
@@ -271,6 +283,8 @@ function OverlayStripChart({
 
       // ── paper (PERF: reuse stripPaperCache — was a full repaint per rAF) ──
       const cacheKey: StripPaperInputs = {
+        owner: 'OverlayStripChart',
+        padL: PAD_L,
         cssW,
         cssH,
         rangeMax: rng.max,
@@ -496,7 +510,31 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
   const [selected, setSelected] = useState<string[]>([channelId ?? DEFAULT_CHANNEL]);
   const [selWindow, setSelWindow] = useState(windowS ?? DEFAULT_WINDOW_S);
 
-  const primaryId = selected[selected.length - 1];
+  // T1 (catalog enumeration): chips enumerate the ACTIVE catalog, not the
+  // static TREND_CHANNEL_IDS — a profile swaps the catalog at boot (and on
+  // revision), so the picker re-derives whenever the profile settles
+  // (ConsoleLayout.tsx:205 pattern). Derived = TREND ∩ catalog (+ appended
+  // telemetered profile-only ids, dark customs excluded — see
+  // deriveTrendChannelIds). `profileRevision` is an intentional invalidation
+  // trigger: getChannelCatalog reads the resolver singleton, which the memo
+  // callback never names, so listing the revision is what re-runs it — the
+  // same load-bearing suppression shape as the `version` deps below.
+  const profileRevision = useSyncExternalStore(subscribeProfileChanged, getProfileRevision);
+  const chipIds = useMemo<string[]>(
+    () => deriveTrendChannelIds(getChannelCatalog(), isChannelTelemetered, getActiveProfile() !== null),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `profileRevision` is an intentional invalidation trigger (see above): the callback reads the resolver singleton via getChannelCatalog()/isChannelTelemetered, neither of which React can see — the revision is the dep that re-runs the derivation when a profile settles.
+    [profileRevision],
+  );
+  // The RENDERED selection: pruned to the derived set, with a stranded
+  // primary fallen back to the first survivor (never the empty face for a
+  // channel this spacecraft does not have). The stored `selected` keeps the
+  // operator's picks verbatim, so clearing the profile restores them.
+  const effectiveSelected = useMemo(
+    () => effectiveTrendSelection(selected, chipIds),
+    [selected, chipIds],
+  );
+
+  const primaryId = effectiveSelected[effectiveSelected.length - 1];
   const primaryDef = getChannel(primaryId);
   const primaryRange = primaryDef?.range ?? { min: 0, max: 1 };
 
@@ -508,16 +546,17 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
   // even while stats() shows samples (D03 e2e caught exactly this).
   const seriesCache = useMemo(() => {
     const cache = new Map<string, StripSample[]>();
-    for (const id of selected) cache.set(id, getSeries(id));
+    for (const id of effectiveSelected) cache.set(id, getSeries(id));
     return cache;
-  }, [selected, getSeries, version]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `version` is an intentional invalidation trigger (see above): getSeries is identity-stable across the recorder's in-place ring writes, so it must be listed even though the callback never reads it — removing it would hand the chart a stale (forever-empty on fresh boots) cache at the 1 Hz version tick.
+  }, [effectiveSelected, getSeries, version]);
 
-  const primarySamples = seriesCache.get(primaryId) ?? [];
+  const primarySamples = primaryId === undefined ? [] : (seriesCache.get(primaryId) ?? []);
 
   // Secondary channels: skip ids with no def or none of their own telemetry.
   const secondaryTraces = useMemo(() => {
     const out: { def: ChannelDef; samples: StripSample[] }[] = [];
-    for (const id of selected) {
+    for (const id of effectiveSelected) {
       if (id === primaryId) continue;
       const def = getChannel(id);
       if (!def) continue;
@@ -526,7 +565,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
       out.push({ def, samples });
     }
     return out;
-  }, [selected, primaryId, seriesCache]);
+  }, [effectiveSelected, primaryId, seriesCache]);
 
   // ── legend rows: window min/max per trace from the recorder stats ────────
   //
@@ -545,10 +584,10 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
   // reason; this memo had simply not been given it.
   const legend: LegendEntry[] = useMemo(
     () =>
-      selected.map((id, i) => {
+      effectiveSelected.map((id, i) => {
         const def = getChannel(id);
         const st = stats(id, selWindow);
-        const primary = i === selected.length - 1;
+        const primary = i === effectiveSelected.length - 1;
         return {
           id,
           title: def?.title ?? id,
@@ -559,13 +598,20 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
           st,
         };
       }),
-    [selected, stats, selWindow, version],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `version` is an intentional invalidation trigger (see W59 above): stats is an identity-stable arrow and the recorder folds each 1 Hz frame in place, so the callback reads nothing that changes on a version tick — the dep exists purely to re-run the memo each tick.
+    [effectiveSelected, stats, selWindow, version],
   );
 
   /** Chip click = pure multi-select toggle (cap overflow → toast). */
   const onChipClick = (id: string): void => {
     setSelected((prev) => {
-      const r = toggleChannel(prev, id, MAX_TRACES);
+      // Toggle against the EFFECTIVE selection: stored picks for channels
+      // the active profile does not have must not count toward the cap or
+      // resurrect as phantom secondaries. `prev` may lag a profile swap by
+      // one render, so prune it through the same derivation first. The
+      // toggle helpers are pure; `chipIds` is render-current here.
+      const base = effectiveTrendSelection(prev, chipIds);
+      const r = toggleChannel(base, id, MAX_TRACES);
       if (r.rejected) {
         showToast(`TRACE LIMIT — MAX ${MAX_TRACES} OVERLAYS`, 'warning');
       }
@@ -573,7 +619,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
     });
   };
 
-  const st = stats(primaryId, selWindow);
+  const st = primaryId === undefined ? { min: 0, max: 0, avg: 0, n: 0 } : stats(primaryId, selWindow);
   const unit = primaryDef?.unit ?? '';
 
   return (
@@ -601,10 +647,10 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
         <div role="group" aria-label="Trend channel" className="shrink-0">
           <p className="mb-1.5 text-[13px] font-semibold text-mcc-dim" aria-hidden>Channels</p>
           <div className="flex flex-wrap gap-1.5">
-            {TREND_CHANNEL_IDS.map((id) => {
+            {chipIds.map((id) => {
               const ch = getChannel(id);
               if (!ch) return null;
-              const selIdx = selected.indexOf(id);
+              const selIdx = effectiveSelected.indexOf(id);
               const active = selIdx !== -1;
               const isPrimary = id === primaryId;
               const classes = !active
@@ -667,7 +713,7 @@ export function TrendRecorder({ className = '', channelId, windowS }: TrendRecor
           </div>
         ) : (
           <OverlayStripChart
-            primaryDef={primaryDef ?? { id: primaryId, title: primaryId, unit: '', range: primaryRange }}
+            primaryDef={primaryDef ?? { id: primaryId ?? '', title: primaryId ?? '', unit: '', range: primaryRange }}
             primarySamples={primarySamples}
             secondary={secondaryTraces}
             windowS={selWindow}

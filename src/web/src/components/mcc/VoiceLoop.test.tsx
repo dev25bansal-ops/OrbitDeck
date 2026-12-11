@@ -480,6 +480,31 @@ describe('VoiceLoop transcript stamp on a non-finite clock reference (K3R-41)', 
  * `getAttribute('tabindex')` is null for all three — `tabbable()` below finds
  * 0 where the pattern requires exactly 1, and no arrow key moves anything.
  */
+describe('VoiceLoop TX phase is a polite live region (WCAG gap #1)', () => {
+  it('announces Monitoring → Transmitting through role=status, without per-second chatter', () => {
+    render(<VoiceLoop />);
+    const phase = screen.getByTestId('vo-ptt-phase');
+    expect(phase.getAttribute('role')).toBe('status');
+    expect(phase.getAttribute('aria-live')).toBe('polite');
+    expect(phase.getAttribute('aria-label')).toBe('Monitoring');
+    expect(phase.textContent).toContain('Monitoring');
+
+    // Key the mic via the transmit input (the same seam the K3R-40 block uses).
+    const input = screen.getByTestId('vo-input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'GAP ONE CHECK' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    const tx = screen.getByTestId('vo-ptt-phase');
+    expect(tx.textContent).toContain('TX');
+    // The accessible name carries the phase transition; the visible countdown
+    // number is presentation so AT never hears a per-second tick storm.
+    expect(tx.getAttribute('aria-label')).toMatch(/^Transmitting, put to output range \d+ seconds$/);
+    const visualCountdown = tx.querySelector('[aria-hidden="true"]');
+    expect(visualCountdown, 'the visible TX countdown must be aria-hidden (no tick chatter)').not.toBeNull();
+    expect(visualCountdown!.textContent).toContain('TX');
+  });
+});
+
 describe('VoiceLoop channel radiogroup keyboard pattern (K3R-40)', () => {
   const CHANNEL_IDS = ['ag-primary', 'ag-backup', 'pad-intercom'];
   const group = () => screen.getByRole('radiogroup', { name: 'Loop channels' });

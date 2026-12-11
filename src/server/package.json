@@ -1,5 +1,6 @@
 {
   "name": "orbitdeck-session-service",
+  "private": true,
   "version": "1.0.0",
   "description": "OrbitDeck Aerospace Session & Real-Time Multiplayer Telemetry Gateway",
   "main": "dist/server/src/server.js",

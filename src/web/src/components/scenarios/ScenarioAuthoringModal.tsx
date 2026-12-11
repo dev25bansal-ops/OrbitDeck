@@ -87,6 +87,251 @@ success_criteria:
   - "Zero uncommanded thruster firings"
 `;
 
+/**
+ * Guided first-run entry: starter templates offered in the "Start from a
+ * template" row above the editor. Each YAML is written in the same canonical
+ * DSL the loader enforces (SCHEMA_REQUIRED + step shape in
+ * src/shared/scenarioSchema.ts, fault parameters per SUPPORTED_FAULT_PARAMETERS
+ * in faultRouting.ts, command_snippet names from the flight-qualified
+ * vocabulary), so a template is a valid pack the moment it lands in the editor
+ * — pinned by ScenarioAuthoringModal.templates.test.tsx, which runs every
+ * template through compileScenario with no loader diagnostics.
+ *
+ * scenario_ids (SCN-ADCS-11, SCN-EPS-11, SCN-ADCS-12) deliberately avoid the
+ * ten bundled library packs (SCN-…-01…10) and the modal's initial document
+ * (SCN-ADCS-05), so publishing a template as-is cannot shadow a shipped pack.
+ * Success criteria reuse wordings with evaluable rules in
+ * src/shared/successCriteria.ts (the same strings the library packs ship).
+ */
+export interface ScenarioTemplate {
+  id: string;
+  name: string;
+  /** One-line hint shown as the button tooltip. */
+  description: string;
+  yaml: string;
+}
+
+export const SCENARIO_TEMPLATES: readonly ScenarioTemplate[] = [
+  {
+    id: 'minimal-drill',
+    name: 'Minimal drill',
+    description: 'Short two-step drill at half intensity — acknowledge and verify',
+    yaml: `scenario_id: SCN-ADCS-11
+code: ADCS-RW-011
+title: "Minimal Drill: Reaction Wheel Friction"
+subsystem: adcs
+difficulty: Standard
+summary: >-
+  A short first drill: RW-2 friction ramps up gently at half intensity, so the
+  operator can practise acknowledging the alarm and verifying that attitude
+  rates stay bounded before trying the full library packs.
+historical_analog: "Kepler reaction wheel mechanical failures (2010-2013)"
+trigger_time_s: 5
+recommended_telemetry_lookups: [RW_CURRENT_DRAW, ATTITUDE_RATES]
+
+inject:
+  target_component: "reaction_wheel[2]"
+  fault_type: RW2_BEARING_DEGRADATION
+  onset_time_s: 5.0
+  intensity: 0.5
+  parameters:
+    friction_coeff_initial: 0.011
+    friction_rate_per_sec: 0.001
+    friction_coeff_terminal: 0.05
+
+telemetry_signatures:
+  - parameter: ADCS_RW2_CURRENT_AMPS
+    nominal_envelope: [0.35, 0.45]
+    warning_threshold: 0.55
+    critical_threshold: 0.85
+    apid: 0x102
+  - parameter: ADCS_PITCH_RATE_DEGS
+    nominal_envelope: [-0.005, 0.005]
+    critical_threshold: 0.05
+    apid: 0x101
+
+steps:
+  - id: step_detect_rw
+    phase: detect
+    label: "1. Acknowledge the RW-2 Friction Alarm"
+    description: "Acknowledge the ADCS annunciator and confirm RW-2 current draw is climbing past its nominal band."
+    action_required: "Acknowledge the RW-2 alarm on the ADCS panel."
+    consequences_if_skipped: "The friction ramp continues unchecked and body rates grow toward the attitude deadband."
+    time_limit_s: 45
+
+  - id: step_verify_rates
+    phase: verify
+    label: "2. Verify Body Rates Stay Bounded"
+    description: "Watch the attitude-rate strip chart and confirm rates settle back under 0.005 deg/s."
+    action_required: "Confirm attitude-rate telemetry is back inside the nominal envelope."
+    consequences_if_skipped: "An unbounded drift goes unnoticed and contaminates the rest of the drill."
+    time_limit_s: 45
+
+success_criteria:
+  - "Spacecraft body rates < 0.005°/s"
+  - "Recovery completed within 150 seconds (step budgets sum to 90 s + 60 s margin)"
+`,
+  },
+  {
+    id: 'battery-fault',
+    name: 'Battery fault',
+    description: 'EPS thermal runaway — isolate the cell, then shed loads',
+    yaml: `scenario_id: SCN-EPS-11
+code: EPS-BAT-011
+title: "Battery Cell #2 Thermal Runaway"
+subsystem: eps
+difficulty: Elevated
+summary: >-
+  An internal short in Battery Cell #2 drives exothermic heating and voltage
+  decay. Isolate the faulted cell first, then shed non-essential loads to
+  protect the healthy string.
+historical_analog: "Mars Global Surveyor battery overheating incident (2006)"
+trigger_time_s: 5
+recommended_telemetry_lookups: [BAT_CELL_VOLTAGE, BAT_TEMPERATURE, BUS_VOLTAGE]
+
+inject:
+  target_component: "battery.cells[2]"
+  fault_type: BATTERY_CELL2_THERMAL_RUNAWAY
+  onset_time_s: 5.0
+  intensity: 1.0
+  parameters:
+    exothermic_heating_rate_c_per_sec: 0.8
+    terminal_temperature_c: 88.0
+    voltage_decay_rate_v_per_sec: 0.03
+
+telemetry_signatures:
+  - parameter: EPS_BAT_CELL2_TEMP_C
+    nominal_envelope: [15.0, 25.0]
+    warning_threshold: 35.0
+    critical_threshold: 45.0
+    apid: 0x202
+  - parameter: EPS_BAT_CELL2_VOLTAGE_V
+    nominal_envelope: [3.8, 4.15]
+    critical_threshold: 3.2
+    apid: 0x202
+  - parameter: EPS_BUS_VOLTAGE_V
+    nominal_envelope: [27.5, 28.5]
+    critical_threshold: 24.5
+    apid: 0x201
+
+steps:
+  - id: step_detect_bat
+    phase: detect
+    label: "1. Acknowledge the EPS Emergency Alarm"
+    description: "Acknowledge the annunciator and confirm Cell #2 temperature is rising through the 35 C warning band."
+    action_required: "Acknowledge the EPS emergency alarm on the top annunciator."
+    consequences_if_skipped: "The cell keeps heating and the fault can propagate to adjacent cells."
+    time_limit_s: 30
+
+  - id: step_isolate_cell
+    phase: isolate
+    label: "2. Isolate Faulty Cell #2 via SSR Bypass"
+    description: "Open solid-state relay SSR-BAT-02 to take Cell #2 off the battery string."
+    command_snippet: "EPS_ISOLATE_BATTERY_CELL(cellId=2)"
+    action_required: "Send the battery cell isolation command sequence."
+    consequences_if_skipped: "A hot cell left paralleled drags the string voltage down toward a bus collapse."
+    time_limit_s: 60
+
+  - id: step_shed_loads
+    phase: recover
+    label: "3. Shed Non-Essential Loads"
+    description: "Reduce bus demand so the healthy cells carry the spacecraft through the transient."
+    command_snippet: "EPS_SHED_NONESSENTIAL_LOADS"
+    action_required: "Uplink the non-essential load-shed command."
+    consequences_if_skipped: "The remaining string keeps sourcing the full payload demand with no margin."
+    time_limit_s: 60
+
+  - id: step_verify_eps
+    phase: verify
+    label: "4. Verify Bus Voltage and Cell Temperature Quench"
+    description: "Confirm Cell #2 current has dropped to 0 A, the bus is stable, and the cell temperature is falling."
+    action_required: "Confirm nominal EPS health status indicators."
+    consequences_if_skipped: "An unverified string can re-fault on the next eclipse entry."
+    time_limit_s: 45
+
+success_criteria:
+  - "Battery Cell #2 isolated and current drops to 0A"
+  - "Recovery completed within 240 seconds (step budgets sum to 195 s + 45 s margin)"
+`,
+  },
+  {
+    id: 'attitude-drift',
+    name: 'Attitude drift',
+    description: 'ST-1 lock loss — switch to ST-2, then watchdog-reset ST-1',
+    yaml: `scenario_id: SCN-ADCS-12
+code: ADCS-ST-012
+title: "Star Tracker Lock Loss and Attitude Drift"
+subsystem: adcs
+difficulty: Critical
+summary: >-
+  A single-event upset corrupts Star Tracker #1 pattern matching, so attitude
+  estimation drifts open-loop. Switch navigation to Star Tracker #2, then
+  watchdog-reset ST-1 to restore redundancy.
+historical_analog: "Deep Space 1 autonomous navigation optical blindness (1998)"
+trigger_time_s: 5
+recommended_telemetry_lookups: [STAR_COUNT, QUATERNION_RESIDUAL, YAW_DRIFT_RATE]
+
+inject:
+  target_component: "star_trackers[1]"
+  fault_type: STAR_TRACKER_LOCK_LOSS
+  onset_time_s: 5.0
+  intensity: 1.0
+  parameters:
+    tracked_stars_drop_to: 1
+
+telemetry_signatures:
+  - parameter: ADCS_ST1_TRACKED_STARS
+    nominal_envelope: [12, 20]
+    critical_threshold: 3
+    apid: 0x101
+  - parameter: ADCS_YAW_RATE_DEGS
+    nominal_envelope: [-0.005, 0.005]
+    critical_threshold: 0.05
+    apid: 0x101
+
+steps:
+  - id: step_detect_st
+    phase: detect
+    label: "1. Acknowledge the Star Tracker Lock Loss Alarm"
+    description: "Acknowledge the ADCS alarm and confirm ST-1 tracked stars have collapsed below the 3-star critical threshold."
+    action_required: "Acknowledge the ST-1 loss-of-lock alarm."
+    consequences_if_skipped: "Attitude drift mispoints the communications antenna and the downlink is lost."
+    time_limit_s: 40
+
+  - id: step_switch_st2
+    phase: recover
+    label: "2. Switch Navigation to Star Tracker #2"
+    description: "Designate ST-2 as the primary attitude reference so estimation recovers on a healthy sensor."
+    command_snippet: "ADCS_SWITCH_SECONDARY_STAR_TRACKER"
+    action_required: "Execute the navigation source transfer to ST-2."
+    consequences_if_skipped: "Attitude control keeps steering on corrupted quaternion estimates and diverges."
+    time_limit_s: 60
+
+  - id: step_reset_st1
+    phase: recover
+    label: "3. Watchdog-Reset Star Tracker #1"
+    description: "Warm-reboot ST-1 to clear the upset and restore star pattern matching."
+    command_snippet: "ADCS_RESET_STAR_TRACKER(trackerId=1)"
+    action_required: "Execute the ST-1 watchdog reset."
+    consequences_if_skipped: "The spacecraft is left without attitude-sensor redundancy."
+    time_limit_s: 60
+
+  - id: step_verify_st
+    phase: verify
+    label: "4. Verify Dual Lock and Bounded Body Rates"
+    description: "Confirm both star trackers report valid lock and body rates are back under 0.005 deg/s."
+    action_required: "Verify star tracker lock and attitude-rate telemetry."
+    consequences_if_skipped: "An unverified recovery risks a secondary lock loss during the next slew."
+    time_limit_s: 45
+
+success_criteria:
+  - "Navigation switched to ST-2 without attitude divergence"
+  - "Spacecraft body rates < 0.005°/s"
+  - "Recovery completed within 250 seconds (step budgets sum to 205 s + 45 s margin)"
+`,
+  },
+];
+
 interface YamlValidationResult {
   valid: boolean;
   error: string | null;
@@ -149,6 +394,12 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
   // that is about to be published rather than about whatever was authored earlier.
   const [testedYaml, setTestedYaml] = useState<string | null>(null);
   const [publishArmed, setPublishArmed] = useState(false);
+  // Guided first-run entry: the template whose replacement is armed for a
+  // second click (ids only), mirroring the publishArm pattern. Set only when
+  // the editor holds unsaved edits (yamlCode !== DEFAULT_CANONICAL_YAML); the
+  // armed click then replaces the document outright. setYamlCode below resets
+  // it via the yamlCode effect, exactly as publishArmed is reset.
+  const [templateArmId, setTemplateArmId] = useState<string | null>(null);
   const [flightElapsedS, setFlightElapsedS] = useState(0);
   const flightStartedAtRef = React.useRef<number | null>(null);
 
@@ -169,6 +420,10 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
 
   useEffect(() => {
     setPublishArmed(false);
+  }, [yamlCode]);
+
+  useEffect(() => {
+    setTemplateArmId(null);
   }, [yamlCode]);
 
   /** Single validation/compile path over an explicit text (see A11 steps below). */
@@ -394,6 +649,22 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
     void runFlightTest();
   };
 
+  /**
+   * Guided first-run entry: load a starter template into the editor. When the
+   * editor holds unsaved edits (the document differs from the modal's initial
+   * template), the first click only ARMS the replacement — the button flips to
+   * "Click again to replace editor" (same two-step pattern as Save to Server)
+   * and the hint names the cost. The second click replaces the document; the
+   * yamlCode effect then disarms. Loading onto a pristine editor needs no arm.
+   */
+  const handleTemplateClick = (template: ScenarioTemplate): void => {
+    if (yamlCode !== DEFAULT_CANONICAL_YAML && templateArmId !== template.id) {
+      setTemplateArmId(template.id);
+      return;
+    }
+    setYamlCode(template.yaml);
+  };
+
   return (
     <DialogShell
       backdropProps={{
@@ -420,6 +691,38 @@ export const ScenarioAuthoringModal: React.FC<ScenarioAuthoringModalProps> = ({
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           <div className="grid lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
             <section className="min-w-0 space-y-3 p-4 sm:p-6" aria-label="Scenario editor">
+              <div className="space-y-2">
+                <h3 className="flex items-center gap-2 text-base font-semibold">
+                  <Sparkles className="size-4 text-mcc-info" aria-hidden="true" />
+                  Start from a template
+                </h3>
+                <p className="text-[13px] text-mcc-dim">
+                  Load a starter scenario into the editor, then adapt it — each template already passes the schema check on the right.
+                </p>
+                <ul className="flex flex-wrap gap-2">
+                  {SCENARIO_TEMPLATES.map((template) => {
+                    const armed = templateArmId === template.id;
+                    return (
+                      <li key={template.id}>
+                        <button
+                          type="button"
+                          onClick={() => handleTemplateClick(template)}
+                          title={template.description}
+                          aria-pressed={armed}
+                          className="od-control"
+                        >
+                          {armed ? 'Click again to replace editor' : template.name}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {templateArmId && (
+                  <p role="status" className="text-[13px] text-mcc-caution">
+                    Replacing the editor will discard your unsaved YAML edits. Click “Click again to replace editor” on the same template to confirm.
+                  </p>
+                )}
+              </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-base font-semibold">
                   <Code className="size-4 text-mcc-info" aria-hidden="true" />

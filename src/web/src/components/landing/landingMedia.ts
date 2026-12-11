@@ -10,6 +10,13 @@
  * Keeping them local avoids relying on an external CDN to display the archive.
  * Act 1 has no video src until explicitly played. Act 2 stays lazy until it
  * intersects or is explicitly played, and never autoplays under reduced motion.
+ *
+ * PENDING DECISION (parent): these two NASA URLs are external runtime
+ * dependencies of the landing page. Whether to self-host them or accept the
+ * external fetch is undecided — do not change these URLs and do not add
+ * further external runtime dependencies until that decision lands. Until
+ * then the archive must fail honestly: LandingArchive shows an unavailable
+ * state instead of live-looking controls when a fetch or play() fails.
  */
 export const ACT_ONE_MEDIA = {
   src: 'https://images-assets.nasa.gov/video/GSFC_20170802_m12602_Dellingr_deploymentphotoseq/GSFC_20170802_m12602_Dellingr_deploymentphotoseq~medium.mp4',

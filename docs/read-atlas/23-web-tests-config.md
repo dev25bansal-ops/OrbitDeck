@@ -9,15 +9,18 @@ Enumerated files: 205 (tracked+modified+untracked, from `git ls-files` +
 binary model/texture trees). Atlas entries written: 205 (186 `###` headings +
 the 19 binary assets described in the single structural table; every non-binary
 path has its own entry, and no entry path is outside the enumerated set —
-verified by comm-diff). Counts match.
+verified by comm-diff). Counts match. Recount 2026-12-10 (git ls-files + git status --porcelain over the slice paths, deleted files excluded): 204 on disk today — `__vacuityProbe.mjs` and `coldEntryBanner.test.tsx` were deleted after the original enumeration, and two files (`__t2b1Capture.test.ts`, `zz-scratch-dpr.test.tsx`) were untracked captures since deleted; their atlas entries are retained above to preserve the 205 enumeration, so the derivable current-tree number is 204 and the 205 header is the at-read-time count.
 
 Breakdown at read time:
 - e2e: 17 specs (13 tracked, 4 untracked: web-redesign, startup-pilot,
   startup-drill, spacecraft-film; 6 of the tracked ones modified) + _fixtures.ts
 - helpers: tests/setup.ts + 3 helpers (r3fHarness, r3fHostConfig, workerHarness)
-- unit: 128 test files (.ts/.tsx; 127 tracked + `__t2b1Capture.test.ts`
-  untracked), plus `__vacuityProbe.mjs` and `stateHooksDefectReport.md` read
-  as files (130 files total in tests/unit/)
+- unit: 128 test files (121 `.ts` + 7 `.tsx`), plus `stateHooksDefectReport.md` read as a
+  file (129 files total in tests/unit/ on disk; updated 2026-12-10). The vacuity
+  probe that formerly sat here as `__vacuityProbe.mjs` (hard-coded
+  `D:/OrbitDeck` path, frozen 30-file list) has been deleted; the canonical
+  probe is `tools/vacuityProbe.mjs`, enforced inside the suite by
+  `vacuityProbe.test.ts` (see § Findings #7 and the gate inventory).
 - scripts: 8 (5 tracked; `export-satellite-lod1-glb.mjs` modified;
   `export-satellite-lod1-glb.test.mjs` and `render-spacecraft-film.mjs` untracked)
 - docs under src/web/docs: 3 (demo-script tracked; design-coverage and
@@ -35,11 +38,12 @@ Breakdown at read time:
 
 ## Configuration files
 
-### src/web/package.json (63) [tracked]
+### src/web/package.json (62) [tracked]
 - Purpose: web package manifest; ESM (`"type": "module"`), private.
 - Scripts (the actual gate commands): `dev: vite`; `build: tsc -b && vite build`;
   `lint: oxlint`; `test: vitest run`; `test:json: node ../../tools/ensure_health_dir.cjs && vitest run --reporter=default --reporter=json --outputFile.json=../../outputs/health/web-vitest.json`;
-  `test:coverage: vitest run --coverage`; `e2e: playwright test`;
+  `test:coverage: vitest run --coverage`; `test:vacuity: node ../../tools/vacuityProbe.mjs`;
+  `e2e: playwright test`;
   `e2e:ci: playwright test --reporter=line`; `adoption:build: node scripts/build-adoption.mjs`;
   `adoption:check: node scripts/build-adoption.mjs --check && node scripts/build-limits-register.mjs --check`.
 - Dependencies pinning the architecture: react 19.2, three 0.185, @react-three/fiber 9.7 /
@@ -60,42 +64,73 @@ Breakdown at read time:
   (instrument-sans font is a static file, not a dep) require no lock change, but
   any package.json edit since then is not reflected; not verified by any gate.
 
-### src/web/vite.config.ts (170) [tracked]
+### src/web/vite.config.ts (265) [tracked]
 - Purpose: single source of bundler + vitest configuration. Uses
   `defineConfig` from `vitest/config` deliberately so the `test` block is
   type-checked (K8A-10 header, vite.config.ts:1).
 - Decisions:
-  - alias `@shared` -> `../shared` (src/shared contract package) (line 19-23).
-  - plugins: react(), tailwindcss(), `perf01VendorDynamicImport()` (line 24-33).
+  - alias `@shared` -> `../shared` (src/shared contract package) (line 20-22).
+  - plugins: react(), tailwindcss(), `perf01VendorDynamicImport()` (line 24-34).
   - dev server port **5173**, `strictPort: true` (A15/D01: no silent drift to
-    5174 because Playwright baseURL and webServer reuse pin 5173) (line 34-39).
-  - `server.fs.allow` widened to `'.', '..', '../..', …` to import OrbitDeckVault
-    markdown via `?raw` (M-11) (line 40-43).
-  - proxies: `/api`, `/socket.io` (ws:true), `/.well-known` -> `http://localhost:4000` (line 44-60).
-  - `worker: { format: 'es' }` (line 62).
-  - build target `esnext`; `chunkSizeWarningLimit: 1200` KB (documented: three-vendor
-    ~1.1 MB deliberately lazy) (line 63-70).
+    5174 because Playwright baseURL and webServer reuse pin 5173) (line 34-38);
+    loopback-only `host: '127.0.0.1'` (was `host: true` / 0.0.0.0) — LAN exposure
+    is a per-run `vite --host` override, not the committed default (line 52).
+  - `server.fs.allow` scoped (M-11) to `'.', '../shared', '../scenarios',
+    '../../models/ml'` (line 70-75) — an explicit allow list REPLACES Vite's
+    default rather than extending it, so the `'.'` web-root entry is load-bearing
+    (every top-level module 403s in dev without it); the former `.`/`..`/`../..`
+    climb to the repo root (OrbitDeckVault `?raw` reads) is gone.
+  - proxies: `/api`, `/socket.io` (ws:true), `/.well-known` -> `http://localhost:4000` (line 77-93).
+  - `worker: { format: 'es' }` (line 95).
+  - build target `es2022` (was `esnext` — no floor at all); `chunkSizeWarningLimit: 1200` KB
+    (documented: three-vendor ~1.1 MB deliberately lazy) (line 100).
   - rolldown `manualChunks`: `react-vendor` = react|react-dom|scheduler|zustand|use-sync-external-store;
     `three-vendor` = three|three-stdlib|@react-three/*; everything else unnamed;
     recharts/jspdf intentionally NOT named so the dynamic-import preload helper
-    stays in a shared chunk (PERF-01) (line 94-111). A CI "preload-set gate"
+    stays in a shared chunk (PERF-01; `rolldownOptions` at line 130,
+    `manualChunks` at line 132). A CI "preload-set gate"
     (outside this slice) enforces no heavy vendor chunk in the entry's static
-    closure (line 90-91).
-  - `optimizeDeps.exclude: ['satellite.js']` (L-2; UMD/pthreads avoidance) (line 117).
+    closure (line 126-127).
+  - `optimizeDeps.exclude: ['satellite.js']` (L-2; UMD/pthreads avoidance) (line 153).
   - vitest: `environment: 'jsdom'`, `globals: true`, setup `./tests/setup.ts`,
     include `tests/unit/**/*.test.ts|tsx` AND colocated `src/**/*.test.ts|tsx` (M02),
-    `testTimeout: 20_000`, `hookTimeout: 20_000` (W59/ISS-22 load-budget rationale
-    documented at lines 127-156), coverage v8 with reporters
-    text/html/json-summary and thresholds **lines 68, branches 58** (measured
-    68.37/58.98 on 2026-09-21; D-14 real CI gate) (line 157-168).
+    `testTimeout: 10_000`, `hookTimeout: 10_000` (2026-12-10 retightening from
+    20 s: measured loaded max 8.5 s sits below 10 s while 5 s provably fails;
+    rationale documented at lines 163-217), with one explicit per-test override
+    class retained — `src/sim/fallbackOrbitModel.test.ts:156` carries
+    `{ timeout: 60_000 }` (20k-tick cases; siblings at :127/:142 likewise).
+    Coverage v8 with reporters text/html/json-summary, `reportOnFailure: true`
+    and a complete-denominator `include: ['src/**/*.{ts,tsx}']` /
+    `exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts', '**/tests/**']`
+    (vite.config.ts:243, :252-253), plus thresholds
+    **lines 68, branches 58** globally plus per-directory floors since
+    2026-12-10 (sim/ lines 80/branches 68, state/ 84/73, services/ 80/65 —
+    the sim/ and state/ floors sit ~3 points below the colocated-only scoped
+    measurement of 83.45/71.28 and 86.87/76.08 (vite.config.ts:264-267);
+    full-run aggregates are sim/ 96.59/86.93, state/ 95.79/86.43, services/
+    93.53/81.85 and global 89.42/80.23 against floors 80/68, 84/73, 80/65
+    and 68/58 respectively — per-directory headroom 11.8–18.9 pts, global
+    21.4/22.2 pts; services/ 80/65 replaces the colocated-only 48/33, which
+    read 51.30/36.41 on a scoped run that excluded the tests/unit suites
+    exercising most service modules — the tests/unit + colocated union
+    measures ≈85.8/72.2, so 80/65 keeps honest headroom below measured
+    reality; global gate measured 68.37/58.98 on 2026-09-21; D-14 real CI
+    gate) (thresholds block at vite.config.ts:286-292).
 - Cross-refs: scripts/vite-plugin-perf01-vendor-dynamic-import.ts (imported with
   `.js` extension because tsconfig.node uses nodenext), Playwright webServer.
 - Observations:
-  - `test` block still carries `// @ts-ignore` at line 118 despite the K8A-10
+  - `test` block still carries `// @ts-ignore` at line 154 despite the K8A-10
     header claiming the vitest/config import removed the need for casts — the
     ignore remains (harmless but stale prose).
-  - Coverage thresholds are global, not per-file; a large new untested directory
-    can be masked by aggregate coverage.
+  - Coverage thresholds are global plus per-directory floors, not per-file, so
+    a large new untested directory outside sim/, state/ and services/ can
+    still be masked by aggregate coverage. Since the include-lane fix the
+    floors are evaluated against the COMPLETE denominator (`include:
+    ['src/**/*.{ts,tsx}']`, `exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts',
+    '**/tests/**']`, `reportOnFailure: true`; vite.config.ts:243, :252-253);
+    historically, before `include`, only files loaded during the run entered
+    the denominator, so an unexercised file was invisible instead of failing
+    the gate.
 
 ### src/web/playwright.config.ts (38) [tracked]
 - Purpose: e2e runner config. `E2E_STRICT_UNMOCKED ??= '1'` — the unmocked-API
@@ -110,26 +145,35 @@ Breakdown at read time:
 ### src/web/tsconfig.json (7) [tracked]
 - Purpose: solution file; references tsconfig.app.json + tsconfig.node.json only.
   **It does not reference tsconfig.tests.json** — so `tsc -b` (the build script)
-  does not type-check tests. tsconfig.tests.json must be run explicitly.
+  does not type-check tests. tsconfig.tests.json must be run explicitly — CI
+  does (`.github/workflows/ci.yml:148-149`); no npm script does.
 
 ### src/web/tsconfig.app.json (34) [tracked]
 - target/lib es2023 + DOM; module esnext, moduleResolution bundler; types
   `vite/client`; paths `@shared/* -> ../shared/*` (baseUrl intentionally absent,
   TS 6 deprecation note); jsx react-jsx; noEmit; resolveJsonModule; include `src`.
+  NOT strict (no `strict` key) — the app project is deliberately unflipped; see
+  `docs/tsconfig-strict-burndown-plan.md`.
 
-### src/web/tsconfig.node.json (23) [tracked]
-- module nodenext, types node; include only `vite.config.ts` and
+### src/web/tsconfig.node.json (24) [tracked]
+- module nodenext, types node, `"strict": true` (:8); include only `vite.config.ts` and
   `scripts/vite-plugin-perf01-vendor-dynamic-import.ts`. Note: the other
   `scripts/*.mjs` are plain JS and are not type-checked anywhere.
 
-### src/web/tsconfig.tests.json (33) [tracked]
-- Purpose: type-check project for tests. moduleResolution bundler, types
+### src/web/tsconfig.tests.json (35) [tracked]
+- Purpose: type-check project for tests. `"strict": true` (:14);
+  moduleResolution bundler, types
   vite/client+node, jsx react-jsx, `@shared/*` path, include `tests`,
   `playwright.config.ts`, `src/**/*.test.ts|tsx`, `src/types/**/*.d.ts`.
-- Observation: not referenced from tsconfig.json (see above), so the "web-test
-  TypeScript checks passed" claim in docs/design-coverage.md:31 is only true if
-  the CI job runs `tsc -p tsconfig.tests.json` separately; no npm script in this
-  package does so.
+- Observation: not referenced from tsconfig.json (see above), and no npm script
+  in this package runs it — but CI does: `.github/workflows/ci.yml:148-149`
+  runs `npx tsc --noEmit -p tsconfig.tests.json` (the "Typecheck tests" step;
+  D-12 comment at ci.yml:143-147). So the "web-test TypeScript checks passed"
+  claim in docs/design-coverage.md:31 is backed by CI, while a local
+  `npm run build`/`npm test` never type-checks the test tree. (tsconfig.app.json
+  is deliberately NOT flipped to strict — see
+  `docs/tsconfig-strict-burndown-plan.md` for the burndown path; node and
+  tests projects are strict today.) *(Corrected 2026-12-11.)*
 
 ### src/web/.oxlintrc.json (11) [tracked]
 - Purpose: lint config. Plugins react/typescript/oxc. rules-of-hooks = error;
@@ -201,10 +245,17 @@ Breakdown at read time:
 
 ## src/web/public — text and structural
 
-### src/web/public/manifest.webmanifest (9) [modified]
-- PWA manifest: name "OrbitDeck — Satellite Ops Rehearsal", start_url `/`,
-  display standalone, background/theme `#f3f6f9`, **icons: []** (empty array —
-  no installable icon set despite a favicon existing).
+### src/web/public/manifest.webmanifest (29) [modified]
+- PWA manifest: name "OrbitDeck — Satellite Ops Rehearsal", short_name
+  "OrbitDeck", start_url `.` and scope `.` (relative, so it resolves under any
+  mount path), display standalone, background/theme `#f3f6f9`,
+  `prefer_related_applications: false`, and 3 icons — `/icon-192.png`
+  (192x192), `/icon-512.png` (512x512), `/favicon.svg` (any) — linked from
+  `index.html:6` (`<link rel="manifest">`). No service worker is registered
+  anywhere (no SW code under `src/web/src`, no PWA plugin in vite.config.ts),
+  so the manifest carries install metadata only; the app is not
+  offline-capable. *(Corrected 2026-12-11: replaces the earlier "icons: []
+  (empty array)" claim.)*
 
 ### src/web/public/favicon.svg (6) [modified]
 - 32×32 mark: rounded navy `#14243a` tile, white orbit ellipse + core circle,
@@ -227,7 +278,8 @@ Breakdown at read time:
 ### src/web/public/profiles/default.yaml (246) [tracked]
 - Purpose: the bundled default spacecraft profile as data — the proof that a
   profile compiles to equivalence with the compiled CHANNEL_CATALOG
-  (src/web/src/data/channelCatalog.ts). 32 channels with id/title/unit/range/
+  (src/web/src/data/channelCatalog.ts). 35 channels (32 telemetered + 3 dark
+  SCIENCE) with id/title/unit/range/
   limits/nominalValue/extractor; ends with `faults.enabled` listing all 7
   supported faults (RW2_BEARING_DEGRADATION, BATTERY_CELL2_THERMAL_RUNAWAY,
   STAR_TRACKER_LOCK_LOSS, PROPULSION_OVERPRESSURE, COMMS_LINK_LOSS,
@@ -236,7 +288,7 @@ Breakdown at read time:
   `src/web/src/data/spacecraftProfile.equivalence.test.ts` as the failure gate
   for any drift between this file and the catalog.
 - Observation: `sci-cam-current`, `sci-data-rate`, `sci-nadir-error` have no
-  `extractor` key — three of the "32 shipped signals" are actually DARK
+  `extractor` key — three of the 35 declared channels are actually DARK
   declarations even in the default profile; worth noting when counting the
   telemetered set.
 
@@ -735,18 +787,21 @@ spec imports `test`/`expect` from `./_fixtures` (never `@playwright/test` direct
 ## src/web/tests/unit
 
 Vitest (jsdom, globals) collects `tests/unit/**/*.test.ts(x)` plus colocated
-`src/**/*.test.ts(x)`. 128 unit test files below (plus `__vacuityProbe.mjs` and
-`stateHooksDefectReport.md`, which are not vitest suites). Files are listed in
+`src/**/*.test.ts(x)`. 128 unit test files below (plus
+`stateHooksDefectReport.md`, which is not a vitest suite; updated 2026-12-10 —
+the former `__vacuityProbe.mjs` member has been deleted, its canonical
+replacement `tools/vacuityProbe.mjs` is enforced by `vacuityProbe.test.ts`
+below). Files are listed in
 alphabetical order; each entry records what is gated.
 
 ### src/web/tests/unit/3dScene.test.ts (175) [tracked]
 - Gates: Satellite3DViewerR3F exported as a function; GPU capability probe shape (6 fields, feature flags = !isSoftware), memoisation with a fake GL renderer (A16-M2), context-less probe NOT cached + one warning; three procedural texture generators return real THREE.CanvasTexture via a stubbed 2D context.
 
 ### src/web/tests/unit/__t2b1Capture.test.ts (42) [untracked]
-- TEMPORARY pre-fix capture (header says "deleted after the golden is recorded"): drives a 50-tick twin in Nadir/Sun/Target attitude modes, logs PREFIX_SAME and GS probe to stdout. Asserts nothing (no expect) — a capture script parked in the suite. Its continued presence in the working tree means the T2-1 golden capture has not been finalised; it will run in every vitest invocation.
+- TEMPORARY pre-fix capture (header says "deleted after the golden is recorded"): drives a 50-tick twin in Nadir/Sun/Target attitude modes, logs PREFIX_SAME and GS probe to stdout. Asserts nothing (no expect) — a capture script parked in the suite. *(Update 2026-12-10: the file has since been deleted from the tree; its entry is kept only to preserve the atlas's enumeration.)*
 
-### src/web/tests/unit/__vacuityProbe.mjs (66) [tracked]
-- Node script (not vitest): scans 30 named suites for `vi.spyOn` assignments never call-asserted, and it()/test() blocks with no expect(). Auditing tool run by hand; hardcodes D:/OrbitDeck path.
+### src/web/tests/unit/vacuityProbe.test.ts (82) [untracked]
+- Enforcement wrapper for the canonical vacuity probe `tools/vacuityProbe.mjs` (283 lines): asserts the probe exists at the expected repo-relative path (a moved script fails loudly instead of silently never running), asserts `npm run test:vacuity` chains it, and shells it under the standard suite expecting exit 0 — so CI's whole-suite runs fail when the probe finds an unasserted named spy or a vacuous it/test body; no ci.yml edit needed. Exit codes: 1 on findings, 2 when an audited directory is missing. Scope: BOTH suite trees scanned dynamically — `src/web/tests/unit` AND the `src/`-colocated suites (widened 2026-12-10 after classifying the naive colocated flags: classes A direct-mock read, B helper-parameter read, B′ counter/capture assertion, C environment stubs — console/Math.random/Date clock pins recognised as `[env-stub]` and counted, never problems; `it.each`/`test.each` bodies scanned too) — the wrapper pins the widened scope in its verdict assertions (`colocated under src/`, `environment stubs (console/Math.random/Date clock pins`). The former `__vacuityProbe.mjs` in this directory (hard-coded `D:/OrbitDeck` path, frozen 30-file list, always exit 0) was deleted 2026-12-10 and must not be reintroduced as a second copy.
 
 ### src/web/tests/unit/aarObservations.test.ts (128) [tracked]
 - Gates FEAT-3/W62/ISS-14: evaluator observations derive from real AARRecord fields (subsystem, step counts, reaction time), never RW-2 fabricated prose even for RW-2 runs ("cold spare RW-4", "CCSDS S-Band downlink" must be absent); `baselineQualifier` must say planning estimate / not measured / not stated and never ISTRAC; DEFAULT_AAR_BASELINE.basis='planning_estimate' with 95/165 figures unchanged.
@@ -891,6 +946,9 @@ alphabetical order; each entry records what is gated.
 
 ### src/web/tests/unit/groundWallCommandMediumAudit.test.ts (131) [tracked]
 - K3-55: formatUtcHms allocates ZERO Date objects for NaN/±Infinity (counting Date subclass) and exactly one for a finite epoch; placeholder '--:--:--' incl. out-of-range epochs. K3-43: kpOverlayInfo value/stale/no-data semantics + structural assertion the dead ternary arm is gone. K3R-28: structural assertion the dead `?? ''` fallback is gone from one call site.
+
+### src/web/tests/unit/injectFaultProfileGate.test.tsx (199) [untracked]
+- G2 D1-enforcement: the store-level gate on `twinStore.injectFault` — the profile consult sits at the TOP of the method, BEFORE `transport.injectFault`, the activeFaultLedger write and the journal event, so a profile-excluded refusal leaves ledger, journal and transport untouched and surfaces the named diagnostic as a warning toast. Pins the four bypasses that funnelled through the unguarded store method (instructor deck manual inject, unconditional boot fault, multiplayer host receiver, campaign orchestrator) while null selection (`setActiveProfile(null)`) and admitted faults keep prior behaviour byte-for-byte; the boot fault is suppressed when its fault (`RW2_BEARING_DEGRADATION`) is excluded. Harness: twinStore fake-timer pattern + the compile-and-activate profile helper from `g2FaultGate.test.tsx`.
 
 ### src/web/tests/unit/libraryPacksFlightTest.test.ts (89) [tracked]
 - A11 MINOR-9: all ten canonical library scenarios flight-test PASS at authored intensity with zero failures, all steps reachable, alarm fired at/after onset; explicit spacecraftModel honored. Depends on MINOR-9 replay semantics (a trainee acts after the fault manifests).
@@ -1127,32 +1185,33 @@ alphabetical order; each entry records what is gated.
 - A52: applyXrGating returns the SAME object when XR inactive (memo identity); active → new object with dpr [1,1], ibl/cloudLayer false, all other fields unchanged for every tier; tier derivation regression guard (hardware→2 full dpr [1,2], software→0 safe).
 
 ### src/web/tests/unit/zz-scratch-dpr.test.tsx (91) [tracked]
-- SCRATCH (named zz- to sort last): mounts the REAL R3F <Canvas> with a FakeRenderer, stubs ResizeObserver/getBoundingClientRect, changes dpr prop and asserts setPixelRatio was called at least once. Logs only otherwise; documented as a scratch probe into R3F re-application of a changed dpr prop.
+- SCRATCH (named zz- to sort last): mounts the REAL R3F <Canvas> with a FakeRenderer, stubs ResizeObserver/getBoundingClientRect, changes dpr prop and asserts setPixelRatio was called at least once. Logs only otherwise; documented as a scratch probe into R3F re-application of a changed dpr prop. *(Update 2026-12-10: the file has since been deleted from the tree; its entry is kept only to preserve the atlas's enumeration.)*
 
 ---
 
 ## Findings (ranked most severe first)
 
-1. **A stale capture test ships in the unit suite.** `src/web/tests/unit/__t2b1Capture.test.ts` (untracked) has zero assertions and logs whole state vectors; its own header says "TEMPORARY pre-fix capture — deleted after the golden is recorded". It runs on every `vitest run` and will silently keep passing (or add noise) after its purpose is gone.
+1. **A stale capture test ships in the unit suite.** `src/web/tests/unit/__t2b1Capture.test.ts` (untracked) has zero assertions and logs whole state vectors; its own header says "TEMPORARY pre-fix capture — deleted after the golden is recorded". It runs on every `vitest run` and will silently keep passing (or add noise) after its purpose is gone. *(Update 2026-12-10: the file has since been deleted; finding closed.)*
 2. **The G2 latency gate is 10x looser than its prose.** `tests/e2e/fdir.spec.ts:9` advertises "<500ms (10x margin over 50ms)" but the assertion at `fdir.spec.ts:124` is `toBeLessThan(5000)` — a 5 s budget, not 500 ms. A 9x regression from the documented contract would pass.
-3. **`tsconfig.json` omits `tsconfig.tests.json` from the solution.** `src/web/tsconfig.json:3-6` references only app+node projects, and no package.json script runs `tsc -p tsconfig.tests.json`; the "web-test TypeScript checks passed" claim in `src/web/docs/design-coverage.md:31` therefore has no default gate wired in this package.
+3. **Test type-checking is CI-only, not wired into this package.** `src/web/tsconfig.json:3-6` references only app+node projects, and no package.json script runs `tsc -p tsconfig.tests.json` — but CI does (`.github/workflows/ci.yml:148-149`, the "Typecheck tests" step; D-12 comment at :143-147), so the "web-test TypeScript checks passed" claim in `src/web/docs/design-coverage.md:31` is backed in CI while a local `npm run build`/`npm test` never type-checks the test tree. *(Corrected 2026-12-11: supersedes the earlier "no gate wired" claim — see corrections.md, addendum batch 6.)*
 4. **`g1SpacecraftProfile.test.ts`'s header claim is stale.** It says the suite "FAILS BY DESIGN TODAY" because `src/data/spacecraftProfile` does not exist (lines 4-9), but the module exists and the suite imports it successfully; the header misstates current reality (doc drift inside a test file whose job is truth).
 5. **e2e suite is single-worker and CI-retried past sensitive measurements.** `playwright.config.ts:15` forces `workers: 1` and `:14` retries once in CI; combined with wall-clock gates (perf p95, remount soak heap, G2 latency) this makes retries the de facto flake absorber for timing measurements — several specs go to lengths (K5-02 status lines, CDP heap, settle loops) precisely because of it.
 6. **`tsCppParity.test.ts` writes into the source tree on first capture.** `tsCppParity.test.ts:313-316` writes `src/models/twin/parity_golden_ts.txt` whenever no committed golden exists (`bootstrapping`), so a fresh clone's vitest run mutates the repo — and the G6 claim stays honestly RED with two unreconciled hashes (d9fc…golden vs 8834…binary) recorded in a comment at lines 356-358.
-7. **`__vacuityProbe.mjs` hardcodes `D:/OrbitDeck`** (`__vacuityProbe.mjs:9`) and is excluded from every gate; the vacuity-audit tooling cannot run on another checkout or CI.
+7. **The vacuity probe was unenforced; the hardcoded copy is now deleted and the canonical probe is gated.** *(Resolved 2026-12-10; replaces the original finding that `__vacuityProbe.mjs` hardcoded `D:/OrbitDeck` at line 9 and was excluded from every gate.)* The canonical probe is `tools/vacuityProbe.mjs` (283 lines, repo-relative), dynamically scanning BOTH suite trees — `tests/unit` and the `src/`-colocated suites — via `TREES`/`collectTestFiles` instead of the original frozen 30-file list; it exits 1 on an unasserted named spy or vacuous body and 2 when an audited directory is missing. Enforcement: `npm run test:vacuity` (`package.json:15`) runs it directly, and `tests/unit/vacuityProbe.test.ts` shells it under vitest, so CI's whole-suite `test:json`/`test:coverage` runs fail on findings. Classes B′ (counter/capture assertion), the environment-stub rule (console/Math.random/Date clock pins counted as `[env-stub]`, never problems) and `it.each` body scanning were added when the scope widened on 2026-12-10. The deleted `src/web/tests/unit/__vacuityProbe.mjs` copy (hard-coded `D:/OrbitDeck` path, frozen list, always exit 0) must not be reintroduced.
 8. **`stateHooksDefectReport.md` documents an unfixed HIGH defect.** `src/web/tests/unit/stateHooksDefectReport.md:22-81` records a useSeatOccupancy async-attach subscription leak with a RED test sketch; no corresponding test exists in this slice, so the leak is documented but unpinned.
 9. **The web-redesign sweep aborts ALL cross-origin requests** (`web-redesign.spec.ts:25`) and the pilot spec aborts external media (`startup-pilot.spec.ts:9`); the archival-still paths are exercised only through the 503/abort branches, so the live NASA asset wiring has no passing-path e2e coverage.
-10. **Coverage thresholds are global, not per-file** (`vite.config.ts:167`: lines 68 / branches 58 measured 2026-09-21). New large untested directories can be masked by aggregate coverage; the new untracked redesign specs are Playwright-only and add zero vitest coverage.
+10. **Coverage thresholds were global-only until 2026-12-10** (`vite.config.ts:286-292`: lines 68 / branches 58 measured 2026-09-21, plus per-directory floors sim/ 80/68, state/ 84/73, services/ 80/65). A large new untested directory could be masked by aggregate coverage; the per-directory floors now bind the three critical trees individually (services/ 80/65 replaces the colocated-only 48/33 artifact floor — the tests/unit + colocated union measures ≈85.8/72.2, so 80/65 is a measured ratchet with honest headroom, not a target). The new untracked redesign specs are Playwright-only and add zero vitest coverage.
 
 ## Gate inventory
 
 | Gate | Command | Source |
 |---|---|---|
-| Vitest unit suite | `npm test` → `vitest run` (jsdom, tests/unit + colocated src/**/*.test) | package.json:11, vite.config.ts:119-168 |
+| Vitest unit suite | `npm test` → `vitest run` (jsdom, tests/unit + colocated src/**/*.test) | package.json:11, vite.config.ts:174-294 |
 | Vitest + health JSON | `npm run test:json` (outputs/health/web-vitest.json) | package.json:12 |
-| Coverage gate (lines 68 / branches 58) | `npm run test:coverage` | package.json:14, vite.config.ts:157-168 |
+| Coverage gate (global lines 68 / branches 58; per-directory sim/ 80/68, state/ 84/73, services/ 80/65) | `npm run test:coverage` | package.json:14, vite.config.ts:286-292 |
+| Vacuity probe | `npm run test:vacuity` → `node ../../tools/vacuityProbe.mjs`; also shelled by tests/unit/vacuityProbe.test.ts under `npm test` (exit 1 on findings, 2 if audited dir missing) | package.json:15 |
 | TypeScript build | `npm run build` → `tsc -b && vite build` (app + node projects only) | package.json:8, tsconfig.json:3-6 |
-| Tests type-check (manual) | `tsc -p tsconfig.tests.json` (no npm script references it) | tsconfig.tests.json |
+| Tests type-check (CI-only; no npm script) | `npx tsc --noEmit -p tsconfig.tests.json` (CI step "Typecheck tests") | .github/workflows/ci.yml:148-149, tsconfig.tests.json |
 | Lint | `npm run lint` → `oxlint` | package.json:9, .oxlintrc.json |
 | Playwright e2e | `npm run e2e` / `e2e:ci` (chromium, 1 worker, :5173, strict unmocked-API) | playwright.config.ts, tests/e2e/_fixtures.ts |
 | Perf frame budget (inside e2e) | p95 < 200 ms (PERF_P95_BUDGET_MS), abs ceiling 1000 ms, degraded-skip acknowledgement PERF_ALLOW_DEGRADED_SKIP | tests/e2e/perf.spec.ts |

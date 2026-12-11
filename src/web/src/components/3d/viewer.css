@@ -2,7 +2,14 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* flex: none chrome + the floored plate can exceed a short pane; `height: 100%`
+     alone capped the panel at the pane height and let the plate collapse inside
+     it. `max-height: 100%` keeps the panel exactly pane-sized whenever the
+     content fits, and grow-to-content (scrolling inside the pane) when it does
+     not — the same scroll behaviour the panel already had, now with the plate
+     floor guaranteeing a non-zero canvas instead of a 0-height collapse. */
   height: 100%;
+  max-height: 100%;
   min-width: 0;
   overflow: auto;
   container-type: inline-size;
@@ -11,13 +18,20 @@
 .od-imaging > :not(.od-imaging-plate) { flex: none; }
 
 /* Keep command chrome out of the optical viewport. The canvas gets a useful
-   minimum height even in a short console pane; the pane scrolls, not the page width. */
+   minimum height even in a short console pane; the pane scrolls, not the page width.
+   The floor is the load-bearing guard: the panel's `overflow: auto` makes the
+   plate's automatic minimum height 0, so when the `flex: none` chrome exceeds a
+   short pane the plate shrank to exactly 0 and R3F's useMeasure never sized the
+   canvas (1280×720 measured plate 0, canvas at the 300×150 default). 12rem at
+   every width ≤ the old 16rem floor: a sane Earth-limb view that still fits a
+   short pane — the pane scrolls instead of the canvas disappearing. */
 .od-imaging-plate {
   position: relative;
   display: flex;
   flex-direction: column;
   isolation: isolate;
   flex: 1 0 auto;
+  min-height: 12rem;
   background: var(--color-mcc-void);
 }
 
@@ -25,13 +39,12 @@
   position: relative;
   flex: 1 0 auto;
   min-width: 0;
-  /* No min-height floor: the panel owns the height (height:100% on
-     .od-imaging + flex:1 on the plate), so a 16rem floor forced the
-     header/plate/control sandwich to overflow its pane on short viewports
-     instead of the canvas shrinking — the audit's header/footer sandwich.
-     The flex chain keeps the canvas at its pane's height whenever the pane
-     is taller than the controls. */
-  min-height: 0;
+  /* Floor mirrors the plate's: the plate's floor only reaches the canvas if
+     `.od-imaging-canvas > *` (absolute inset 0) and R3F's size observer measure
+     a child of THIS box, so the box itself must never collapse below the plate
+     floor. At 1920×1080 the shared flex chain already sizes it (plate 222.5px),
+     so the floor is inert there — no desktop visual change. */
+  min-height: 12rem;
 }
 
 .od-imaging-canvas > * { position: absolute; inset: 0; }
@@ -41,7 +54,7 @@
   gap: 0.35rem;
   align-items: center;
   justify-content: center;
-  min-height: 2.125rem;
+  min-height: 2.75rem;
   padding: 0.25rem 0.5rem;
   line-height: 1.25;
   font-size: 0.8125rem;
@@ -63,8 +76,10 @@
   display: grid;
   gap: 0.5rem;
   padding: 0.625rem 1rem;
+  margin: 0.625rem 0.75rem 0;
   background: var(--color-mcc-panel);
-  border-block: 1px solid var(--color-mcc-line);
+  border: 1px solid var(--color-mcc-line);
+  border-radius: 8px;
 }
 
 .od-imaging-toolbar-row {
@@ -104,50 +119,26 @@
 .od-imaging-tools[open] .od-imaging-popover { z-index: 2; }
 .od-imaging-summary::-webkit-details-marker { display: none; }
 
-.od-imaging-pins {
-  position: absolute;
-  inset-block-start: 0.75rem;
-  inset-inline-start: 0.75rem;
-  display: grid;
-  width: min(10.75rem, calc(100% - 1.5rem));
+/* Component readings (former top-left hotspot pins): in-flow items in the
+   footer bottom bar now, styled like the reaction-wheel chips beside them.
+   The `od-imaging-control` class keeps the shared 2.75rem (44px) min-height. */
+.od-imaging-pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
 }
 
 .od-imaging-pin.od-control {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.35rem;
+  align-items: center;
   min-width: 0;
-  gap: 0.125rem 0.5rem;
-  padding: 0.375rem 0.625rem;
   text-align: left;
-  border: 0;
-  border-radius: 0;
-  border-top: 1px solid var(--color-mcc-line);
-  background: transparent;
 }
-
-.od-imaging-pin.od-control:hover { background: var(--color-mcc-panel2); }
-.od-imaging-pin.od-control:focus-visible { position: relative; z-index: 1; }
 .od-imaging-legacy-caption { display: inline-block; text-transform: lowercase; }
 .od-imaging-legacy-caption::first-letter { text-transform: uppercase; }
-
-@container (max-width: 420px) {
-  .od-imaging-pins {
-    position: static;
-    width: auto;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
-    border-inline: none;
-    border-block-end: none;
-    border-radius: 0;
-  }
-
-  .od-imaging-pin.od-control {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    border-inline-start: 1px solid var(--color-mcc-line);
-  }
-
-  .od-imaging-pin:nth-child(2) { border-inline-start: none; }
-}
 
 .od-imaging-loading {
   width: max-content;

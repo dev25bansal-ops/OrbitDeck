@@ -10,8 +10,9 @@
  * dead feed produced a continuous run of successful polls and the badge sat on
  * "NOAA GOES-18 Live Sync" indefinitely, over a frozen Kp. For a console whose
  * job is teaching an operator to reason about storms, that is the worst possible
- * failure mode — and COLLABORATION.md Lane 4 records the reviewers confirming it
- * end to end.
+ * failure mode — and Lane 4 of the former COLLABORATION.md records the
+ * reviewers confirming it end to end (deleted in b25fed7a; recover via
+ * `git show b25fed7a^:COLLABORATION.md`).
  *
  * What is pinned here:
  *   1. A stale feed does NOT render the Live Sync claim — whatever the transport

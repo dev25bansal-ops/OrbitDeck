@@ -1,8 +1,8 @@
 /**
  * W59 — StripChart component suite.
  *
- * StripChart had NO component test of its own. Its neighbours each stub it
- * (StackedStripPanel.test.tsx) or read it as text (StripAnnotationLayer.test.tsx
+ * StripChart had NO component test of its own. Its neighbours stub it
+ * (StackedStripPanel.test.tsx) or read it as text (faultRouting.test.ts
  * `?raw`), because jsdom has no 2d canvas backend — but that left the one
  * component an operator actually flies on untested, including the DOM contract
  * every other suite reaches in and reads out loud:
@@ -29,6 +29,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { cleanup, render } from '@testing-library/react';
 
 import type { StripLimits, StripRange, StripSample } from './stripMath';
+import type { ChannelProvenance } from '../../types/channels';
 import { StripChart } from './StripChart';
 import { __resetStripPaperCache } from './stripPaperCache';
 
@@ -240,6 +241,30 @@ describe('StripChart — readout states', () => {
   it('does not announce the 1 Hz readout politely', () => {
     const m = markup(<StripChart title="T" unit="km" samples={flat(550)} range={RANGE} windowS={60} />);
     expect(m).toContain('aria-live="off"');
+  });
+
+  // The provenance badge (types/channels ChannelProvenance): declared origin
+  // only. Absent = undeclared (every shipped bundled def) → NO badge node at
+  // all, which is the byte-identical bundled rendering. An explicit
+  // 'measured' still badges — the rule is present-only, never value-filtered.
+  const PROVENANCE_VALUES: ChannelProvenance[] = ['measured', 'estimated', 'predicted'];
+
+  it('renders the provenance badge (info tone, capitalised by CSS) for each declared value', () => {
+    for (const value of PROVENANCE_VALUES) {
+      const m = markup(
+        <StripChart title="T" unit="km" samples={flat(550)} range={RANGE} windowS={60} provenance={value} />,
+      );
+      expect(m, `provenance ${value} must badge`).toContain(`data-testid="strip-provenance"`);
+      // The DOM text is the declared value verbatim; the capitalize class
+      // supplies the display capitalisation (SSR markup carries no case fold).
+      expect(m).toContain(`>${value}</span>`);
+      expect(m).toContain('capitalize text-mcc-info');
+    }
+  });
+
+  it('renders NO provenance badge node when provenance is absent (bundled default)', () => {
+    const m = markup(<StripChart title="T" unit="km" samples={flat(550)} range={RANGE} windowS={60} />);
+    expect(m).not.toContain('strip-provenance');
   });
 });
 

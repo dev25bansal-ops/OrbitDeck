@@ -1,13 +1,16 @@
 // OrbitDeck SRD Viewer — batchmode .exe builder (one-shot, run via -executeMethod).
 //
 //   Unity.exe -batchmode -quit -nographics -projectPath <proj> \
-//     -executeMethod OrbitDeck.SrdViewer.BuildOrbitDeckSrd \
-//     -buildPlayerTargetPath D:/OrbitDeck/tmp-unity/build/OrbitDeckSRD.exe
+//     -executeMethod OrbitDeck.SrdViewer.BuildOrbitDeckSrd.Build
+//
+// Output: $env:ORBITDECK_SRD_BUILD_DIR\OrbitDeckSRD.exe when that env var is
+// set, else <unity-srd-viewer>\Builds\OrbitDeckSRD.exe (repo-relative default).
 //
 // The CLI -buildScene/-buildPlayer flags silently no-op in Unity 6 batchmode
 // (the target is recognized, the Windows standalone module is registered, but
 // no player is written and the process exits 0). An explicit
 // BuildPipeline.BuildPlayer call is the reliable path.
+using System;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEngine;
@@ -26,7 +29,14 @@ namespace OrbitDeck.SrdViewer
             Debug.Log("[Build] scripting backend: " + be);
 
             string scene = "Assets/Scenes/Main.unity";
-            string outExe = "D:/OrbitDeck/tmp-unity/build/OrbitDeckSRD.exe";
+            // Env override, else repo-relative Builds/ under the project root.
+            string buildDir = Environment.GetEnvironmentVariable("ORBITDECK_SRD_BUILD_DIR");
+            if (string.IsNullOrWhiteSpace(buildDir))
+            {
+                buildDir = System.IO.Path.GetFullPath(
+                    System.IO.Path.Combine(Application.dataPath, "..", "Builds"));
+            }
+            string outExe = System.IO.Path.Combine(buildDir, "OrbitDeckSRD.exe");
 
             var opts = new BuildPlayerOptions
             {

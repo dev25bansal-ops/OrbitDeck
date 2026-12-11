@@ -3,7 +3,17 @@ import { SatelliteState } from '../../types/satellite';
 import { mlAnomalyDetectorService, getTrainedChannelId, MLInferenceResult } from '../../services/mlAnomalyDetectorService';
 import { federatedLearningService, FederatedAuthError, FEDERATED_PRIVACY_DISCLAIMER, FEDERATED_ROUND_DISCLAIMER, RoundError } from '../../services/federatedLearningService';
 import { getJoinedRoomId } from '../../services/socketService';
+import { twinStore } from '../../state/twinStore';
 import { TelemetryRingBuffer } from '../../utils/telemetryRingBuffer';
+import {
+  aggregateEventQualityF05,
+  aggregateNormalizedScore,
+  faultCoversSubsystem,
+  scoreAlarmHistory,
+  WATCH_HISTORY_CAP,
+  type AlarmSample,
+  type EventAwareScore,
+} from './eventAwareScoring';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { DialogShell, ModalErrorPanel } from '../layout/ModalChrome';
 import mlTrainedModelsMetadata from '../../data/mlTrainedModelsMetadata.json';
@@ -199,6 +209,139 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
   const isAboveThreshold = (r: MLInferenceResult | null): boolean =>
     !!r && (r.inferenceMode === 'z-score' ? r.anomalyScore >= anomalyThreshold : r.isAnomaly);
 
+  // ─── Event-aware live scoring (display layer; ESA-ADB / Huet et al.) ──────
+  // The live tab previously showed only instantaneous verdicts — no quality
+  // number, but also no defence against alarm-spam looking responsive in a
+  // debrief. Each detection tick appends one sample per evaluated subsystem:
+  // the detector's verdict (isAnomaly, or the slider line in z-score mode —
+  // the same decision isAboveThreshold renders) and whether a KNOWN twin
+  // fault currently perturbs that subsystem (twinStore ledger +
+  // FAULT_SUBSYSTEMS). scoreAlarmHistory groups contiguous ticks into
+  // events and normalizes fault coverage against random firing at the
+  // same duty cycle, so always-alarm scores 0 by construction and nominal
+  // spam is taxed via the false-alarm figures. Pure display: no model,
+  // threshold, or verdict changes. History resets when the modal closes
+  // (component unmount) — it measures THIS watch session, stated in copy.
+  //
+  // Tick identity (defect 4): the snapshot carries no inference-beat
+  // number — `missionTimeSeconds` is sim-warp time and `timestamp`
+  // refreshes on parent renders — so a tick is the count of COMPLETED
+  // inference batches attempted by THIS modal. A beat skipped before its
+  // batch (array absent / busy / empty request set) records no sample and
+  // compresses the clock: two fault samples separated only by skipped
+  // beats fuse into one true event (sample contiguity, a242). That
+  // compression is disclosed in the panel copy and pinned deliberately in
+  // eventAwareScoring.test.ts ("fusion is a DELIBERATE, pinned contract").
+  //
+  // Rolling window (defect 5): each subsystem's history is capped at
+  // WATCH_HISTORY_CAP samples (9,000 × 400 ms ≈ 1 h). Once truncation has
+  // occurred the panel discloses "last 9,000 samples of this watch
+  // session" — sticky, so the disclosure survives later beats.
+  //
+  // Rescore skip (defect 6): scoreAlarmHistory rescans the full history,
+  // so refreshEventScores skips any subsystem whose inputs are unchanged
+  // since its last score (same sample count and same last sample) and
+  // reuses the previous score object. A skipped beat stall is exactly
+  // what made the full-history rescans fire in a burst.
+  const tickIndexRef = useRef(0);
+  const alarmHistoryRef = useRef<Record<'ADCS' | 'POWER_EPS' | 'THERMAL', AlarmSample[]>>({
+    ADCS: [], POWER_EPS: [], THERMAL: [],
+  });
+  const [eventScores, setEventScores] = useState<Record<'ADCS' | 'POWER_EPS' | 'THERMAL', EventAwareScore | null>>({
+    ADCS: null, POWER_EPS: null, THERMAL: null,
+  });
+  // Sticky truncation latch (defect 5): set the first time any subsystem's
+  // history is spliced at the cap; rendered as the rolling-window disclosure.
+  const cappedRef = useRef(false);
+  const [historyCapped, setHistoryCapped] = useState(false);
+  // Per-subsystem last-score cache (defect 6): keyed on (sample count, last
+  // sample identity). A beat that records no sample for a subsystem leaves
+  // both unchanged, so its previous score is reused verbatim.
+  const scoreCacheRef = useRef<Record<'ADCS' | 'POWER_EPS' | 'THERMAL', {
+    count: number; last: AlarmSample | null; score: EventAwareScore | null;
+  }>>({
+    ADCS: { count: -1, last: null, score: null },
+    POWER_EPS: { count: -1, last: null, score: null },
+    THERMAL: { count: -1, last: null, score: null },
+  });
+  // Stable recorders (empty deps): the 400 ms interval is created once on
+  // mount and must not capture per-render closures. The slider line is read
+  // through a ref for the same reason; refs never stale.
+  const thresholdRef = useRef(anomalyThreshold);
+  thresholdRef.current = anomalyThreshold;
+  // Ground truth is CAPTURED at telemetry-snapshot time (defect 3): the
+  // caller reads `twinStore.twin.getActiveFaults()` synchronously with the
+  // snapshot `s` it already captured — BEFORE awaiting the async inference
+  // batch — and passes the captured fault types here. A fault that STARTS
+  // mid-inference must not retroactively pair this tick's nominal verdicts
+  // with `faultActive: true`; the next tick's snapshot captures it instead.
+  const recordEventSample = React.useCallback((
+    subsystem: 'ADCS' | 'POWER_EPS' | 'THERMAL',
+    r: MLInferenceResult | null,
+    activeFaultTypes: readonly string[],
+  ) => {
+    if (!r) return;
+    const alarmed = r.inferenceMode === 'z-score' ? r.anomalyScore >= thresholdRef.current : r.isAnomaly;
+    alarmHistoryRef.current[subsystem].push({
+      tick: tickIndexRef.current,
+      alarmed,
+      faultActive: faultCoversSubsystem(activeFaultTypes, subsystem),
+    });
+    // Bound the watch-session history (400 ms ticks → days of open panel).
+    // At the cap this becomes a rolling window (defect 5): oldest samples
+    // drop, and the first drop latches the rendered disclosure.
+    const hist = alarmHistoryRef.current[subsystem];
+    if (hist.length > WATCH_HISTORY_CAP) {
+      hist.splice(0, hist.length - WATCH_HISTORY_CAP);
+      if (!cappedRef.current) {
+        cappedRef.current = true;
+        setHistoryCapped(true);
+      }
+    }
+  }, []);
+  const refreshEventScores = React.useCallback(() => {
+    // The beat clock advances once per completed inference batch (defect 4):
+    // samples recorded by THIS batch carry the pre-increment index, the next
+    // batch carries the next. Advanced here — the single join point after a
+    // batch resolves — rather than inside recordEventSample, so no subsystem
+    // can double-advance it within one beat.
+    tickIndexRef.current += 1;
+    const scoreFor = (sub: 'ADCS' | 'POWER_EPS' | 'THERMAL'): EventAwareScore | null => {
+      const hist = alarmHistoryRef.current[sub];
+      const last = hist.length > 0 ? hist[hist.length - 1] : null;
+      const cached = scoreCacheRef.current[sub];
+      // Unchanged inputs since this subsystem's last score (defect 6): same
+      // sample count AND same last sample — reuse the score object. A beat
+      // that recorded no sample for this subsystem (withheld/skipped)
+      // leaves both untouched, so the full-history rescan is skipped.
+      if (cached.count === hist.length && cached.last === last) return cached.score;
+      const score = scoreAlarmHistory(hist);
+      scoreCacheRef.current[sub] = { count: hist.length, last, score };
+      return score;
+    };
+    setEventScores({
+      ADCS: scoreFor('ADCS'),
+      POWER_EPS: scoreFor('POWER_EPS'),
+      THERMAL: scoreFor('THERMAL'),
+    });
+  }, []);
+  const normalizedHeadline = aggregateNormalizedScore(
+    [eventScores.ADCS, eventScores.POWER_EPS, eventScores.THERMAL]
+      .map((s) => ({ normalizedScore: s?.normalizedScore ?? null })),
+  );
+  // Precision-weighted headline (F0.5): the game-proof figure. Coverage
+  // normalization alone ties a partial spammer with a precise detector
+  // at 1.0; F0.5 prices every alarm tick, so nominal spam collapses it.
+  // Every subsystem that OBSERVED a true event contributes — including a
+  // faulted-but-silent one at 0 (effectiveEventQualityF05) — so a missed
+  // fault drags the headline down instead of vanishing from the mean.
+  // Null only when NO subsystem has seen a true event yet.
+  const eventQualityHeadline = aggregateEventQualityF05([
+    eventScores.ADCS,
+    eventScores.POWER_EPS,
+    eventScores.THERMAL,
+  ]);
+
   const [federatedStatus, setFederatedStatus] = useState<string | null>(null);
   const [federatedBusy, setFederatedBusy] = useState(false);
   // ── ADV-05: room-scoped federated rounds ─────────────────────────────────
@@ -360,6 +503,12 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         // build byte-identical vectors to before; the service's per-item batch
         // contract (one result per request) is unchanged, and the 26-slot ONNX
         // featurization inside the service only ever sees present vectors.
+        // Ground truth for THIS tick, captured synchronously with the
+        // telemetry snapshot `s` — BEFORE the async inference batch below
+        // (defect 3). A fault that starts mid-inference belongs to the NEXT
+        // tick's snapshot; pairing it with this tick's pre-fault verdicts
+        // would credit a detection the detector never made.
+        const capturedFaultTypes = twinStore.twin.getActiveFaults().map((f) => f.type);
         const rw2 = s.reactionWheels.find(w => w.id === 2);
         const cell2 = s.battery.cells.find((c) => c.id === 2);
         const thermalNodesPresent = (['OBC', 'BAT', 'PAYLOAD', 'RW_BOX', 'TX_S_BAND'] as const)
@@ -414,9 +563,21 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
         if (requests.length > 0) {
           const results = await mlAnomalyDetectorService.evaluateTelemetryVectorsBatch(requests);
           if (!cancelled) {
-            setAdcsResult(rw2 ? results.get('ADCS') ?? null : null);
-            setEpsResult(cell2 ? results.get('POWER_EPS') ?? null : null);
-            setThermalResult(thermalNodesPresent ? results.get('THERMAL') ?? null : null);
+            const adcsR = rw2 ? results.get('ADCS') ?? null : null;
+            const epsR = cell2 ? results.get('POWER_EPS') ?? null : null;
+            const thermalR = thermalNodesPresent ? results.get('THERMAL') ?? null : null;
+            setAdcsResult(adcsR);
+            setEpsResult(epsR);
+            setThermalResult(thermalR);
+            // Event-aware live samples (one per evaluated subsystem this
+            // tick). Withheld subsystems record nothing — no verdict, no
+            // sample — matching the cards' INSUFFICIENT DATA honesty.
+            // Ground truth is the state captured with the snapshot above,
+            // not a fresh ledger read after the await (defect 3).
+            recordEventSample('ADCS', adcsR, capturedFaultTypes);
+            recordEventSample('POWER_EPS', epsR, capturedFaultTypes);
+            recordEventSample('THERMAL', thermalR, capturedFaultTypes);
+            refreshEventScores();
           }
         } else if (!cancelled) {
           setAdcsResult(null);
@@ -429,7 +590,7 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
     }, 400);
 
     return () => { cancelled = true; clearInterval(interval); };
-  }, []);
+  }, [recordEventSample, refreshEventScores]);
 
   // Report true inference engine status. PERF-02: ONNX runs in the inference worker
   // only (the main thread never loads the WASM runtime); statuses flip from 'z-score'
@@ -566,6 +727,75 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                     <strong className="font-mono text-mcc-text">{insufficient ? ABSENT_READING : confidenceFor(result)}</strong> ({baselineLabelFor(id)})
                   </p>
                 </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Event-aware live detection (this watch session). Per-event —
+              not per-point — because per-point accuracy rewards always-on
+              alarming. Headline is precision-weighted F0.5 (every alarm
+              tick priced), beside the chance-normalized coverage and the
+              nominal false-alarm tax, so spam cannot hide behind any one
+              number. Absent (—) until a known fault event occurs. */}
+          <section aria-label="Event-aware detection this session" className="rounded-lg bg-mcc-panel border border-mcc-line p-4 space-y-3">
+            <h3 className="text-base font-semibold">Event-aware detection — this watch session</h3>
+            <p className="text-mcc-dim">
+              Grouped by fault event, not by point: a known fault counts once, detected only when an alarm
+              fires <strong className="text-mcc-text">inside</strong> the fault itself. <strong className="text-mcc-text">Event quality (F0.5)</strong> weights
+              precision over recall — every alarm tick counts for or against you, so alarming everywhere
+              collapses it toward 0 while precise firing approaches 1. The chance-normalized coverage
+              (0&nbsp;=&nbsp;no better than random firing at the same alarm rate) and nominal false alarms
+              are shown beside it; no single number is quoted alone.
+            </p>
+            <p className="text-mcc-dim">
+              Clock: ticks are <strong className="text-mcc-text">completed inference batches</strong> (the 400 ms beat), not
+              sim time — a skipped beat (busy, absent input, empty batch) records no sample and compresses
+              the clock, so two fault observations separated only by skipped beats count as one event until a
+              quiet tick is actually observed between them. Ticks watched counts evaluated samples per
+              subsystem.{historyCapped ? <> History is capped: this panel scores the <strong className="text-mcc-text">last {WATCH_HISTORY_CAP.toLocaleString('en-US')} samples of this watch session</strong> per subsystem — earlier samples have been dropped, so an ongoing event is re-based onto the retained window.</> : null}
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="rounded-md bg-mcc-panel2 border border-mcc-line p-3">
+                <span className="text-mcc-dim">Event quality F0.5 (precision-weighted)</span>
+                <strong className="block font-mono tabular-nums text-xl text-mcc-text">
+                  {eventQualityHeadline === null ? ABSENT_READING : eventQualityHeadline.toFixed(2)}
+                </strong>
+                <span className="text-mcc-dim">
+                  {eventQualityHeadline === null
+                    ? 'No known fault event observed yet in this session — nothing to credit.'
+                    : `Mean across subsystems that observed a fault event (a silent missed fault counts 0, it is not dropped) · chance-normalized coverage ${normalizedHeadline === null ? ABSENT_READING : normalizedHeadline.toFixed(2)} (chance = 0).`}
+                </span>
+              </div>
+              {([
+                { id: 'ADCS' as const, name: 'ADCS' },
+                { id: 'POWER_EPS' as const, name: 'EPS' },
+                { id: 'THERMAL' as const, name: 'THERMAL' },
+              ]).map(({ id, name }) => {
+                const s = eventScores[id];
+                return (
+                  <div key={id} className="rounded-md bg-mcc-panel2 border border-mcc-line p-3 space-y-1">
+                    <strong className="text-mcc-text">{name}</strong>
+                    {s === null || s.trueEvents === 0 ? (
+                      <p className="text-mcc-dim">
+                        No fault event yet ({s?.samples ?? 0} ticks watched) — detected — · missed —
+                        {/* #7: the nominal false-alarm tax renders even with no
+                            true event yet — spam before the first fault is
+                            still spam, and the card must not hide it. */}
+                        {s !== null && s.falseAlarmsPerHour !== null ? <> · false alarms {s.falseAlarmsPerHour.toFixed(1)}/nominal-hr</> : null}
+                        {s !== null && s.nominalAlarmRate !== null && s.nominalAlarmRate > 0 ? <> · nominal alarm rate {(s.nominalAlarmRate * 100).toFixed(0)}%</> : null}
+                      </p>
+                    ) : (
+                      <p className="text-mcc-text" style={{ overflowWrap: 'anywhere' }}>
+                        {s.detectedEvents}/{s.trueEvents} events detected · {s.missedEvents} missed
+                        {s.eventQualityF05 !== null ? <> · event quality {s.eventQualityF05.toFixed(2)}</> : null}
+                        {s.normalizedScore !== null ? <> · chance-normalized {s.normalizedScore.toFixed(2)}</> : null}
+                        {s.falseAlarmsPerHour !== null ? <> · false alarms {s.falseAlarmsPerHour.toFixed(1)}/nominal-hr</> : null}
+                        {s.nominalAlarmRate !== null && s.nominalAlarmRate > 0 ? <> · nominal alarm rate {(s.nominalAlarmRate * 100).toFixed(0)}%</> : null}
+                        {s.meanLeadTicks !== null ? <> · mean lead {(s.meanLeadTicks * 0.4).toFixed(1)}s</> : null}
+                      </p>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -786,9 +1016,10 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                   <tr>
                     <th className="p-2.5">Subsystem Model</th>
                     <th className="p-2.5">Operating Threshold</th>
-                    <th className="p-2.5">Point P / R / F1</th>
-                    <th className="p-2.5">Event-Level R</th>
+                    <th className="p-2.5">Point P / R / F1 (per-point — gameable, see note)</th>
+                    <th className="p-2.5">Event P / R / F1 (per-event)</th>
                     <th className="p-2.5">Labeled Events Detected</th>
+                    <th className="p-2.5">False Alarm Events</th>
                     <th className="p-2.5">Scored Points</th>
                   </tr>
                 </thead>
@@ -812,10 +1043,19 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
                           {`${typeof pt.precision === 'number' ? `${(pt.precision * 100).toFixed(1)}%` : '—'} / ${typeof pt.recall === 'number' ? `${(pt.recall * 100).toFixed(1)}%` : '—'} / ${typeof pt.f1 === 'number' ? `${(pt.f1 * 100).toFixed(1)}%` : '—'}`}
                         </td>
                         <td className="p-2.5 text-mcc-dim">
-                          {evt.recall != null ? `${(evt.recall * 100).toFixed(1)}%` : '—'}
+                          {/* Event P/R/F1 from the SAME evaluation block —
+                              previously only event recall was shown, which a
+                              suppress-nothing detector maximizes for free.
+                              Guard each field: absent stays absent. */}
+                          {`${typeof evt.precision === 'number' ? `${(evt.precision * 100).toFixed(1)}%` : '—'} / ${typeof evt.recall === 'number' ? `${(evt.recall * 100).toFixed(1)}%` : '—'} / ${typeof evt.f1 === 'number' ? `${(evt.f1 * 100).toFixed(1)}%` : '—'}`}
                         </td>
                         <td className="p-2.5 text-mcc-dim">
                           {evt.labeledEventsDetected != null ? `${evt.labeledEventsDetected}/${evt.labeledEvents}` : '—'}
+                        </td>
+                        <td className="p-2.5 text-mcc-dim">
+                          {typeof evt.predictedEvents === 'number' && typeof evt.predictedEventsTruePositives === 'number'
+                            ? String(evt.predictedEvents - evt.predictedEventsTruePositives)
+                            : '—'}
                         </td>
                         <td className="p-2.5 text-mcc-faint">
                           {pt.totalPoints != null ? pt.totalPoints.toLocaleString() : '—'}
@@ -879,10 +1119,11 @@ export const MLAnomalyMonitorModal: React.FC<MLAnomalyMonitorModalProps> = ({
             trained on — {modelCatalog.ADCS?.trainedChannelId ?? 'A-1'} for the ADCS family, etc. The live monitor feeds RW-2 current /
             bus voltage / node temperatures (a family-level mapping, not 1:1), so live-console scores are not directly comparable to these
             table values.</p>
-            <p><strong className="text-mcc-caution">Point-level precision is low by design</strong> at the contamination-calibrated operating threshold: the
-            IsolationForest flags ~contamination fraction of ALL points, so a point-level threshold sweep trades precision for recall.
-            Event-level recall ({String(modelCatalog.ADCS?.evaluation?.eventLevel?.labeledEventsDetected ?? 0)}/{String(modelCatalog.ADCS?.evaluation?.eventLevel?.labeledEvents ?? 0)} labeled events caught on ADCS)
-            is the operationally meaningful figure — an alert that fires anywhere inside a real anomaly window counts.</p>
+            <p><strong className="text-mcc-caution">Read event-wise, not point-wise.</strong> Point-level figures reward
+            firing everywhere: an always-alarm detector covers every labeled point. The per-event columns
+            price that in — event precision counts alarm events overlapping NO labeled event (the False
+            Alarm Events column), and event F1 combines it with recall. Judge the detector on the event
+            columns; treat the point column as a calibration diagnostic, not quality. (ADCS: {String(modelCatalog.ADCS?.evaluation?.eventLevel?.labeledEventsDetected ?? 0)}/{String(modelCatalog.ADCS?.evaluation?.eventLevel?.labeledEvents ?? 0)} labeled events caught.)</p>
           </div>
         </div>
         )}

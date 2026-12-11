@@ -29,6 +29,7 @@ import { parse } from 'yaml';
 
 import { CHANNEL_EXTRACTORS } from '../../src/data/channelCatalog';
 import { compileSpacecraftProfile, type SpacecraftProfile } from '../../src/data/spacecraftProfile';
+import { SPACECRAFT_MODELS } from '../../src/sim/spacecraftModels';
 import { SUPPORTED_FAULT_TYPES } from '@shared/faultNames';
 
 /**
@@ -143,5 +144,25 @@ describe('example-cubesat.yaml — fault selection is a customer choice, not all
     // watch a strip nothing can move.
     const profile = compileExample();
     expect(profile.faults.enabled).toContain('COMMS_LINK_LOSS');
+  });
+});
+
+describe('example-cubesat.yaml — the spacecraft block is the worked vertical-slice proof', () => {
+  it('carries a plain-data model the twin can adopt at boot', () => {
+    const profile = compileExample();
+    const model = profile.spacecraft;
+    expect(model, 'the example must declare a spacecraft block').not.toBeNull();
+    expect(model!.id).toBe('example-cubesat-01');
+    expect(model!.orbitAltitudeKm).toBe(520);
+    expect(model!.inclinationDeg).toBe(97.4);
+    expect(model!.category).toBe('16U CubeSat');
+    expect(model!.busType).toBe('Pixxel Firefly Class');
+    // The TLE is the bundled Firefly-01 set, checksums valid (compile would
+    // have rejected the document otherwise).
+    expect(model!.tleLine1).toBe(SPACECRAFT_MODELS[0]!.tleLine1);
+    expect(model!.tleLine2).toBe(SPACECRAFT_MODELS[0]!.tleLine2);
+    // Plain data: the model (never the closure-holding profile) is what may
+    // cross to the worker via setSpacecraftModel.
+    expect(structuredClone(model)).toEqual(model);
   });
 });

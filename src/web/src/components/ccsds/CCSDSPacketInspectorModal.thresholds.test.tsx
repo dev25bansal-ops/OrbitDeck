@@ -32,7 +32,7 @@
  * ── Fixture policy: complete `SatelliteState` literals, no `as unknown as`. ───────────
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   ADCS_FAULT_TRIP_CURRENT_AMPS,
   FOD_THRESHOLDS,
@@ -342,7 +342,14 @@ describe('W60 (CCS-CELL) the EPS arm of the anomaly gate uses the shared EPS tie
 });
 
 describe('W60 (CCS-RATE) the toolbar reports its own synthetic frame rate honestly', () => {
-  it('labels the generated SPP traffic as synthetic, not as the spacecraft RF downlink rate', () => {
+  /**
+   * G2 residual (Finding 1): no packet, no numeric rate. Pre-tick, paused, or
+   * no-match-under-filter, the readout must say so — the pre-fix fallback
+   * derived an apids[0] estimate labelled "Data rate (latest packet)", asserting
+   * a packet that did not exist beside "Generated Packets: 0". The numeric 560
+   * moves to a post-tick render in the next test; it is not deleted.
+   */
+  it('shows no numeric rate before the first tick, then the bundled 560 bps after one', () => {
     const randomSpy = vi.spyOn(Math, 'random');
     randomSpy.mockReturnValue(0.5);
     vi.useFakeTimers();
@@ -351,13 +358,48 @@ describe('W60 (CCS-RATE) the toolbar reports its own synthetic frame rate honest
       state.rf.downlinkDataRateKbps = 9600;
       render(<CCSDSPacketInspectorModal state={state} onClose={() => undefined} />);
 
+      const toolbar = (): string =>
+        Array.from(document.querySelectorAll('span')).find(
+          (s) => (s.textContent ?? '').startsWith('Data rate (latest packet):'),
+        )?.textContent ?? '';
+      expect(toolbar()).toContain('— no packets yet');
+      expect(toolbar()).not.toContain('560 bps');
+      expect(document.body.textContent ?? '').toContain('Generated Packets: 0');
+
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(toolbar()).toContain('Synthetic frame rate: 560 bps');
+      expect(toolbar()).not.toContain('— no packets yet');
+      expect(toolbar()).not.toContain('9.600 Mbps');
+      expect(toolbar()).not.toContain('2.048 Mbps');
+    } finally {
+      vi.useRealTimers();
+      randomSpy.mockRestore();
+    }
+  });
+
+  /** Finding 1 filter arm: a filter matching no generated packet shows the dash, not an apids[0] value. */
+  it('shows no numeric rate when the APID filter matches no generated packet', () => {
+    const randomSpy = vi.spyOn(Math, 'random');
+    randomSpy.mockReturnValue(0.5);
+    vi.useFakeTimers();
+    try {
+      render(<CCSDSPacketInspectorModal state={makeState()} onClose={() => undefined} />);
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      const filter = screen.getByLabelText('APID Filter:') as HTMLSelectElement;
+      act(() => {
+        fireEvent.change(filter, { target: { value: String(0x501) } });
+      });
+      expect(document.querySelectorAll('tbody tr')).toHaveLength(0);
+
       const toolbar = Array.from(document.querySelectorAll('span')).find(
-        (s) => (s.textContent ?? '').startsWith('Data Rate:'),
-      );
-      if (!toolbar) throw new Error('Data Rate readout did not render');
-      expect(toolbar.textContent).toContain('Synthetic frame rate: 560 bps');
-      expect(toolbar.textContent).not.toContain('9.600 Mbps');
-      expect(toolbar.textContent).not.toContain('2.048 Mbps');
+        (s) => (s.textContent ?? '').startsWith('Data rate (latest packet):'),
+      )?.textContent ?? '';
+      expect(toolbar).toContain('— no packets yet');
+      expect(toolbar).not.toContain('bps');
     } finally {
       vi.useRealTimers();
       randomSpy.mockRestore();
